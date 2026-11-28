@@ -303,6 +303,11 @@ class TestPositionFollowsTheExtruder(unittest.TestCase):
         self.mmu.drive().set_filament_position(5.)
         self.assertEqual(self.live(), 5.)
 
+    def test_the_live_position_is_as_precise_as_the_position(self):
+        self.mmu.drive().set_filament_position(786.74)
+        self.assertEqual(self.live(), 786.74)
+        self.assertEqual(self.live(), self.position())
+
 
 class TestLivePositionBeforeClockSync(unittest.TestCase):
     """
@@ -331,7 +336,7 @@ class TestLivePositionBeforeClockSync(unittest.TestCase):
     def test_status_at_time_zero_does_not_raise(self):
         with self.mmu.wrap_command():
             status = self.mmu.get_status(0)
-        self.assertEqual(status['filament_position_live'], round(self.mmu.drive().get_filament_position(), 1))
+        self.assertEqual(status['filament_position_live'], round(self.mmu.drive().get_filament_position(), 2))
 
     def test_filament_position_diagram_does_not_raise(self):
         """The path MMU_SELECT and selecting a spool take"""
