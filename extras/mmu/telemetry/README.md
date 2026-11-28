@@ -376,6 +376,9 @@ simulator. Create `TelemetryCapture(mmu)` on the printer thread after readiness;
 call `close()` when capture ends. Reads return detached copies. Source subscribers receive only
 the event fields (`move_id`, `event`, `timestamp` and the event's own); the capture adds the sequence and the session header.
 
+A batch holds at most 128 records. `more: true` marks one that the limit cut short: the rest follows in the
+next batch, so a consumer opening the stream can tell when it has all of the history.
+
 History is bounded. When an incremental cursor expires, `reset: true` accompanies
 a replacement session baseline with `checkpoint: true`. That baseline restores
 printer facts, but discarded movements cannot restore previously inferred purge

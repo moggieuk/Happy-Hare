@@ -73,13 +73,15 @@ class TelemetryHistory:
                 self._advance(header, record)
         cursor = header['sequence'] if reset else after
         records = [header] if reset else []
+        more = False
         for record in self.records:
             if record['sequence'] > cursor:
                 if len(records) >= limit:
+                    more = True
                     break
                 records.append(record)
         return dict(schema='happy_hare.motion', version=1, session_id=self.header['session_id'],
-                    reset=reset, records=records)
+                    reset=reset, more=more, records=records)
 
 
 class TelemetryRecorder:
