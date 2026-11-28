@@ -58,10 +58,12 @@ class TestTelemetryStream(unittest.TestCase):
         self.stream.pump()
         self.assertEqual(len(self.sent), 1)
         self.assertEqual(len(self.sent[0]['records']), 128)
+        self.assertTrue(self.sent[0]['more'])
         self.stream.pump()
         self.assertEqual(len(self.sent), 1)
         self.ack(self.sent[-1]); self.stream.pump()
         self.assertEqual(self.sent[-1]['records'][0]['sequence'], 129)
+        self.assertFalse(self.sent[-1]['more'])
 
     def test_slow_client_gets_explicit_checkpoint_after_overflow(self):
         first = self.subscribe()

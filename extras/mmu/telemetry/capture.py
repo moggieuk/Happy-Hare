@@ -351,5 +351,6 @@ kept; the limit only bounds a consumer that stops acknowledging.
         if not (reset and history == 'current'):
             pending = [record for record in self.records if reset or record['sequence'] > after]
             records.extend(copy.deepcopy(pending) if detach else pending)
+        more = limit is not None and len(records) > limit  # Held back by the limit: the next read follows on
         return dict(schema='happy_hare.motion', version=1, session_id=self.telemetry.session_id,
-                    reset=reset, records=records if limit is None else records[:limit])
+                    reset=reset, more=more, records=records[:limit] if more else records)
