@@ -1968,13 +1968,8 @@ class MmuFilamentMovement:
             self.log_debug("Loading last %.1fmm to the nozzle..." % length)
             _,_,measured,delta = self.move_filament("Loading filament to nozzle", length, speed=speed, motor=motor, wait=True)
 
-            # Update filament model in extruder
-            color = (
-                self.gate_color[self.gate_selected]
-                if self.gate_selected >= 0
-                else UNKNOWN_FILAMENT_COLOR
-            )
-            u.extruder_wrapper.set_filament_cut_fragment(0., color)
+            # The fragment has joined the melt. Its color stays until the purge
+            u.extruder_wrapper.set_filament_cut_fragment(0., u.extruder_wrapper.filament_remaining_color)
             if not unretract_on_restore:
                 self._set_park_retracted_length(0.)
                 self._persist_park_retraction()
@@ -2779,6 +2774,9 @@ class MmuFilamentMovement:
             if not skip_extruder:
                 u.extruder_wrapper.set_filament_material(
                     self.gate_material[self.gate_selected] if self.gate_selected >= 0 else ""
+                )
+                u.extruder_wrapper.set_filament_color(
+                    self.gate_color[self.gate_selected] if self.gate_selected >= 0 else UNKNOWN_FILAMENT_COLOR
                 )
                 self._end_residual_heating()
 
