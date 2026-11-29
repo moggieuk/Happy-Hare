@@ -192,6 +192,7 @@ class ReplayState:
         return plain(dict(printer=dict(
             mmu=dict(unit=mmu.mmu_unit().name, tool=mmu.tool_selected, gate=mmu.gate_selected,
                      filament_pos=mmu.filament_pos, filament_direction=mmu.filament_direction,
+                     filament_position=round(drive.get_filament_position(), 2),
                      selector=mmu.selector().get_status(now),
                      sync_mode=drive.get_sync_mode(), gate_status=list(mmu.gate_status), gate_color=[display_color(c) for c in mmu.gate_color],
                      gate_initial_weight=list(mmu.gate_initial_weight), gate_remaining_weight=list(mmu.gate_remaining_weight),

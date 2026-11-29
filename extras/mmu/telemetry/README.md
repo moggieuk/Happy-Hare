@@ -271,7 +271,9 @@ also include `filament_pos` and its readable name, so recording mid-session stil
 establishes the logical starting state. `filament_pos_changed` records previous
 and new states (including silent changes), unit and gate; repeated assignments
 are suppressed. This is Happy Hare's discrete progress state, not a millimeter
-coordinate.
+coordinate. The millimeter coordinate is `printer.mmu.filament_position` in the
+replay state: the drive's filament position, as the status variable of the same
+name reports it.
 
 A client can build the machine description from state Klipper already publishes:
 

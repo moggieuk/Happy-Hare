@@ -33,6 +33,10 @@ class TestTelemetryCapture(unittest.TestCase):
         self.assertEqual(mmu['gate_spool_id'][1], 12)
         self.assertEqual(len(mmu['ttg_map']), self.hh.mmu.num_gates)
 
+    def test_the_filament_position_is_captured(self):
+        self.hh.mmu.drive().set_filament_position(12.345)
+        self.assertEqual(self.State(self.hh.mmu)()['printer']['mmu']['filament_position'], 12.35)
+
     def setUp(self):
         self.hh = session('ercf_vvd_buffers')
         self.hh.boot(calibrate=True, selected_gate=0)
