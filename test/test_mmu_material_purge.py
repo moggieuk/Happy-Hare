@@ -68,6 +68,26 @@ class MaterialPurgeTestCase(unittest.TestCase):
             self.assertEqual(self.hh.errors, [])
         return seen
 
+    def test_remaining_color_changes_with_the_material_after_the_purge(self):
+        self.hh.run_gcode('MMU_GATE_MAP GATE=0 COLOR=ff0000')
+        self.hh.run_gcode('MMU_GATE_MAP GATE=1 COLOR=00ff00')
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
+        wrapper = self.hh.mmu.mmu_unit().extruder_wrapper
+        effects = self.hh.printer.harness_macro_effects
+        purge_macro = self.hh.mmu.p.purge_macro
+        original = effects.get(purge_macro)
+        seen = []
+
+        def effect(m, gcmd):
+            seen.append(wrapper.filament_remaining_color)
+            if original is not None:
+                original(m, gcmd)
+        effects[purge_macro] = effect
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(seen, ['ff0000'])
+        self.assertEqual(wrapper.filament_remaining_color, '00ff00')
+
     def test_material_change_adds_extra_volume(self):
         self.assertEqual(self.material_volume_during_purge('ABS', 'PLA'), [150.0])
 
