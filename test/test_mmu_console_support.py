@@ -91,6 +91,19 @@ class TestConsoleHosting(unittest.TestCase):
             'request_method': 'GET', 'path': '/v1/spool/999999', 'use_v2_response': True})
         self.assertEqual((missing['response'], missing['error']['status_code']), (None, 404))
 
+    def test_the_gates_hold_spools_from_the_spoolman_library(self):
+        mmu, db = self.console.hh.mmu, self.console.hh.moonraker.db
+        held = {gate: sid for gate, sid in enumerate(mmu.gate_spool_id) if sid > 0}
+        self.assertTrue(held)
+        for gate, sid in held.items():
+            self.assertEqual(db.spools[sid]['filament']['material'], mmu.gate_material[gate])
+        # Scattered through the library rather than its first few spools
+        self.assertGreater(max(held.values()), mmu.num_gates)
+        # and a filament that Spoolman has never heard of is in a gate too
+        loose = [gate for gate in range(mmu.num_gates) if mmu.gate_status[gate] != 0 and gate not in held]
+        self.assertTrue(loose)
+        self.assertIsNone(db.find_spool_by_uid('BADCAFE%03X' % loose[0]))
+
     def test_the_console_is_served_from_its_own_checkout(self):
         url = 'http://127.0.0.1:%d/sim/console/' % self.bridge.port
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {'HH_CONSOLE_DIR': folder}):
@@ -190,6 +203,13 @@ class TestConsoleHosting(unittest.TestCase):
         self.assertEqual(self.console.args.profile,'encoder')
         self.assertIn('Happy Hare console  profile=encoder', self.out.getvalue())
         self.assertIn('Happy Hare Console: http://127.0.0.1:%d/sim/console/' % port, self.out.getvalue())
+
+    def test_a_profile_restarted_from_the_page_has_the_library_too(self):
+        with contextlib.redirect_stdout(self.out), mock.patch.object(self.console, 'clear_log'):
+            self.bridge.rpc_sim_console_restart(None, {'profile': 'encoder'})
+        mmu, db = self.console.hh.mmu, self.console.hh.moonraker.db
+        self.assertGreaterEqual(len(db.spools), 100)
+        self.assertTrue(any(sid > 0 for sid in mmu.gate_spool_id))
 
     def test_restart_tells_connected_pages_the_printer_is_ready_again(self):
         sent=[]

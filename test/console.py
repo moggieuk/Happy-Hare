@@ -50,7 +50,7 @@ from test.hh import session as hh_session           # noqa: E402
 from test.hh import bootstrap                       # noqa: E402
 from test.hh import print_job                       # noqa: E402
 from test.hh.webui_bridge import WebUiBridge        # noqa: E402
-from test.hh.spoolman import seed_library          # noqa: E402
+from test.hh.spoolman import library_spools        # noqa: E402
 
 # -- optional readline, mirroring utils/sync_feedback_sim.py -------------------------
 HAVE_READLINE = False
@@ -509,6 +509,7 @@ class Console:
         self.hh = None
         self.fil = None
         self.bridge = None                          # the web UI's Moonraker API
+        self._restarting_for_web = False
         self.bridge_error = None                    # why it did not start, if it was asked to
         self.bridge_notice = None                   # that it moved off a busy default port
         self.cutter_telemetry_unsubscribe = None
@@ -620,10 +621,14 @@ class Console:
         # it every call Happy Hare makes to Moonraker goes into the void, so an NFC read ends
         # in "Automatic assignment of id timed out" 20s later instead of resolving a spool.
         if not a.no_moonraker:
-            self.hh.attach_moonraker(spools=self.hh.spools_for_gate_map())
-            # A web page can browse Spoolman through the bridge: give it a library worth browsing
-            if self._wants_bridge():
-                seed_library(self.hh.moonraker.db, random.Random((a.seed or 0) + 3))
+            spools = self.hh.spools_for_gate_map()
+            # A restart from the page boots with the bridge set aside, and is still served
+            served = self._wants_bridge() or self._restarting_for_web
+            if served:
+                spools = self._library_spools(spools)
+            self.hh.attach_moonraker(spools=spools)
+            if served:
+                self._assign_library_spools()
 
         if self._wants_bridge():
             self._start_bridge(API_PORT if a.serve is None else a.serve, explicit=a.serve is not None)
@@ -699,6 +704,7 @@ class Console:
         bridge.console_support.close()
         self.bridge = None  # Keep HTTP and browser connections alive across the reboot.
         self.args.no_serve = True
+        self._restarting_for_web = True
         self.args.profile = profile
         try:
             try:
@@ -709,6 +715,7 @@ class Console:
                 raise
         finally:
             self.args.no_serve = no_serve
+            self._restarting_for_web = False
             self.bridge = bridge
             bridge.session = self.hh
             from test.hh.console_support import ConsoleSupport
@@ -1075,6 +1082,28 @@ class Console:
         del self.sink[mark:]
         del self.sink_stamp[mark:]
         self._printed = min(self._printed, mark)
+
+    def _library_spools(self, gate_spools):
+        """
+        A web page can browse Spoolman through the bridge, so give it a library worth browsing:
+        the gates' spools scattered among a hundred. One or two filaments in the MMU are left
+        out of it, as a spool nobody registered would be.
+        """
+        rng = random.Random((self.args.seed or 0) + 3)
+        filled = [spool['gate'] for spool in gate_spools if self.hh.mmu.gate_status[spool['gate']] != GATE_EMPTY]
+        unregistered = set(rng.sample(filled, min(len(filled), 2 if len(filled) >= 8 else 1)))
+        self._library_gates = [spool for spool in gate_spools
+                               if spool['gate'] in filled and spool['gate'] not in unregistered]
+        return library_spools(rng, [spool for spool in gate_spools if spool['gate'] not in unregistered])
+
+    def _assign_library_spools(self):
+        """Each gate's filament is the spool Spoolman has for it."""
+        db = self.hh.moonraker.db
+        for spool in self._library_gates:
+            sid = db.find_spool_by_uid(spool['uid'])
+            if sid is not None:
+                self.hh.run_gcode('MMU_GATE_MAP GATE=%d SPOOLID=%d QUIET=1' % (spool['gate'], sid))
+        self._settle_moonraker()
 
     def _settle_moonraker(self):
         """

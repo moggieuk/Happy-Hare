@@ -159,9 +159,10 @@ class InMemorySpoolman:
         return fid
 
     def add_spool(self, filament_id=None, uid=None, printer=None, gate=None,
-                  remaining_weight=1000, initial_weight=None, archived=False, **filament_kwargs):
+                  remaining_weight=1000, initial_weight=None, archived=False, skip_ids=0, **filament_kwargs):
         if filament_id is None:
             filament_id = self.add_filament(**filament_kwargs)
+        self._next_id['spool'] += skip_ids      # ids of spools since deleted
         sid = self._take_id('spool')
         extra = {}
         if uid is not None:
@@ -492,31 +493,35 @@ LIBRARY_FINISHES = ['Basic', 'Matte', 'Silk', 'Galaxy', 'Pro', 'High Speed', 'Tr
 LIBRARY_PRINTERS = ['voron-24', 'trident']
 
 
-def seed_library(db, rng, count=100):
+def library_spools(rng, gate_spools=(), count=100):
     """
-    Fill the database up to `count` spools with a repeatable mix: full, part used, empty and
-    unweighed spools, a few multi-colour filaments, a few archived, a few that another
-    printer's MMU holds, and gaps where spools were deleted.
+    add_spool() kwargs for a Spoolman of `count` spools: those given for the MMU's gates,
+    scattered among a repeatable mix of full, part used, empty and unweighed spools, a few
+    multi-colour filaments, a few archived, a few that another printer's MMU holds, and gaps
+    where spools were deleted.
     """
     def colour():
         return '%02X%02X%02X' % tuple(rng.randrange(256) for _ in range(3))
 
-    while len(db.spools) < count:
-        if rng.random() < 0.08:
-            db._next_id['spool'] += rng.randint(1, 3)
+    spools = []
+    for _ in range(max(0, count - len(gate_spools))):
         material, extruder, bed, density = rng.choice(LIBRARY_MATERIALS)
-        kwargs = dict(name='%s %s' % (material, rng.choice(LIBRARY_FINISHES)), material=material,
-                      vendor=rng.choice(LIBRARY_VENDORS), color_hex=colour(), extruder_temp=extruder,
-                      bed_temp=bed, density=density)
+        spool = dict(name='%s %s' % (material, rng.choice(LIBRARY_FINISHES)), material=material,
+                     vendor=rng.choice(LIBRARY_VENDORS), color_hex=colour(), extruder_temp=extruder,
+                     bed_temp=bed, density=density)
+        if rng.random() < 0.08:
+            spool['skip_ids'] = rng.randint(1, 3)
         if rng.random() < 0.06:
-            kwargs['multi_color_hexes'] = ','.join(colour() for _ in range(rng.randint(2, 3)))
+            spool['multi_color_hexes'] = ','.join(colour() for _ in range(rng.randint(2, 3)))
         initial = rng.choice([250, 500, 750, 1000, 1000, 1000, 2000, 3000])
         weighed = rng.random()
         remaining = None if weighed < 0.05 else 0 if weighed < 0.1 else initial if weighed < 0.3 \
             else round(initial * rng.random(), 1)
-        elsewhere = rng.random() < 0.06
-        db.add_spool(remaining_weight=remaining, initial_weight=None if remaining is None else initial,
-                     archived=rng.random() < 0.05,
-                     printer=rng.choice(LIBRARY_PRINTERS) if elsewhere else None,
-                     gate=rng.randrange(8) if elsewhere else None, **kwargs)
-
+        spool.update(remaining_weight=remaining, initial_weight=None if remaining is None else initial,
+                     archived=rng.random() < 0.05)
+        if rng.random() < 0.06:
+            spool.update(printer=rng.choice(LIBRARY_PRINTERS), gate=rng.randrange(8))
+        spools.append(spool)
+    for spool in gate_spools:
+        spools.insert(rng.randrange(len(spools) + 1), spool)
+    return spools
