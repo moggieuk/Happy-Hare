@@ -503,11 +503,15 @@ def library_spools(rng, gate_spools=(), count=100):
     def colour():
         return '%02X%02X%02X' % tuple(rng.randrange(256) for _ in range(3))
 
+    def filament_colour():
+        """About a fifth of filament is translucent: its colour carries an alpha"""
+        return colour() + ('%02X' % rng.randrange(0x50, 0xB1) if rng.random() < 0.2 else '')
+
     spools = []
     for _ in range(max(0, count - len(gate_spools))):
         material, extruder, bed, density = rng.choice(LIBRARY_MATERIALS)
         spool = dict(name='%s %s' % (material, rng.choice(LIBRARY_FINISHES)), material=material,
-                     vendor=rng.choice(LIBRARY_VENDORS), color_hex=colour(), extruder_temp=extruder,
+                     vendor=rng.choice(LIBRARY_VENDORS), color_hex=filament_colour(), extruder_temp=extruder,
                      bed_temp=bed, density=density)
         if rng.random() < 0.08:
             spool['skip_ids'] = rng.randint(1, 3)

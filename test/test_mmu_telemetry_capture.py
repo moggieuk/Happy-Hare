@@ -259,6 +259,15 @@ class TestTelemetryCapture(unittest.TestCase):
         self.assertEqual(state['macros']['_MMU_SERVO_CUTTER_VARS']['blade_pos'], cutter.variables['blade_pos'])
         self.assertEqual(state['printer']['mmu_machine']['mmu_cutter'], {'blade_pos': cutter.variables['blade_pos']})
 
+    def test_a_translucent_filament_colour_keeps_its_alpha_beside_the_six_digit_colour(self):
+        mmu = self.hh.mmu
+        colours = list(mmu.gate_color)
+        self.addCleanup(mmu.gate_color.__setitem__, slice(None), colours)
+        mmu.gate_color[:2] = ['ff000080', 'red']
+        recorded = self.State(mmu)()['printer']['mmu']
+        self.assertEqual(recorded['gate_color'][:2], ['ff0000', 'ff0000'])
+        self.assertEqual(recorded['gate_color_alpha'][:2], ['80', ''])
+
     def test_sensor_enablement_and_macro_dimensions_are_recorded(self):
         mmu = self.hh.mmu
         mmu.p.form_tip_macro = '_MMU_CUT_TIP'

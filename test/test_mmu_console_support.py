@@ -104,6 +104,18 @@ class TestConsoleHosting(unittest.TestCase):
         self.assertTrue(loose)
         self.assertIsNone(db.find_spool_by_uid('BADCAFE%03X' % loose[0]))
 
+    def test_about_a_fifth_of_the_filament_is_translucent(self):
+        mmu, db = self.console.hh.mmu, self.console.hh.moonraker.db
+        colours = [spool['filament']['color_hex'] for spool in db.spools.values() if spool['filament']['color_hex']]
+        translucent = [colour for colour in colours if len(colour) == 8]
+        self.assertTrue(0.1 < len(translucent) / len(colours) < 0.35, len(translucent))
+        # In the MMU too, and Spoolman agrees with the gate about it
+        gates = [gate for gate, colour in enumerate(mmu.gate_color) if len(colour) == 8]
+        self.assertTrue(gates)
+        held = [gate for gate in gates if mmu.gate_spool_id[gate] > 0]
+        for gate in held:
+            self.assertEqual(db.spools[mmu.gate_spool_id[gate]]['filament']['color_hex'].lower(), mmu.gate_color[gate])
+
     def test_the_console_is_served_from_its_own_checkout(self):
         url = 'http://127.0.0.1:%d/sim/console/' % self.bridge.port
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {'HH_CONSOLE_DIR': folder}):

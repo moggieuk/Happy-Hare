@@ -620,10 +620,12 @@ class Console:
         # A live fake Moonraker + Spoolman, seeded to agree with the primed gate map. Without
         # it every call Happy Hare makes to Moonraker goes into the void, so an NFC read ends
         # in "Automatic assignment of id timed out" 20s later instead of resolving a spool.
+        # A restart from the page boots with the bridge set aside, and is still served
+        served = self._wants_bridge() or self._restarting_for_web
+        if served and not a.no_prime:
+            self._translucent_filaments()
         if not a.no_moonraker:
             spools = self.hh.spools_for_gate_map()
-            # A restart from the page boots with the bridge set aside, and is still served
-            served = self._wants_bridge() or self._restarting_for_web
             if served:
                 spools = self._library_spools(spools)
             self.hh.attach_moonraker(spools=spools)
@@ -1082,6 +1084,19 @@ class Console:
         del self.sink[mark:]
         del self.sink_stamp[mark:]
         self._printed = min(self._printed, mark)
+
+    def _translucent_filaments(self):
+        """
+        About a fifth of the primed filament is translucent, and at least one: its colour is
+        given an alpha, through the same setter that primed it.
+        """
+        rng = random.Random((self.args.seed or 0) + 4)
+        gates = sorted(self.hh.primed)
+        for gate in rng.sample(gates, min(len(gates), max(1, round(len(gates) * 0.2)))):
+            attrs = self.hh.primed[gate]
+            attrs['color'] += '%02X' % rng.randrange(0x50, 0xB1)
+            self.hh.mmu.gate_maps.set_gate_filament_from_tag(gate, **attrs)
+            self.hh.mmu.p.default_gate_color[gate] = attrs['color'].lower()
 
     def _library_spools(self, gate_spools):
         """
