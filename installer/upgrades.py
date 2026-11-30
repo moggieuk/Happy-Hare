@@ -3,6 +3,25 @@ import logging
 
 class Upgrades:
 
+    def migrate_servo_cutter(self, cfg):
+        """Convert the old park-relative distance once, including same-version refreshes."""
+        section = "gcode_macro _MMU_SERVO_CUTTER_VARS"
+        old = cfg.get(section, "variable_feed_length")
+        if old is None:
+            return
+        if float(old) >= 0 and not cfg.has_option(section, "variable_blade_pos"):
+            # This shared macro uses the first unit's datum when upgrading a multi-unit setup.
+            units = (cfg.get("mmu_machine", "units") or "").replace(',', ' ').split()
+            params = "mmu_unit_parameters " + units[0] if units else next(
+                (s for s in cfg.sections() if s.startswith("mmu_unit_parameters ")), None)
+            parking = cfg.get(params, "gate_parking_distance") if params else None
+            if parking is None:
+                raise ValueError("Servo cutter: cannot migrate feed_length without the first unit's gate_parking_distance")
+            blade = float(old) + float(parking)
+            cfg.set(section, "variable_blade_pos", "%g" % blade)
+            logging.warning("Servo cutter: migrated feed_length %s to blade_pos %g", old, blade)
+        cfg.remove_option(section, "variable_feed_length")
+
     def version_str(self, version):
         """(4, 9) -> '4.9'"""
         return f"{version[0]}.{version[1]}"

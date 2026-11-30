@@ -599,6 +599,8 @@ def expand_value_markup(kconf, text):
 # MMU_UNITS, KLIPPER_HOME, ...) cannot be renamed this way - that needs a
 # pass that rewrites the file itself.
 HH_RENAMED_SYMBOLS = {
+    # Geometry conversion is handled by _migrate_servo_cutter, not a literal rename.
+    "VAR_SERVO_CUTTER_FEED_LENGTH": "VAR_SERVO_CUTTER_BLADE_POS",
     # v4.x: the Blobifier stepper dropped its "STEPPER" infix so the TMC
     # driver definitions could be shared with the gear and selector steppers.
     # The infix was never consistent - the chip-identity symbols
@@ -1510,10 +1512,34 @@ class Kconfig(object):
                     choice.unset_value()
 
         if replace:
-            self._migrate_renamed_symbols(filter_defaults)
+            self._migrate_renamed_symbols(filter_defaults, filename)
             self._migrate_i2c_buses()
 
-    def _migrate_renamed_symbols(self, filter_defaults):
+    def _migrate_servo_cutter(self, raw, filename, blade):
+        """Convert a removed feed-length assignment using the first unit's saved datum."""
+        from shared_components import read_values, split_units, unit_file
+
+        feed = float(raw.strip('"'))
+        if feed < 0:  # Transitional disabled legacy setting
+            return
+        with self._open_config(filename) as config_file:
+            path = config_file.name
+        saved = read_values(path)
+        parking = saved.get("PARAM_GATE_PARKING_DISTANCE")
+        if parking is None:
+            units = split_units(saved.get("MMU_UNITS", ""))
+            if units:
+                parking = read_values(unit_file(path, units[0])).get("PARAM_GATE_PARKING_DISTANCE")
+            else:
+                symbol = self.syms.get("PARAM_GATE_PARKING_DISTANCE")
+                parking = symbol.str_value if symbol is not None and symbol.nodes else None
+        if parking is None:
+            raise KconfigError("Servo cutter: cannot migrate feed_length without the first unit's gate_parking_distance")
+        if blade.set_value("%g" % (feed + float(parking))):
+            blade._was_set = True
+            blade._was_default = False
+
+    def _migrate_renamed_symbols(self, filter_defaults, filename):
         """Carry a saved value from a renamed symbol to its successor.
 
         Fires only while the old name is still present in the file, so it is
@@ -1537,6 +1563,13 @@ class Kconfig(object):
 
             new_sym = self.syms.get(new_name)
             if not new_sym or not new_sym.nodes:
+                continue
+
+            # Old cutter defaults describe physical geometry too: convert them even
+            # when filtering defaults, unless an explicit new position already exists.
+            if old_name == "VAR_SERVO_CUTTER_FEED_LENGTH":
+                if not new_sym._was_set:
+                    self._migrate_servo_cutter(raw, filename, new_sym)
                 continue
 
             # A recorded default is not a user choice; leave it to resolve
