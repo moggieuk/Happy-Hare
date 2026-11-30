@@ -50,6 +50,7 @@ from test.hh import session as hh_session           # noqa: E402
 from test.hh import bootstrap                       # noqa: E402
 from test.hh import print_job                       # noqa: E402
 from test.hh.webui_bridge import WebUiBridge        # noqa: E402
+from test.hh.spoolman import seed_library          # noqa: E402
 
 # -- optional readline, mirroring utils/sync_feedback_sim.py -------------------------
 HAVE_READLINE = False
@@ -620,6 +621,9 @@ class Console:
         # in "Automatic assignment of id timed out" 20s later instead of resolving a spool.
         if not a.no_moonraker:
             self.hh.attach_moonraker(spools=self.hh.spools_for_gate_map())
+            # A web page can browse Spoolman through the bridge: give it a library worth browsing
+            if self._wants_bridge():
+                seed_library(self.hh.moonraker.db, random.Random((a.seed or 0) + 3))
 
         if self._wants_bridge():
             self._start_bridge(API_PORT if a.serve is None else a.serve, explicit=a.serve is not None)

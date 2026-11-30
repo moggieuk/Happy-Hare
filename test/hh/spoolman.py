@@ -142,7 +142,7 @@ class InMemorySpoolman:
 
     def add_filament(self, name='PLA Basic', material='PLA', vendor='TestVendor',
                      color_hex='FF0000', extruder_temp=220, bed_temp=55,
-                     density=1.24, external_id=None):
+                     density=1.24, external_id=None, multi_color_hexes=None):
         vid = self.add_vendor(vendor)
         fid = self._take_id('filament')
         self.filaments[fid] = {
@@ -153,10 +153,13 @@ class InMemorySpoolman:
             'external_id': external_id,
             'vendor': dict(self.vendors[vid]),
         }
+        if multi_color_hexes:
+            # Spoolman leaves color_hex unset on a multi-colour filament
+            self.filaments[fid].update(color_hex=None, multi_color_hexes=multi_color_hexes)
         return fid
 
     def add_spool(self, filament_id=None, uid=None, printer=None, gate=None,
-                  remaining_weight=1000, initial_weight=None, **filament_kwargs):
+                  remaining_weight=1000, initial_weight=None, archived=False, **filament_kwargs):
         if filament_id is None:
             filament_id = self.add_filament(**filament_kwargs)
         sid = self._take_id('spool')
@@ -178,6 +181,8 @@ class InMemorySpoolman:
             'remaining_weight': remaining_weight,
             'initial_weight': remaining_weight if initial_weight is None else initial_weight,
         }
+        if archived:
+            self.spools[sid]['archived'] = True
         return sid
 
     def spool_uids(self, spool_id):
@@ -330,7 +335,13 @@ class InMemorySpoolman:
                 return Response(200)
             return Response(405)
         if method == 'GET':
-            return Response(200, [self._render_spool(sid) for sid in self.spools])
+            # Archived spools are listed only on request, and only an id sort is modelled
+            archived = query.get('allow_archived', ['false'])[0].lower() == 'true'
+            ids = [sid for sid in self.spools if archived or not self.spools[sid].get('archived')]
+            order = query.get('sort', [''])[0]
+            if order.startswith('id'):
+                ids.sort(reverse=order.endswith(':desc'))
+            return Response(200, [self._render_spool(sid) for sid in ids])
         if method == 'POST':
             return self._create_spool(body or {})
         return Response(405)
@@ -470,3 +481,42 @@ class InMemorySpoolman:
             }
             return Response(200, self.filaments[fid])
         return Response(405)
+
+
+# A library to browse: what a Spoolman that has been in use for a while holds besides the spools in the MMU
+LIBRARY_MATERIALS = [('PLA', 210, 60, 1.24), ('PLA+', 215, 60, 1.24), ('PETG', 240, 80, 1.27), ('ABS', 250, 100, 1.04),
+                     ('ASA', 255, 100, 1.07), ('TPU', 225, 50, 1.21), ('PA', 265, 90, 1.14), ('PC', 275, 110, 1.20),
+                     ('PLA-CF', 220, 60, 1.29), ('PETG-CF', 255, 80, 1.30)]
+LIBRARY_VENDORS = ['Polymaker', 'Prusament', 'eSun', 'Bambu Lab', 'Sunlu', 'Overture', 'Fiberlogy', 'Elegoo']
+LIBRARY_FINISHES = ['Basic', 'Matte', 'Silk', 'Galaxy', 'Pro', 'High Speed', 'Translucent']
+LIBRARY_PRINTERS = ['voron-24', 'trident']
+
+
+def seed_library(db, rng, count=100):
+    """
+    Fill the database up to `count` spools with a repeatable mix: full, part used, empty and
+    unweighed spools, a few multi-colour filaments, a few archived, a few that another
+    printer's MMU holds, and gaps where spools were deleted.
+    """
+    def colour():
+        return '%02X%02X%02X' % tuple(rng.randrange(256) for _ in range(3))
+
+    while len(db.spools) < count:
+        if rng.random() < 0.08:
+            db._next_id['spool'] += rng.randint(1, 3)
+        material, extruder, bed, density = rng.choice(LIBRARY_MATERIALS)
+        kwargs = dict(name='%s %s' % (material, rng.choice(LIBRARY_FINISHES)), material=material,
+                      vendor=rng.choice(LIBRARY_VENDORS), color_hex=colour(), extruder_temp=extruder,
+                      bed_temp=bed, density=density)
+        if rng.random() < 0.06:
+            kwargs['multi_color_hexes'] = ','.join(colour() for _ in range(rng.randint(2, 3)))
+        initial = rng.choice([250, 500, 750, 1000, 1000, 1000, 2000, 3000])
+        weighed = rng.random()
+        remaining = None if weighed < 0.05 else 0 if weighed < 0.1 else initial if weighed < 0.3 \
+            else round(initial * rng.random(), 1)
+        elsewhere = rng.random() < 0.06
+        db.add_spool(remaining_weight=remaining, initial_weight=None if remaining is None else initial,
+                     archived=rng.random() < 0.05,
+                     printer=rng.choice(LIBRARY_PRINTERS) if elsewhere else None,
+                     gate=rng.randrange(8) if elsewhere else None, **kwargs)
+
