@@ -184,7 +184,8 @@ class ReplayState:
             extruder['filament_remaining_color'] = display_color(extruder['filament_remaining_color'])
         macro_name = mmu._macro_name(mmu.p.form_tip_macro)
         macros = {}
-        for name in (macro_name, macro_name + '_VARS'):
+        names = [macro_name, macro_name + '_VARS'] + (['_MMU_SERVO_CUTTER_VARS'] if mmu.has_mmu_cutter else [])
+        for name in names:
             obj = mmu.printer.lookup_object('gcode_macro ' + name, None)
             if obj is not None:
                 macros[name] = {key: obj.variables[key] for key in self.MACRO_VARIABLES if key in obj.variables}
