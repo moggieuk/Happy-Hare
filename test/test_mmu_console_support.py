@@ -204,6 +204,13 @@ class TestConsoleHosting(unittest.TestCase):
         self.assertIn('Happy Hare console  profile=encoder', self.out.getvalue())
         self.assertIn('Happy Hare Console: http://127.0.0.1:%d/sim/console/' % port, self.out.getvalue())
 
+    def test_a_profile_restarted_from_the_page_has_the_library_too(self):
+        with contextlib.redirect_stdout(self.out), mock.patch.object(self.console, 'clear_log'):
+            self.bridge.rpc_sim_console_restart(None, {'profile': 'encoder'})
+        mmu, db = self.console.hh.mmu, self.console.hh.moonraker.db
+        self.assertGreaterEqual(len(db.spools), 100)
+        self.assertTrue(any(sid > 0 for sid in mmu.gate_spool_id))
+
     def test_restart_tells_connected_pages_the_printer_is_ready_again(self):
         sent=[]
         self.bridge.clients.add(mock.Mock(send_text=sent.append))

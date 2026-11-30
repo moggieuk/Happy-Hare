@@ -509,6 +509,7 @@ class Console:
         self.hh = None
         self.fil = None
         self.bridge = None                          # the web UI's Moonraker API
+        self._restarting_for_web = False
         self.bridge_error = None                    # why it did not start, if it was asked to
         self.bridge_notice = None                   # that it moved off a busy default port
         self.cutter_telemetry_unsubscribe = None
@@ -621,10 +622,12 @@ class Console:
         # in "Automatic assignment of id timed out" 20s later instead of resolving a spool.
         if not a.no_moonraker:
             spools = self.hh.spools_for_gate_map()
-            if self._wants_bridge():
+            # A restart from the page boots with the bridge set aside, and is still served
+            served = self._wants_bridge() or self._restarting_for_web
+            if served:
                 spools = self._library_spools(spools)
             self.hh.attach_moonraker(spools=spools)
-            if self._wants_bridge():
+            if served:
                 self._assign_library_spools()
 
         if self._wants_bridge():
@@ -701,6 +704,7 @@ class Console:
         bridge.console_support.close()
         self.bridge = None  # Keep HTTP and browser connections alive across the reboot.
         self.args.no_serve = True
+        self._restarting_for_web = True
         self.args.profile = profile
         try:
             try:
@@ -711,6 +715,7 @@ class Console:
                 raise
         finally:
             self.args.no_serve = no_serve
+            self._restarting_for_web = False
             self.bridge = bridge
             bridge.session = self.hh
             from test.hh.console_support import ConsoleSupport
