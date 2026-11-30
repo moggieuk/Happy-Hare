@@ -74,6 +74,23 @@ class TestConsoleHosting(unittest.TestCase):
         unit = self.bridge.rpc_printer_objects_query(None, {'objects': {'mmu_machine': None}})['status']['mmu_machine']['unit_0']
         self.assertEqual((unit['vendor'], unit['display_name']), ('BoxTurtle', 'BoxTurtle-0'))
 
+    def test_the_spoolman_library_is_listed_through_the_bridge(self):
+        db = self.console.hh.moonraker.db
+        self.assertIn('spoolman', self.bridge.rpc_server_info(None, {})['components'])
+        self.assertTrue(self.bridge.rpc_server_spoolman_status(None, {})['spoolman_connected'])
+        reply = self.bridge.rpc_server_spoolman_proxy(None, {
+            'request_method': 'GET', 'path': '/v1/spool', 'query': 'sort=id:desc', 'use_v2_response': True})
+        self.assertIsNone(reply['error'])
+        ids = [spool['id'] for spool in reply['response']]
+        self.assertEqual(ids, sorted(ids, reverse=True))
+        self.assertGreaterEqual(len(db.spools), 100)
+        archived = {sid for sid, spool in db.spools.items() if spool.get('archived')}
+        self.assertTrue(archived)
+        self.assertEqual(set(ids), set(db.spools) - archived)
+        missing = self.bridge.rpc_server_spoolman_proxy(None, {
+            'request_method': 'GET', 'path': '/v1/spool/999999', 'use_v2_response': True})
+        self.assertEqual((missing['response'], missing['error']['status_code']), (None, 404))
+
     def test_the_console_is_served_from_its_own_checkout(self):
         url = 'http://127.0.0.1:%d/sim/console/' % self.bridge.port
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {'HH_CONSOLE_DIR': folder}):

@@ -540,7 +540,7 @@ class WebUiBridge:
         return {
             'klippy_connected': True, 'klippy_state': 'ready',
             'components': ['database', 'file_manager', 'klippy_apis', 'machine', 'history',
-                           'mmu_server'],
+                           'mmu_server'] + (['spoolman'] if self._spoolman() is not None else []),
             'failed_components': [], 'registered_directories': ['config', 'gcodes'],
             'warnings': [], 'websocket_count': len(self.clients),
             'moonraker_version': 'v0.9.3-sim', 'missing_klippy_requirements': [],
@@ -594,8 +594,29 @@ class WebUiBridge:
     def rpc_machine_device_power_devices(self, conn, params):
         return {'devices': []}
 
+    def _spoolman(self):
+        """The session's fake Spoolman, where it has a Moonraker."""
+        return getattr(getattr(self.session, 'moonraker', None), 'db', None)
+
     def rpc_server_spoolman_status(self, conn, params):
-        return {'spoolman_connected': False, 'pending_reports': [], 'spool_id': None}
+        return {'spoolman_connected': self._spoolman() is not None, 'pending_reports': [], 'spool_id': None}
+
+    def rpc_server_spoolman_proxy(self, conn, params):
+        """Moonraker's pass-through to Spoolman's REST API, in its v1 and v2 reply forms."""
+        db = self._spoolman()
+        if db is None:
+            raise RpcError('Spoolman server not available')
+        query = params.get('query')
+        reply = db.handle(params.get('request_method', 'GET'),
+                          'http://spoolman/api' + params.get('path', '') + ('?' + query if query else ''),
+                          params.get('body'))
+        if not params.get('use_v2_response'):
+            if reply.has_error():
+                raise RpcError(str(reply.error or reply.status_code))
+            return reply.json()
+        if reply.has_error():
+            return {'response': None, 'error': {'status_code': reply.status_code, 'message': str(reply.error or '')}}
+        return {'response': reply.json(), 'error': None}
 
     def rpc_sim_unsupported(self, conn, params):
         """Not Moonraker: which methods a UI asked for that this bridge does not serve."""
