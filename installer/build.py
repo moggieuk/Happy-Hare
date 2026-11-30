@@ -711,7 +711,6 @@ def split_csv(raw):
 
 def upgrade_hhconfig(hhcfg, label):
     """Apply version upgrade transforms to the aggregated existing config"""
-    Upgrades().migrate_servo_cutter(hhcfg)
     to_version = get_target_version()
     from_version = get_current_version(hhcfg)
 

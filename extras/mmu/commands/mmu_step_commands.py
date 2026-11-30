@@ -67,8 +67,7 @@ class MmuStepLoadGateCommand(BaseCommand):
                 else:
                     overshoot = mmu._load_gate(home_to_edge=True)
                     # A short target can require retracting after encoder pickup.
-                    if target != overshoot:
-                        mmu.move_filament("Position from gate endstop", target - overshoot)
+                    mmu.move_filament("Position from gate endstop", target - overshoot)
                     mmu.movequeue_wait() # Finish positioning before a following cutter command.
         except MmuError as ee:
             if target is not None:
