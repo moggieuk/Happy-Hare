@@ -857,7 +857,6 @@ class MmuController(MmuFilamentMovement):
             'is_homed': all(unit.selector.is_homed for unit in self.mmu_machine.units),
             'print_state': self.psm.print_state,
             'unit': self.unit_selected,
-            'gate_parking_distance': self.mmu_unit().p.gate_parking_distance,
             'tool': self.tool_selected,
             'gate': self._next_gate if self._next_gate is not None else self.gate_selected,
             'active_filament': self.active_filament,

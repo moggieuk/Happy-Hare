@@ -122,12 +122,6 @@ class TestConfigLoad(unittest.TestCase):
                 self.assertIs(type(status['kalico']), int)
                 self.assertEqual(status['kalico'], expected)
 
-    def test_status_exposes_live_gate_parking_distance(self):
-        mmu = self.hh.mmu
-        for parking in (-13., 10.):
-            with self.subTest(parking=parking), patch.object(mmu.mmu_unit().p, 'gate_parking_distance', parking):
-                self.assertEqual(mmu.get_status(0)['gate_parking_distance'], parking)
-
 
 class TestInitialStatusSchema(unittest.TestCase):
     """The first status snapshot must establish every public subscription field."""

@@ -22,14 +22,10 @@ class TestServoCutter(unittest.TestCase):
         self.assertEqual(self.parser[SECTION]['variable_blade_pos'], '35')
         self.assertNotIn('variable_feed_length', self.parser[SECTION])
 
-    def test_move_accounts_for_signed_parking(self):
-        for parking, expected in ((-13, 58), (-23, 68), (10, 35), (0, 45)):
-            with self.subTest(parking=parking):
-                body = self.template.render(printer={
-                    'mmu': {'gate_parking_distance': parking},
-                    SECTION: dict(blade_pos=35, cut_length=10, cut_attempts=1)},
-                    action_respond_info=lambda msg: '')
-                self.assertIn('_MMU_STEP_MOVE MOVE=%s' % expected, body)
+    def test_macro_targets_blade_plus_cut_length_without_printer_status(self):
+        body = self.template.render(printer={
+            SECTION: dict(blade_pos=35, cut_length=10, cut_attempts=1)})
+        self.assertIn('_MMU_STEP_LOAD_GATE TARGET=45', body)
 
     def installed(self, parking=(-13,), blade=None):
         config = ConfigBuilder()

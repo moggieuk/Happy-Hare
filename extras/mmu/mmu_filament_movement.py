@@ -350,7 +350,7 @@ class MmuFilamentMovement:
         run_post_preload_macro()
 
 
-    def _load_gate(self, allow_retry=True, extra_homing=0.0, mark_empty_on_failure=True):
+    def _load_gate(self, allow_retry=True, extra_homing=0.0, mark_empty_on_failure=True, home_to_edge=False):
         """
         Load filament into gate. This is considered the starting position for the rest of the filament loading
         process. Note that this may overshoot the home position for the "encoder" technique but subsequent
@@ -365,6 +365,8 @@ class MmuFilamentMovement:
             extra_homing: Added to the gate_homing_max budget, for callers that start further
                 back than a normal load - e.g. MMU_NFC_SCAN re-homing to the gate after
                 jogging behind it. Mirrors _unload_gate's extra_homing.
+            home_to_edge: Reverse-home off an already triggered sensor even with positive
+                parking, so callers positioning from the endstop get a measured datum.
 
             mark_empty_on_failure: If True, a failed pickup marks the gate EMPTY and sets
                 filament position to UNLOADED. If False, the gate's sensors decide: an
@@ -382,7 +384,8 @@ class MmuFilamentMovement:
             self._validate_gate_config("load", profile.endstop)
         try:
             overshoot, _tag_read = self._home_to_gate(
-                profile, extra_homing=extra_homing, mark_empty_on_failure=mark_empty_on_failure)
+                profile, extra_homing=extra_homing, mark_empty_on_failure=mark_empty_on_failure,
+                home_to_edge=home_to_edge)
             return overshoot
         except MmuGateHomingMiss:
             raise # Already recorded as empty by _home_to_gate()
@@ -394,7 +397,8 @@ class MmuFilamentMovement:
             raise
 
 
-    def _home_to_gate(self, profile, extra_homing=0.0, nfc=None, label="load", mark_empty_on_failure=True):
+    def _home_to_gate(self, profile, extra_homing=0.0, nfc=None, label="load", mark_empty_on_failure=True,
+                      home_to_edge=False):
         """
         Primitive: home filament FORWARD into the gate. Driven by 'profile', so the same
         code serves a normal load (gate_*) and a preload (gate_preload_*).
@@ -412,6 +416,7 @@ class MmuFilamentMovement:
                 see _preload_gate, which needs to know whether it exists before it logs.
             label: "load" / "preload" - used in configuration validation errors.
             mark_empty_on_failure: See _load_gate().
+            home_to_edge: See _load_gate(); applies to plain switch homing.
 
         Returns:
             (overshoot, tag_read): overshoot past the gate home point - the measured
@@ -485,7 +490,7 @@ class MmuFilamentMovement:
                         else f"Retry homing to gate sensor (retry #{i})"
                     )
                     h_dir = -1 if (
-                        profile.parking_distance < 0
+                        (profile.parking_distance < 0 or home_to_edge)
                         and self.sensor_manager.check_sensor(endstop_name)
                     ) else 1
                     actual, homed, measured, _ = self.move_filament(

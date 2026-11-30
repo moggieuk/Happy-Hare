@@ -50,7 +50,7 @@ menu "Servo cutter at MMU      (_MMU_SERVO_CUTTER)"
     help
       Blade position relative to the gate homing endstop, in mm.
       Positive is toward the toolhead. Measure for your cutter.
-      Feed travel = blade_pos - gate_parking_distance + cut_length.
+      Homes first, then positions at blade_pos + cut_length.
       To convert: blade_pos = old feed_length + gate_parking_distance.
 
   config VAR_SERVO_CUTTER_CUT_LENGTH
