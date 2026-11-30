@@ -363,6 +363,33 @@ class TestQidiBoxMotionSensorHub(unittest.TestCase):
             hh.close()
 
 
+class TestQidiBoxEncoderModOnBufferHub(unittest.TestCase):
+    """With the buffer hub PB0 is the tension switch, so an encoder added as a mod
+    defaults to PC3. Nothing changes unless "Has encoder?" is selected.
+    """
+
+    SYMS = {"MMU_TYPE_QIDI_BOX_1_0": True, "MMU_HAS_ENCODER": True}
+
+    @classmethod
+    def setUpClass(cls):
+        with cfg._env(cfg._SINGLE_UNIT_ENV):
+            cls.kconfig = cfg._kconfig("qidi_box_encoder_mod", cls.SYMS)
+        cls.hardware = cfg.render(profiles.Profile("qidi_box_encoder_mod", syms=cls.SYMS))[
+            "config/base/mmu_hardware.cfg"]
+        cls.default_hardware = cfg.render(profiles.Profile(
+            "qidi_box_no_encoder", syms={"MMU_TYPE_QIDI_BOX_1_0": True}))["config/base/mmu_hardware.cfg"]
+
+    def test_encoder_defaults_to_pc3_and_keeps_the_buffer(self):
+        self.assertTrue(self.kconfig.is_enabled("OPTION_QIDI_BOX_BUFFER"))
+        self.assertEqual(self.kconfig.get("PIN_ENCODER"), "unit0:PC3")
+        self.assertRegex(self.hardware, r"encoder_pin\s*:\s*unit0:PC3")
+        self.assertRegex(self.hardware, r"tension_pin\s*:\s*\^unit0:PB0")
+
+    def test_no_encoder_rendered_by_default(self):
+        self.assertNotIn("PC3", self.default_hardware)
+        self.assertNotIn("[mmu_encoder", self.default_hardware)
+
+
 class TestQidiBoxDryerHardware(unittest.TestCase):
 
     SECTION = re.compile(r"^\[([^\]]+)\]", re.M)
