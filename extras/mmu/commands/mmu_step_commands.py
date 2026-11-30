@@ -37,10 +37,12 @@ class MmuStepLoadGateCommand(BaseCommand):
     HELP_BRIEF = "User composable loading step: Move filament from gate to start of bowden"
     HELP_PARAMS = (
         f"{CMD}: {HELP_BRIEF}\n"
+        + "TARGET = mm   Optional signed position from gate endstop after homing (starts parked)\n"
     )
     HELP_SUPPLEMENT = (
         "Examples:\n"
         + f"{CMD} ...Load filament from the gate to the start of the bowden (used in custom load sequences)\n"
+        + f"{CMD} TARGET=45 ...Home then position 45mm past the endstop, compensating encoder overshoot; abort on failure\n"
     )
 
     def __init__(self, mmu):
@@ -49,11 +51,28 @@ class MmuStepLoadGateCommand(BaseCommand):
 
     def _run(self, gcmd):
         mmu = self.mmu
+        target = gcmd.get_float('TARGET', None)
 
         try:
+            if target is not None:
+                if not mmu.is_enabled or mmu.gate_selected < 0:
+                    raise MmuError("TARGET requires an enabled MMU with a selected gate")
+                if mmu.filament_pos != FILAMENT_POS_UNLOADED:
+                    raise MmuError("TARGET requires filament parked in the selected gate")
+                if mmu._shared_gate_path_occupied(mmu.mmu_unit().p.gate_homing_endstop, mmu.gate_selected):
+                    raise MmuError("Cannot load to TARGET: shared gate path is occupied")
             with mmu.wrap_sync_gear_to_extruder():
-                mmu._load_gate()
+                if target is None:
+                    mmu._load_gate()
+                else:
+                    overshoot = mmu._load_gate(home_to_edge=True)
+                    # A short target can require retracting after encoder pickup.
+                    mmu.move_filament("Position from gate endstop", target - overshoot)
+                    mmu.movequeue_wait() # Finish positioning before a following cutter command.
         except MmuError as ee:
+            if target is not None:
+                # A caller such as the cutter must not continue after failed homing.
+                raise gcmd.error("_MMU_STEP_LOAD_GATE: %s" % str(ee)) from ee
             mmu.handle_mmu_error(ee.with_message("_MMU_STEP_LOAD_GATE: %s" % str(ee)))
 
 

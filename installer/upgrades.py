@@ -133,6 +133,30 @@ class Upgrades:
                             section[len("mmu_unit "):])
             cfg.set(section, "filament_always_gripped", "1")
 
+    def upgrade_4_2_to_4_3(self, cfg):
+        self._upgrade_servo_cutter_blade_pos(cfg)
+
+    def _upgrade_servo_cutter_blade_pos(self, cfg):
+        """
+        The servo cutter's feed_length was measured from the parked filament; blade_pos is
+        measured from the gate homing endstop, so add the first unit's gate_parking_distance.
+        """
+        section = "gcode_macro _MMU_SERVO_CUTTER_VARS"
+        if not cfg.has_option(section, "variable_feed_length"):
+            return
+
+        units = (cfg.get("mmu_machine", "units") or "").replace(",", " ").split()
+        params = "mmu_unit_parameters %s" % units[0] if units else None
+        if params and cfg.has_option(params, "gate_parking_distance") and not cfg.has_option(section, "variable_blade_pos"):
+            feed = float(cfg.get(section, "variable_feed_length"))
+            blade = feed + float(cfg.get(params, "gate_parking_distance"))
+            logging.warning("Servo cutter: feed_length %g replaced by blade_pos %g (from the gate homing endstop)",
+                            feed, blade)
+            cfg.set(section, "variable_blade_pos", "%g" % blade)
+        else:
+            logging.warning("Servo cutter: feed_length removed. Check blade_pos (from the gate homing endstop)")
+        cfg.remove_option(section, "variable_feed_length")
+
 # Upgrade from v3 is possible but difficult and requires a lot of testing. Therefore for
 # now I'm going to assume at least a v4.0.0 starting point for sanity. In case I ever
 # add upgrade from previous versions, the logic is mostly here:

@@ -112,11 +112,11 @@ class ReplayState:
         return sets
 
     def mmu_cutter(self):
-        """The post-unload cutter at the MMU, placed by its feed length from the gate parking position."""
+        """The post-unload cutter, referenced to the gate homing endstop."""
         if not self.mmu.has_mmu_cutter:
             return None
         macro = self.mmu.printer.lookup_object('gcode_macro _MMU_SERVO_CUTTER_VARS', None)
-        return dict(feed_length=macro.variables.get('feed_length') if macro else None)
+        return dict(blade_pos=macro.variables.get('blade_pos') if macro else None)
 
     def scopes(self):
         """Config section name -> state paths holding that section's parameters."""

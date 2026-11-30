@@ -44,15 +44,14 @@ menu "Servo cutter at MMU      (_MMU_SERVO_CUTTER)"
   comment "_"
   comment "_Feed and cut behavior"
 
-  config VAR_SERVO_CUTTER_FEED_LENGTH
-    float "Feed length (mm)          "
-    default 48
+  config VAR_SERVO_CUTTER_BLADE_POS
+    float "Blade position (mm)       "
+    default 35
     help
-      Distance in millimeters from the gate parking position to the cutter blade.
-      This is important because the filament is first parked and then pushed back
-      this distance before the cutter blade is applied.  EREC cutter examples:
-      - ERCF v1.1: 58
-      - ERCF v2  : 48
+      Blade position relative to the gate homing endstop, in mm.
+      Positive is toward the toolhead. Measure for your cutter.
+      Homes first, then positions at blade_pos + cut_length.
+      To convert: blade_pos = old feed_length + gate_parking_distance.
 
   config VAR_SERVO_CUTTER_CUT_LENGTH
     float "Cut length (mm)           "

@@ -227,8 +227,8 @@ The servo cutter at the MMU (`SERVO_CUTTER_ACTION`, run as the post-unload exten
 emits `_MMU_SEND_TELEMETRY EVENT="cut" CUTTER="mmu"` before each closing of the servo and
 `EVENT="release"` after it, once per cut attempt. These records have `cutter: mmu` and no
 blade position. When a post-unload cutter is
-configured the baseline holds `mmu_machine.mmu_cutter.feed_length`, the distance from the
-gate parking position to the blade; otherwise `mmu_cutter` is null.
+configured the baseline holds `mmu_machine.mmu_cutter.blade_pos`, the signed distance from the
+gate homing endstop to the blade (positive toward the toolhead); otherwise `mmu_cutter` is null.
 
 Happy Hare emits structured records directly in `move_filament()`, after
 resolving speed/acceleration and gate overrides.
