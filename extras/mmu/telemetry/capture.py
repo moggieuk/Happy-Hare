@@ -54,6 +54,12 @@ def display_color(color):
     return MmuColorUtils.color_to_rgb_hex(color, '808182')[:6]
 
 
+def display_alpha(color):
+    """The alpha of a translucent filament colour as two hex digits, empty when it has none"""
+    from ..mmu_utils import MmuColorUtils
+    return MmuColorUtils.color_to_rgb_hex(color, '808182')[6:8]
+
+
 def apply_changes(state, delta):
     for change in delta:
         target = state
@@ -196,6 +202,7 @@ class ReplayState:
                      filament_position=round(drive.get_filament_position(), 2),
                      selector=mmu.selector().get_status(now),
                      sync_mode=drive.get_sync_mode(), gate_status=list(mmu.gate_status), gate_color=[display_color(c) for c in mmu.gate_color],
+                     gate_color_alpha=[display_alpha(c) for c in mmu.gate_color],
                      gate_initial_weight=list(mmu.gate_initial_weight), gate_remaining_weight=list(mmu.gate_remaining_weight),
                      **{name: list(getattr(mmu, name)) for name in self.GATE_MAP_ATTRIBUTES},
                      active_sensors=[name for name, (_, sensor) in sensors.items() if id(sensor) in active],
