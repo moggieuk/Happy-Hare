@@ -1252,7 +1252,9 @@ class MmuServer:
         filament = spool_info["filament"]
         name = filament.get('name', '')
         material = filament.get('material', '')
-        color_hex = filament.get('color_hex', '').strip('#')[:8].lower() # Remove problematic First # character if present
+        # A multi-colour filament has no color_hex of its own: it is shown in its first colour
+        color_hex = filament.get('color_hex') or (filament.get('multi_color_hexes') or '').split(',')[0]
+        color_hex = color_hex.strip('#')[:8].lower() # Remove problematic First # character if present
         temp = filament.get('settings_extruder_temp', '')
         bed_temp = filament.get('settings_bed_temp', '')
         vendor = filament.get('vendor', {}).get('name', '')

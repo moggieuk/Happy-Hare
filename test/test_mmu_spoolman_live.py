@@ -69,6 +69,11 @@ class TestCacheKeptCurrent(LiveTestCase):
         self.assertEqual(self.server.spool_location[1][2]['remaining_weight'], 432)
         self.assertEqual(self.gate_map_commands(), [])
 
+    def test_a_multi_colour_filament_takes_its_first_colour(self):
+        """Spoolman has no color_hex on a multi-colour filament, only multi_color_hexes."""
+        self.edit_spool(3, filament={'color_hex': None, 'multi_color_hexes': 'AA0000,00BB00'})
+        self.assertEqual(self.server.spool_location[3][2]['color'], 'aa0000')
+
     def test_new_tag_resolves_without_rebuild(self):
         self.db.link_tag(UID, spool_id=3)
         self.send('updated', 'spool', self.db._render_spool(3))
