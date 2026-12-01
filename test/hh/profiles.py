@@ -437,12 +437,17 @@ NFC_SPOOLMAN_SHARED = NFC_SINGLE.derive(
 # shaped around one selector type.
 TRADRACK = Profile(
     'tradrack',
-    syms={'MMU_TYPE_TRADRACK_1_0': True},
-    description='Tradrack 1.0 - physical LinearServoSelector')
+    syms={
+        'MMU_TYPE_TRADRACK_1_0': True,
+        # The one profile where Spoolman decides what is in each gate
+        'CHOICE_SPOOLMAN_SUPPORT_PULL': True,
+    },
+    description='Tradrack 1.0 - physical LinearServoSelector, Spoolman pull')
 
 TRADRACK_ENCODER = TRADRACK.derive(
     'tradrack_encoder',
     syms={
+        'CHOICE_SPOOLMAN_SUPPORT_OFF': True,
         'MOD_BINKY': True,
         'MMU_HAS_ENCODER': True,
         # Binky occupies the board's shared-exit connector; wire that switch to the printer MCU.
@@ -1099,7 +1104,8 @@ ERCF_MMU_CUTTER = Profile(
 
 TRADRACK_MAX_GATES = TRADRACK.derive(
     'tradrack_max_gates',
-    syms=dict({'PARAM_NUM_GATES': MAX_GATES,
+    syms=dict({'CHOICE_SPOOLMAN_SUPPORT_OFF': True,
+               'PARAM_NUM_GATES': MAX_GATES,
                'MMU_HAS_SENSOR_ENTRY': True,
                'MMU_HAS_SENSOR_EXIT': True},
               **_per_gate_pins(range(MAX_GATES), 100, 'ENTRY_SENSOR', 'EXIT_SENSOR', prefix='^unit0:')),

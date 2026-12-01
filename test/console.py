@@ -86,6 +86,7 @@ API_PORT = 7125                                 # Local simulator web API and Ha
 # Gate availability values accepted by MMU_GATE_MAP. These stay local because importing
 # production `extras` before hh_session installs fake Klipper contaminates module resolution.
 GATE_EMPTY = 0
+SPOOLMAN_OFF, SPOOLMAN_PULL = 'off', 'pull'
 GATE_AVAILABLE = 1
 GATE_AVAILABLE_FROM_BUFFER = 2
 
@@ -1101,12 +1102,14 @@ class Console:
     def _library_spools(self, gate_spools):
         """
         A web page can browse Spoolman through the bridge, so give it a library worth browsing:
-        the gates' spools scattered among a hundred. One or two filaments in the MMU are left
-        out of it, as a spool nobody registered would be.
+        the gates' spools scattered among a hundred. Where the printer does not use Spoolman, one or
+        two filaments in the MMU are left out of it, as a spool nobody registered would be.
         """
         rng = random.Random((self.args.seed or 0) + 3)
         filled = [spool['gate'] for spool in gate_spools if self.hh.mmu.gate_status[spool['gate']] != GATE_EMPTY]
-        unregistered = set(rng.sample(filled, min(len(filled), 2 if len(filled) >= 8 else 1)))
+        unregistered = set()
+        if self.hh.mmu.p.spoolman_support == SPOOLMAN_OFF:
+            unregistered = set(rng.sample(filled, min(len(filled), 2 if len(filled) >= 8 else 1)))
         self._library_gates = [spool for spool in gate_spools
                                if spool['gate'] in filled and spool['gate'] not in unregistered]
         return library_spools(rng, [spool for spool in gate_spools if spool['gate'] not in unregistered])
@@ -1114,10 +1117,13 @@ class Console:
     def _assign_library_spools(self):
         """Each gate's filament is the spool Spoolman has for it."""
         db = self.hh.moonraker.db
+        # In pull mode the gate map is Spoolman's to set
+        command = 'MMU_SPOOLMAN' if self.hh.mmu.p.spoolman_support == SPOOLMAN_PULL else 'MMU_GATE_MAP'
         for spool in self._library_gates:
             sid = db.find_spool_by_uid(spool['uid'])
             if sid is not None:
-                self.hh.run_gcode('MMU_GATE_MAP GATE=%d SPOOLID=%d QUIET=1' % (spool['gate'], sid))
+                self.hh.run_gcode('%s GATE=%d SPOOLID=%d QUIET=1' % (command, spool['gate'], sid))
+                self._settle_moonraker()
         self._settle_moonraker()
 
     def _settle_moonraker(self):

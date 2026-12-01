@@ -223,6 +223,15 @@ class TestConsoleHosting(unittest.TestCase):
         self.assertGreaterEqual(len(db.spools), 100)
         self.assertTrue(any(sid > 0 for sid in mmu.gate_spool_id))
 
+    def test_a_printer_that_uses_spoolman_has_every_filament_from_the_library(self):
+        for profile in ('ercf_vvd', 'tradrack'):                        # readonly, and pull
+            with contextlib.redirect_stdout(self.out), mock.patch.object(self.console, 'clear_log'):
+                self.bridge.rpc_sim_console_restart(None, {'profile': profile})
+            mmu, db = self.console.hh.mmu, self.console.hh.moonraker.db
+            for gate in range(mmu.num_gates):
+                if mmu.gate_status[gate] != 0:
+                    self.assertIn(mmu.gate_spool_id[gate], db.spools, '%s gate %d' % (profile, gate))
+
     def test_restart_tells_connected_pages_the_printer_is_ready_again(self):
         sent=[]
         self.bridge.clients.add(mock.Mock(send_text=sent.append))
