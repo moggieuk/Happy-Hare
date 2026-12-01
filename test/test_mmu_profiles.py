@@ -114,6 +114,11 @@ class TestEveryBootableProfile(unittest.TestCase):
         self.assertEqual(type(unit.selector).__name__, selector)
         return hh
 
+    def test_a_description_ends_with_the_spoolman_mode_the_machine_boots_in(self):
+        for name in ('boxturtle', 'ercf_vvd', 'tradrack', 'tradrack_encoder'):      # off, readonly, pull, push
+            hh = self._boot(name)
+            self.assertTrue(hh.profile.description.endswith(' · Spoolman %s' % hh.mmu.p.spoolman_support), name)
+
     def test_boxturtle(self):
         hh = self._check('boxturtle')
         unit = hh.mmu.mmu_unit(0)
