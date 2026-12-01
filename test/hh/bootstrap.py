@@ -110,8 +110,12 @@ class Session:
     def __init__(self, profile='boxturtle', adc_api='new', adc_payload='samples',
                  strict_gcode=False, printer_stub=PRINTER_STUB, virtual_nfc=False,
                  log_dir=None, klipper_aio=True, kalico=False, old_klipper=False,
-                 unregister_step_generator=True):
+                 unregister_step_generator=True, config_edit=None):
         self.klippy = install()
+        # Called with the assembled RawConfigParser before any object is built, to make the
+        # hand edits a user would make to the rendered config (sections the installer has
+        # no menu for)
+        self.config_edit = config_edit
         self.profile = (profile if isinstance(profile, profiles_mod.Profile)
                         else profiles_mod.get(profile))
         self.adc_api = adc_api
@@ -301,6 +305,8 @@ class Session:
         self.fileconfig.set('save_variables', 'filename', self._mmu_vars_copy())
         for option, value in (getattr(self.profile, 'parameters', None) or {}).items():
             self.fileconfig.set('mmu_parameters', option, value)
+        if self.config_edit is not None:
+            self.config_edit(self.fileconfig)
         pconfig = configfile.PrinterConfig(printer)
         pconfig.status_raw_config = {section: dict(self.fileconfig.items(section))
                                      for section in self.fileconfig.sections()}
