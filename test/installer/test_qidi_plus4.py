@@ -47,12 +47,14 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
 
     def test_plus4_box_reads_pb0_as_its_motion_sensor(self):
         # The Plus4 hub has a filament motion sensor on PB0, not the Q2/Max4 buffer
-        self.assertFalse(self.kconfig.is_enabled("BOOL_QIDI_BOX_BUFFER"))
+        self.assertTrue(self.kconfig.is_enabled("CHOICE_QIDI_BOX_HUB_MOTION_SENSOR"))
+        self.assertFalse(self.kconfig.is_enabled("CHOICE_QIDI_BOX_HUB_BUFFER"))
         self.assertTrue(self.kconfig.is_enabled("MMU_HAS_ENCODER"))
         self.assertFalse(self.kconfig.is_enabled("MMU_HAS_SYNC_FEEDBACK_BUFFER"))
 
     def test_hub_buffer_can_still_be_chosen(self):
-        kconfig = _parse("qidi_plus4_buffer_hub", dict(PLUS4_ON_BOX, BOOL_QIDI_BOX_BUFFER=True))
+        kconfig = _parse("qidi_plus4_buffer_hub", dict(PLUS4_ON_BOX, CHOICE_QIDI_BOX_HUB_BUFFER=True))
+        self.assertTrue(kconfig.is_enabled("CHOICE_QIDI_BOX_HUB_BUFFER"))
         self.assertTrue(kconfig.is_enabled("MMU_HAS_SYNC_FEEDBACK_BUFFER"))
         self.assertFalse(kconfig.is_enabled("MMU_HAS_ENCODER"))
 
@@ -123,10 +125,13 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
 
 class TestQidiPlus4HubDefaults(unittest.TestCase):
 
+    def _hub_sym(self, buffer):
+        return 'CHOICE_QIDI_BOX_HUB_BUFFER' if buffer else 'CHOICE_QIDI_BOX_HUB_MOTION_SENSOR'
+
     def _multi(self, toolhead='TOOLHEAD_TYPE_QIDI_PLUS4', buffer=None):
         syms = {'MMU_TYPE_QIDI_BOX_1_0': True}
         if buffer is not None:
-            syms['BOOL_QIDI_BOX_BUFFER'] = buffer
+            syms[self._hub_sym(buffer)] = True
         return profiles.Profile('qidi_hub_defaults', syms={toolhead: True}, units=[
             profiles.UnitProfile('unit0', syms),
             profiles.UnitProfile('unit1', syms, index=1)])
@@ -164,15 +169,16 @@ class TestQidiPlus4HubDefaults(unittest.TestCase):
             kc = cfg._kconfig('qidi_saved_hub', {'MMU_TYPE_QIDI_BOX_1_0': True})
             kc.write_config(saved.name)
             with open(saved.name) as handle:
-                self.assertIn('CONFIG_BOOL_QIDI_BOX_BUFFER=y #~DEFAULT~#', handle.read())
+                self.assertIn('CONFIG_CHOICE_QIDI_BOX_HUB_BUFFER=y #~DEFAULT~#', handle.read())
             kc.load_config(saved.name, filter_defaults=True)
             kc.syms['TOOLHEAD_TYPE_QIDI_PLUS4'].set_value(2)
-            self.assertFalse(kc.is_enabled('BOOL_QIDI_BOX_BUFFER'))
+            self.assertTrue(kc.is_enabled('CHOICE_QIDI_BOX_HUB_MOTION_SENSOR'))
+            self.assertFalse(kc.is_enabled('CHOICE_QIDI_BOX_HUB_BUFFER'))
             self.assertTrue(kc.is_enabled('MMU_HAS_ENCODER'))
             kc.write_config(saved.name)
             kc.load_config(saved.name, filter_defaults=True)
             kc.syms['TOOLHEAD_TYPE_QIDI_Q2'].set_value(2)
-            self.assertTrue(kc.is_enabled('BOOL_QIDI_BOX_BUFFER'))
+            self.assertTrue(kc.is_enabled('CHOICE_QIDI_BOX_HUB_BUFFER'))
             self.assertFalse(kc.is_enabled('MMU_HAS_ENCODER'))
 
     def test_explicit_saved_hub_choices_still_override_toolhead_defaults(self):
@@ -181,11 +187,12 @@ class TestQidiPlus4HubDefaults(unittest.TestCase):
                                      (False, 'TOOLHEAD_TYPE_QIDI_Q2')]:
                 with self.subTest(buffer=buffer):
                     kc = cfg._kconfig('qidi_explicit_hub', dict(
-                        PLUS4_ON_BOX, BOOL_QIDI_BOX_BUFFER=buffer))
+                        PLUS4_ON_BOX, **{self._hub_sym(buffer): True}))
                     kc.write_config(saved.name)
                     kc.load_config(saved.name, filter_defaults=True)
                     kc.syms[toolhead].set_value(2)
-                    self.assertEqual(kc.is_enabled('BOOL_QIDI_BOX_BUFFER'), buffer)
+                    self.assertEqual(kc.is_enabled('CHOICE_QIDI_BOX_HUB_BUFFER'), buffer)
+                    self.assertEqual(kc.is_enabled('CHOICE_QIDI_BOX_HUB_MOTION_SENSOR'), not buffer)
 
     def test_legacy_hub_choices_migrate_without_changing_hardware(self):
         # Old OPTION_ saves do not distinguish an accepted default from an explicit
@@ -201,12 +208,25 @@ class TestQidiPlus4HubDefaults(unittest.TestCase):
                                           '# CONFIG_OPTION_QIDI_BOX_BUFFER is not set\n'))
                         kc = cfg._new_kconfig('qidi_legacy_hub')
                         kc.load_config(str(saved), filter_defaults=filter_defaults)
-                        self.assertEqual(kc.is_enabled('BOOL_QIDI_BOX_BUFFER'), buffer)
+                        self.assertEqual(kc.is_enabled('CHOICE_QIDI_BOX_HUB_BUFFER'), buffer)
+                        self.assertEqual(kc.is_enabled('CHOICE_QIDI_BOX_HUB_MOTION_SENSOR'), not buffer)
                         self.assertEqual(kc.is_enabled('MMU_HAS_SYNC_FEEDBACK_BUFFER'), buffer)
                         self.assertEqual(kc.is_enabled('MMU_HAS_ENCODER'), not buffer)
                         kc.write_config(str(saved))
                         kc.load_config(str(saved), filter_defaults=True)
-                        self.assertEqual(kc.is_enabled('BOOL_QIDI_BOX_BUFFER'), buffer)
+                        self.assertEqual(kc.is_enabled('CHOICE_QIDI_BOX_HUB_BUFFER'), buffer)
+                        self.assertEqual(kc.is_enabled('CHOICE_QIDI_BOX_HUB_MOTION_SENSOR'), not buffer)
+
+    def test_explicit_hub_choice_beats_legacy_buffer_symbol(self):
+        with cfg._env(cfg._SINGLE_UNIT_ENV), tempfile.TemporaryDirectory() as tmp:
+            saved = Path(tmp) / '.mmu_config'
+            saved.write_text('CONFIG_MMU_TYPE_QIDI_BOX_1_0=y\n'
+                             'CONFIG_OPTION_QIDI_BOX_BUFFER=y\n'
+                             'CONFIG_CHOICE_QIDI_BOX_HUB_MOTION_SENSOR=y\n')
+            kc = cfg._new_kconfig('qidi_explicit_beats_legacy')
+            kc.load_config(str(saved), filter_defaults=True)
+            self.assertTrue(kc.is_enabled('CHOICE_QIDI_BOX_HUB_MOTION_SENSOR'))
+            self.assertFalse(kc.is_enabled('CHOICE_QIDI_BOX_HUB_BUFFER'))
 
 
 if __name__ == '__main__':
