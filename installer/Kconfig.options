@@ -91,36 +91,45 @@ menu "Global software options"
   comment "_Spoolman"
 
   choice CHOICE_SPOOLMAN_SUPPORT
-    prompt "Select spoolman spool manager support"
+    prompt "Select Spoolman support mode"
     default CHOICE_SPOOLMAN_SUPPORT_OFF
     help
-      |                  |    Activate /     | Fetch filament attributes from | Filament gate assignment | Filament gate assignment |
-      | spoolman_support | Deactivate spool? |   spoolman based on spool_id?  |   shown in spoolman DB?  | pulled from spoolman DB? |
-      +------------------+-------------------+--------------------------------+--------------------------+--------------------------+
-      |      off         |        no         |               no               |             no           |            no            |
-      |      readonly    |        yes        |               yes              |             no           |            no            |
-      |      push        |        yes        |               yes              |             yes          |            no            |
-      |      pull        |        yes        |               yes              |             yes          |            yes           |
+      [[B]]Off[[/B]]        Recommended if you do not run Spoolman. Never contacts it.
+      [[B]]Push[[/B]]       Recommended if you run Spoolman. Gate assignments are written to it.
+      [[B]]Read-only[[/B]]  Caution: fetches spool details and tracks usage but never writes
+                 gate assignments, so Spoolman, other printers and the Console library
+                 cannot see this printer's spools, and NFC auto-create is unavailable.
+      [[B]]Pull[[/B]]       Caution: for print farms. Spoolman owns the gate map, which
+                 cannot be edited locally with MMU_GATE_MAP.
 
     config CHOICE_SPOOLMAN_SUPPORT_OFF
-      bool "Off"
+      bool "Off [[DIM]]/ recommended without Spoolman[[/DIM]]"
       help
-        Don't connect to spoolman
+        Recommended if you do not run Spoolman. Happy Hare never contacts Spoolman.
 
     config CHOICE_SPOOLMAN_SUPPORT_RO
-      bool "Read-only"
+      bool "Read-only [[DIM]]/ caution: gate assignments not shared[[/DIM]]"
       help
-        Fetch filament attributes based on spool ID
+        [[B]]Caution:[[/B]] only if you do not want Happy Hare writing to your Spoolman database.
+        Spool details are fetched by spool ID and usage is still tracked, but gate
+        assignments are not written to Spoolman. Nothing else (Spoolman, other printers,
+        the Happy Hare Console's library) can see where this printer's spools are,
+        and NFC auto-create is unavailable.
 
     config CHOICE_SPOOLMAN_SUPPORT_PUSH
-      bool "Push"
+      bool "Push [[DIM]]/ recommended with Spoolman[[/DIM]]"
       help
-        Fetch filament attributes and publish gate assignment to spoolman
+        Recommended if you run Spoolman. Spool details are fetched by spool ID, usage
+        is tracked, and this printer's gate map is the source of truth: it is written
+        to Spoolman so everything else can see where the spools are.
+        NFC auto-create is available.
 
     config CHOICE_SPOOLMAN_SUPPORT_PULL
-      bool "Pull"
+      bool "Pull [[DIM]]/ caution: print farms, Spoolman owns the gate map[[/DIM]]"
       help
-        Fetch filament attributes and pull gate assignment from spoolman (print farms)
+        [[B]]Caution:[[/B]] intended for print farms. Spoolman owns the gate map: it cannot be
+        edited locally with MMU_GATE_MAP, which can only change gate status and speed
+        override. Assign spools with MMU_SPOOLMAN GATE= SPOOLID= or in Spoolman itself.
   endchoice
 
   config PARAM_SPOOLMAN_SUPPORT
