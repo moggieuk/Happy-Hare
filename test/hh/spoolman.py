@@ -497,8 +497,8 @@ def library_spools(rng, gate_spools=(), count=100):
     """
     add_spool() kwargs for a Spoolman of `count` spools: those given for the MMU's gates,
     scattered among a repeatable mix of full, part used, empty and unweighed spools, a few
-    multi-colour filaments, a few archived, a few that another printer's MMU holds, and gaps
-    where spools were deleted.
+    multi-colour filaments, a few archived, a few that another printer's MMU holds, about half
+    with an RFID tag, and gaps where spools were deleted.
     """
     def colour():
         return '%02X%02X%02X' % tuple(rng.randrange(256) for _ in range(3))
@@ -526,6 +526,11 @@ def library_spools(rng, gate_spools=(), count=100):
         if rng.random() < 0.06:
             spool.update(printer=rng.choice(LIBRARY_PRINTERS), gate=rng.randrange(8))
         spools.append(spool)
+    others = list(spools)
     for spool in gate_spools:
         spools.insert(rng.randrange(len(spools) + 1), spool)
+    # About half of the rest carry a tag. Drawn last, so that nothing above is disturbed by it
+    for spool in others:
+        if rng.random() < 0.5:
+            spool['uid'] = '04%012X' % rng.getrandbits(48)
     return spools
