@@ -45,6 +45,10 @@ class UnitProfile:
         return 'UnitProfile(%r)' % (self.name,)
 
 
+SPOOLMAN_MODE_SYMS = {'CHOICE_SPOOLMAN_SUPPORT_OFF': 'off', 'CHOICE_SPOOLMAN_SUPPORT_RO': 'readonly',
+                      'CHOICE_SPOOLMAN_SUPPORT_PUSH': 'push', 'CHOICE_SPOOLMAN_SUPPORT_PULL': 'pull'}
+
+
 class Profile:
     """
     syms:         Kconfig symbol -> value. True/False for bool/tristate, str/int
@@ -64,6 +68,8 @@ class Profile:
                   once menuconfig has renamed the unit (default unit0).
     max_gates:    the most gates a unit can configure, as ./install.sh -g passes it
                   (default: Kconfig's own, 12).
+    description:  one line for the profile picker. Read back with the Spoolman mode the
+                  syms select appended, so it cannot disagree with them.
     parameters:   [mmu_parameters] option -> value, set on the assembled config. For
                   options with no Kconfig symbol, which the shipped template leaves
                   commented out for the user to hand-edit (the default_* reset lists).
@@ -76,7 +82,7 @@ class Profile:
         self.max_gates = max_gates
         self.syms = dict(syms or {})
         self.extra_params = dict(extra_params or {})
-        self.description = description
+        self._description = description
         self.units = list(units or [])
         self.filament_layout = dict(filament_layout or {})
         self.parameters = dict(parameters or {})
@@ -88,11 +94,21 @@ class Profile:
         merged_params = dict(self.extra_params)
         merged_params.update(extra_params or {})
         return Profile(
-            name, merged_syms, merged_params, description or self.description,
+            name, merged_syms, merged_params, description or self._description,
             units if units is not None else self.units,
             self.filament_layout if filament_layout is None else filament_layout,
             unit_name or self.unit_name, max_gates or self.max_gates,
             dict(self.parameters, **(parameters or {})))
+
+    @property
+    def spoolman_mode(self):
+        # Syms are applied in order, so the last choice set is the one that holds
+        chosen = [SPOOLMAN_MODE_SYMS[sym] for sym, value in self.syms.items() if value and sym in SPOOLMAN_MODE_SYMS]
+        return chosen[-1] if chosen else 'off'
+
+    @property
+    def description(self):
+        return '%s · Spoolman %s' % (self._description, self.spoolman_mode)
 
     def __repr__(self):
         return 'Profile(%r)' % (self.name,)
@@ -238,7 +254,8 @@ NFC_NEIGHBOR_EVICT = NFC_PER_GATE.derive(
 # [mmu_unit_parameters]; there is no scan geometry, so that is the whole of the setup.
 TD1_SHARED = BOXTURTLE_TEST.derive(
     'td1_shared',
-    syms={'MMU_HAS_TD1': True, 'PARAM_TD1_BOWDEN_DEVICE': 'TD1-0042'},
+    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+          'MMU_HAS_TD1': True, 'PARAM_TD1_BOWDEN_DEVICE': 'TD1-0042'},
     description='BoxTurtle + one TD-1 scanner in the shared bowden')
 
 # The other topology: a scanner filament never passes through, that you present filament
@@ -246,14 +263,16 @@ TD1_SHARED = BOXTURTLE_TEST.derive(
 # a shared NFC reader's tag is - so it needs no gate assignment at all.
 TD1_OFFPATH = BOXTURTLE_TEST.derive(
     'td1_offpath',
-    syms={'MMU_HAS_TD1': True, 'MMU_HAS_OFFPATH_TD1': True,
+    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+          'MMU_HAS_TD1': True, 'MMU_HAS_OFFPATH_TD1': True,
           'PARAM_TD1_DEVICE': 'TD1-0099'},
     description='BoxTurtle + an off-path TD-1 you present filament to')
 
 # Both at once, as the NFC readers allow
 TD1_BOTH = BOXTURTLE_TEST.derive(
     'td1_both',
-    syms={'MMU_HAS_TD1': True, 'PARAM_TD1_BOWDEN_DEVICE': 'TD1-0042',
+    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+          'MMU_HAS_TD1': True, 'PARAM_TD1_BOWDEN_DEVICE': 'TD1-0042',
           'MMU_HAS_OFFPATH_TD1': True, 'PARAM_TD1_DEVICE': 'TD1-0099'},
     description='BoxTurtle + a bowden TD-1 and an off-path one')
 
@@ -265,7 +284,8 @@ TD1_BOTH = BOXTURTLE_TEST.derive(
 # the template has to render the entry blank regardless.
 TD1_PER_GATE = BOXTURTLE_TEST.derive(
     'td1_per_gate',
-    syms={'MMU_HAS_TD1': True, 'MMU_HAS_PER_GATE_TD1': True,
+    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+          'MMU_HAS_TD1': True, 'MMU_HAS_PER_GATE_TD1': True,
           'PARAM_TD1_DEVICE_0': 'TD1-0042', 'PARAM_TD1_DEVICE_1': 'TD1-0043',
           'PARAM_TD1_DEVICE_GATE_2': False, 'PARAM_TD1_DEVICE_2': 'TD1-0099',
           'PARAM_TD1_DEVICE_3': 'TD1-0042'},
@@ -276,7 +296,8 @@ TD1_PER_GATE = BOXTURTLE_TEST.derive(
 # which klipper rejects at boot.
 TD1_UNCONFIGURED = BOXTURTLE_TEST.derive(
     'td1_unconfigured',
-    syms={'MMU_HAS_TD1': True},
+    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+          'MMU_HAS_TD1': True},
     description='BoxTurtle + TD-1 enabled but no scanner serial entered')
 
 # Both capture policies on, plus a non-default measurement wait.
@@ -417,7 +438,7 @@ NFC_SPOOLMAN = NFC_PER_GATE.derive(
         'PARAM_SPOOLMAN_NFC_AUTO_CREATE': True,
         'PARAM_NFC_DEEP_READ': True,
     },
-    description='Per-gate NFC + Spoolman push + auto-create + deep read')
+    description='Per-gate NFC + auto-create + deep read')
 
 # Same but with a unit-level (non-per-gate) reader, for the shared-reader pending
 # spool_id flow. NOTE: the reader is currently orphaned by a template bug (see
@@ -430,19 +451,24 @@ NFC_SPOOLMAN_SHARED = NFC_SINGLE.derive(
         'PARAM_SPOOLMAN_NFC_AUTO_CREATE': True,
         'PARAM_NFC_DEEP_READ': True,
     },
-    description='Unit-level NFC + Spoolman push + auto-create + deep read')
+    description='Unit-level NFC + auto-create + deep read')
 
 # Tradrack: a second real machine, and importantly a PHYSICAL selector
 # (LinearServoSelector) rather than BoxTurtle's VirtualSelector - so the tests are not all
 # shaped around one selector type.
 TRADRACK = Profile(
     'tradrack',
-    syms={'MMU_TYPE_TRADRACK_1_0': True},
+    syms={
+        'MMU_TYPE_TRADRACK_1_0': True,
+        # The one profile where Spoolman decides what is in each gate
+        'CHOICE_SPOOLMAN_SUPPORT_PULL': True,
+    },
     description='Tradrack 1.0 - physical LinearServoSelector')
 
 TRADRACK_ENCODER = TRADRACK.derive(
     'tradrack_encoder',
     syms={
+        'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
         'MOD_BINKY': True,
         'MMU_HAS_ENCODER': True,
         # Binky occupies the board's shared-exit connector; wire that switch to the printer MCU.
@@ -458,6 +484,7 @@ TRADRACK_ENCODER = TRADRACK.derive(
 THREE_MS = Profile(
     '3ms',
     syms={
+        'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
         'MMU_TYPE_3MS_1_0': True,
         'BOARD_TYPE_MMB_2_0': True,
         'PIN_EXTRUDER_SENSOR': 'mcu:PA7',
@@ -505,7 +532,8 @@ THREE_MS = Profile(
 # unique - tradrack and ercf_vvd's ERCF unit render 0 too - but on those it means a servo lift.
 CHAMELEON = Profile(
     'chameleon',
-    syms={'MMU_TYPE_3D_CHAMELEON_1_0': True,
+    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+          'MMU_TYPE_3D_CHAMELEON_1_0': True,
           'BOARD_TYPE_MMB_2_0': True,
           'MMU_HAS_SENSOR_SHARED_EXIT': True,
           'PIN_SHARED_EXIT_SENSOR': '^unit0:PC7'},
@@ -520,7 +548,8 @@ CHAMELEON = Profile(
 # needs, for the same reason: the type selects no sensor of its own.
 HTLF = Profile(
     'htlf',
-    syms={'MMU_TYPE_HTLF_1_0': True,
+    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+          'MMU_TYPE_HTLF_1_0': True,
           'BOARD_TYPE_ERB_2': True,
           'MMU_HAS_SENSOR_SHARED_EXIT': True},
     description='HTLF 1.0 - 4 gates, RotarySelector with descending cam positions')
@@ -530,14 +559,16 @@ HTLF = Profile(
 # the same complete, ordinary setup a user must choose in menuconfig.
 PICO_MMU = Profile(
     'pico_mmu',
-    syms={'MMU_TYPE_PICO_MMU_1_0': True,
+    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+          'MMU_TYPE_PICO_MMU_1_0': True,
           'BOARD_TYPE_MMB_2_0': True,
           'MMU_HAS_SENSOR_SHARED_EXIT': True},
     description='PicoMMU 1.0 - 4 gates, ServoSelector requiring calibration')
 
 MMX = Profile(
     'mmx',
-    syms={'MMU_TYPE_MMX_1_0': True,
+    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+          'MMU_TYPE_MMX_1_0': True,
           'BOARD_TYPE_MMB_2_0': True,
           'MMU_HAS_SENSOR_SHARED_EXIT': True},
     description='MMX 1.0 - 4 gates, ServoSelector with vendor gate angles')
@@ -549,7 +580,8 @@ MMX = Profile(
 # simply the randomly selected toolhead requested for this fixture.
 KMS = Profile(
     'kms',
-    syms={'MMU_TYPE_KMS_1_0': True,
+    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+          'MMU_TYPE_KMS_1_0': True,
           'TOOLHEAD_TYPE_JABBERWOCKY': True},
     description='KMS 1.0 defaults - 4 gates, exit sensors, Jabberwocky toolhead')
 
@@ -560,6 +592,7 @@ KMS = Profile(
 QIDI = Profile(
     'qidi',
     syms={
+        'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
         'MMU_TYPE_QIDI_BOX_1_0': True,
         'TOOLHEAD_TYPE_QIDI_Q1_PRO': True,
         'MMU_HAS_TOOLHEAD_CUTTER': True,
@@ -598,6 +631,7 @@ QIDI = Profile(
 QUATTROBOX_V2 = Profile(
     'quattrobox_v2',
     syms={
+        'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
         'MMU_FAMILY_QUATTRO_BOX': True,
         'MMU_TYPE_QUATTRO_BOX_2_0': True,
         'CHOICE_ENCODER_TYPE_BINKY_12': True,
@@ -626,7 +660,8 @@ QUATTROBOX_V2 = Profile(
 # multi-unit remains uncovered.
 EMU = Profile(
     'emu',
-    syms={'MMU_TYPE_EMU_1_0': True, 'MMU_HAS_HEATER': True},
+    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+          'MMU_TYPE_EMU_1_0': True, 'MMU_HAS_HEATER': True},
     description='EMU 1.0 - 5 gates, per-gate heaters, proportional (analog) buffer sensor')
 
 # The alternate EMU wiring: all five per-gate MCUs are EBB36/42 gen1 boards, with a
@@ -669,6 +704,7 @@ EMU_EMB_C = EMU.derive(
 ENCODER = BOXTURTLE_TEST.derive(
     'encoder',
     syms={
+        'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
         'MMU_HAS_ENCODER': True,
         'PIN_ENCODER': 'unit0:PA6',
         'CHOICE_GATE_HOMING_ENDSTOP_ENCODER': True,
@@ -991,6 +1027,7 @@ def _per_gate_pins(gates, base, *pins, prefix='unit0:'):
 ERCF_QUATTROBOX = Profile(
     'ercf_quattrobox',
     syms={
+        'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
         'MMU_HAS_SENSOR_TOOLHEAD': True,
         'MMU_HAS_SENSOR_EXTRUDER': True,
         'PIN_TOOLHEAD_SENSOR': 'PG13',
@@ -1051,6 +1088,7 @@ _BOXTURTLE_UNIT = {
 BOXTURTLE2_ERCF = Profile(
     'boxturtle2_ercf',
     syms={
+        'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
         'MMU_HAS_SENSOR_TOOLHEAD': True,
         'MMU_HAS_SENSOR_EXTRUDER': True,
         'PIN_TOOLHEAD_SENSOR': 'PG13',
@@ -1086,6 +1124,7 @@ BOXTURTLE2_ERCF = Profile(
 ERCF_MMU_CUTTER = Profile(
     'ercf_mmu_cutter',
     syms={
+        'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
         'MMU_FAMILY_ERCF': True,
         'MMU_TYPE_ERCF_1_1': True,
         'BOARD_TYPE_ERB_1': True,
@@ -1111,7 +1150,8 @@ ERCF_MMU_CUTTER = Profile(
 
 TRADRACK_MAX_GATES = TRADRACK.derive(
     'tradrack_max_gates',
-    syms=dict({'PARAM_NUM_GATES': MAX_GATES,
+    syms=dict({'CHOICE_SPOOLMAN_SUPPORT_OFF': True,
+               'PARAM_NUM_GATES': MAX_GATES,
                'MMU_HAS_SENSOR_ENTRY': True,
                'MMU_HAS_SENSOR_EXIT': True},
               **_per_gate_pins(range(MAX_GATES), 100, 'ENTRY_SENSOR', 'EXIT_SENSOR', prefix='^unit0:')),
