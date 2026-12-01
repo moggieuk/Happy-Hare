@@ -304,12 +304,12 @@ class TestQidiBoxMotionSensorHub(unittest.TestCase):
     A Box on a Q2 or Max4 has a filament buffer on PB0 (QIDI's stock box.cfg:
     buffer_pin: ^mcu_box1:PB0). On a Plus4 the hub carries a filament motion sensor
     instead (stock box.cfg: [filament_motion_sensor box_motion_sensor] on
-    ^mcu_box1:PB0), which Happy Hare reads as an encoder. BOOL_QIDI_BOX_BUFFER
-    picks between them and stays on unless deselected, so existing configs keep
+    ^mcu_box1:PB0), which Happy Hare reads as an encoder. CHOICE_QIDI_BOX_HUB
+    picks between them and defaults to the buffer hub, so existing configs keep
     their buffer.
     """
 
-    SYMS = {"MMU_TYPE_QIDI_BOX_1_0": True, "BOOL_QIDI_BOX_BUFFER": False}
+    SYMS = {"MMU_TYPE_QIDI_BOX_1_0": True, "CHOICE_QIDI_BOX_HUB_MOTION_SENSOR": True}
 
     @classmethod
     def setUpClass(cls):
@@ -320,7 +320,8 @@ class TestQidiBoxMotionSensorHub(unittest.TestCase):
         cls.hardware = cfg.render(cls.profile)["config/base/mmu_hardware.cfg"]
 
     def test_buffer_hub_is_the_default(self):
-        self.assertTrue(self.default.is_enabled("BOOL_QIDI_BOX_BUFFER"))
+        self.assertTrue(self.default.is_enabled("CHOICE_QIDI_BOX_HUB_BUFFER"))
+        self.assertFalse(self.default.is_enabled("CHOICE_QIDI_BOX_HUB_MOTION_SENSOR"))
         self.assertTrue(self.default.is_enabled("MMU_HAS_SYNC_FEEDBACK_BUFFER"))
         self.assertFalse(self.default.is_enabled("MMU_HAS_ENCODER"))
 
@@ -380,7 +381,7 @@ class TestQidiBoxEncoderModOnBufferHub(unittest.TestCase):
             "qidi_box_no_encoder", syms={"MMU_TYPE_QIDI_BOX_1_0": True}))["config/base/mmu_hardware.cfg"]
 
     def test_encoder_defaults_to_pc3_and_keeps_the_buffer(self):
-        self.assertTrue(self.kconfig.is_enabled("OPTION_QIDI_BOX_BUFFER"))
+        self.assertTrue(self.kconfig.is_enabled("CHOICE_QIDI_BOX_HUB_BUFFER"))
         self.assertEqual(self.kconfig.get("PIN_ENCODER"), "unit0:PC3")
         self.assertRegex(self.hardware, r"encoder_pin\s*:\s*unit0:PC3")
         self.assertRegex(self.hardware, r"tension_pin\s*:\s*\^unit0:PB0")
