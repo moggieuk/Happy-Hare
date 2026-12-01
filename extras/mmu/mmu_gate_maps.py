@@ -503,7 +503,9 @@ class MmuGateMaps:
         self.persist_gate_map(spoolman_sync=True, gate_ids=[(gate, -1)])
 
 
-    # Assign spool id to gate and clear from other gates returning list of changes
+    # Assign spool id to gate and clear from other gates returning list of changes.
+    # Where spoolman is in use a gate the spool has left keeps nothing of it, and its
+    # status is what its sensors can say. The gate loaded to the toolhead is left alone
     def assign_spool_id(self, gate, spool_id):
         if self.gate_spool_id[gate] != spool_id:
             self.gate_filament_changed(gate)
@@ -516,10 +518,19 @@ class MmuGateMaps:
                 if sid > 0:
                     self.gate_filament_changed(i)
                     self.clear_spool_weight(i)
+                    loaded = i == self.mmu.gate_selected and self.mmu.filament_pos != FILAMENT_POS_UNLOADED
+                    if self.p.spoolman_support != SPOOLMAN_OFF and not loaded:
+                        self.clear_gate_attributes(i)
+                        self.gate_status[i] = self._vacated_gate_status(i)
                 self.gate_spool_id[i] = -1
                 self.gate_spool_rfid_aliases[i] = tuple()
                 mod_gate_ids.append((i, -1))
         return mod_gate_ids
+
+
+    def _vacated_gate_status(self, gate):
+        sensors = [self.mmu.sensor_manager.check_gate_sensor(prefix, gate) for prefix in (SENSOR_EXIT_PREFIX, SENSOR_ENTRY_PREFIX)]
+        return GATE_EMPTY if False in sensors and True not in sensors else GATE_UNKNOWN
 
 
     def clear_spool_weight(self, gate):
