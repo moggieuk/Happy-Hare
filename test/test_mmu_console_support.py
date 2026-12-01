@@ -116,6 +116,14 @@ class TestConsoleHosting(unittest.TestCase):
         for gate in held:
             self.assertEqual(db.spools[mmu.gate_spool_id[gate]]['filament']['color_hex'].lower(), mmu.gate_color[gate])
 
+    def test_about_half_of_the_other_library_spools_have_a_tag(self):
+        mmu, db = self.console.hh.mmu, self.console.hh.moonraker.db
+        others = [sid for sid in db.spools if sid not in mmu.gate_spool_id]
+        tagged = [sid for sid in others if db.spool_uids(sid)]
+        self.assertTrue(0.35 < len(tagged) / len(others) < 0.65, len(tagged))
+        uids = [uid for sid in db.spools for uid in db.spool_uids(sid)]
+        self.assertEqual(len(uids), len(set(uids)))
+
     def test_the_console_is_served_from_its_own_checkout(self):
         url = 'http://127.0.0.1:%d/sim/console/' % self.bridge.port
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {'HH_CONSOLE_DIR': folder}):
