@@ -705,19 +705,22 @@ class TestEveryBootableProfile(unittest.TestCase):
             ('slb', profiles.EMU,
              'neopixel:_unit0_gate%d_box (1)', 'neopixel:_unit0_gate%d_box (1)',
              'neopixel:_unit0_gate%d_leds (1,2,3,4)',
-             'neopixel:_unit0_gate%d_leds (1)', 4, 1, '^unit0_gate0:PB2'),
+             'neopixel:_unit0_gate%d_leds (1)', 4, 1,
+             ['^!unit0_gate%d:PB2' % gate for gate in range(5)]),
             ('ebb', profiles.EMU.derive(
                 'emu_ebb_led_defaults', syms={'BOARD_TYPE_EBB_GEN1': True}),
              'neopixel:_unit0_gate%d_leds (5)', 'neopixel:_unit0_gate%d_leds (2)',
              'neopixel:_unit0_gate%d_leds (1,2,3,4)',
-             'neopixel:_unit0_gate%d_leds (1)', 5, 2, '^unit0_gate0:PB6'),
+             'neopixel:_unit0_gate%d_leds (1)', 5, 2,
+             ['^!unit0_gate%d:PB6' % gate for gate in range(5)]),
             ('emb_c', profiles.EMU_EMB_C,
              'neopixel:_unit0_gate%d_leds (5)', 'neopixel:_unit0_gate%d_leds (2)',
              'neopixel:_unit0_gate%d_leds (1,2,3,4)',
-             'neopixel:_unit0_gate%d_leds (1)', 5, 2, '^unit0:PA10'),
+             'neopixel:_unit0_gate%d_leds (1)', 5, 2,
+             ['^!unit0:%s' % pin for pin in ('PA10', 'PD9', 'PD8', 'PC7', 'PC6')]),
         )
         for (label, profile, multi_entry, standard_entry, multi_exit, standard_exit,
-             multi_count, standard_count, standard_button) in layouts:
+             multi_count, standard_count, button_pins) in layouts:
             with self.subTest(board=label):
                 with cfg._env(cfg._SINGLE_UNIT_ENV):
                     kconfig = cfg._kconfig(profile.name, profile.syms)
@@ -733,8 +736,9 @@ class TestEveryBootableProfile(unittest.TestCase):
                     multi_exit % gate for gate in range(5)])
                 self.assertEqual(dict(default.items(
                     'neopixel _unit0_gate0_leds'))['chain_count'], str(multi_count))
-                self.assertEqual(dict(default.items(
-                    'gcode_button unit0_eject0'))['pin'], '^!' + standard_button[1:])
+                for gate, pin in enumerate(button_pins):
+                    self.assertEqual(default.get('gcode_button unit0_eject%d' % gate, 'pin'),
+                                     pin)
 
                 standard = profile.derive(
                     'emu_%s_standard_button' % label,
@@ -747,8 +751,20 @@ class TestEveryBootableProfile(unittest.TestCase):
                     standard_exit % gate for gate in range(5)])
                 self.assertEqual(dict(standard.items(
                     'neopixel _unit0_gate0_leds'))['chain_count'], str(standard_count))
-                self.assertEqual(dict(standard.items(
-                    'gcode_button unit0_eject0'))['pin'], standard_button)
+                for gate, pin in enumerate(button_pins):
+                    self.assertEqual(standard.get('gcode_button unit0_eject%d' % gate, 'pin'),
+                                     pin)
+
+                for enabled in (False, True):
+                    with self.subTest(pcb=enabled):
+                        manual_pin = button_pins[0].replace('^!', '^')
+                        custom = profile.derive(
+                            'emu_%s_custom_button_%s' % (label, enabled),
+                            syms={'BOOL_EMU_MULTI_LED_BUTTON_PCB': enabled,
+                                  'PIN_EJECT_BUTTON_0': manual_pin})
+                        custom = cfg.assemble(cfg.render(custom))
+                        self.assertEqual(custom.get('gcode_button unit0_eject0', 'pin'),
+                                         manual_pin)
 
         other = profiles.EMU.derive(
             'emu_other_led_layout', syms={'BOARD_TYPE_OTHER': True})
