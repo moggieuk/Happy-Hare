@@ -426,7 +426,10 @@ class TestMachine(unittest.TestCase):
         reactor.register_callback(lambda e: self.turn(1, read_time=target + 0.01),
                                   reactor.monotonic() + 0.1)
         start = reactor.monotonic()
-        self.encoder.wait_for_counts()
+        # Run in dispatch, as a real encoder read does, so pause() can deliver
+        # the pending ADC callback rather than only advancing the host clock.
+        done = reactor.register_callback(lambda e: self.encoder.wait_for_counts())
+        reactor.run_until(done.test, timeout=self.encoder.report_latency() + 0.5)
         self.assertGreaterEqual(self.encoder._last_report_time, target)
         self.assertLess(reactor.monotonic() - start, self.encoder.report_latency() + 0.5)
 
