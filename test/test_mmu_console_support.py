@@ -116,6 +116,14 @@ class TestConsoleHosting(unittest.TestCase):
         for gate in held:
             self.assertEqual(db.spools[mmu.gate_spool_id[gate]]['filament']['color_hex'].lower(), mmu.gate_color[gate])
 
+    def test_setup_survives_a_gate_losing_its_spool(self):
+        with contextlib.redirect_stdout(self.out):
+            self.bridge.rpc_sim_console_restart(None, {'profile': 'boxturtle2_ercf'})
+        gate = next(g for g, sid in enumerate(self.console.hh.mmu.gate_spool_id) if sid > 0)
+        self.run_script('MMU_GATE_MAP GATE=%d SPOOLID=-1 QUIET=1' % gate)
+        setup = self.bridge.rpc_sim_console_setup(None, {'unit': 0})
+        self.assertEqual(setup['connection_kind'], 'simulator')
+
     def test_about_half_of_the_other_library_spools_have_a_tag(self):
         mmu, db = self.console.hh.mmu, self.console.hh.moonraker.db
         others = [sid for sid in db.spools if sid not in mmu.gate_spool_id]

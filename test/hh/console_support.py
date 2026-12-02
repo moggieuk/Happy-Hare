@@ -50,8 +50,10 @@ class ConsoleSupport:
         result = []
         for macro, obj in sorted(macros.items()):
             for name in sorted(obj.variables):
+                # Happy Hare sets and removes a tool macro's color and spool id itself
                 if (name.startswith(('_', 'output_', 'saved_')) or
                         (macro.upper(), name) in assigned or
+                        (re.fullmatch(r'T\d+', macro, re.I) and name in ('color', 'spool_id')) or
                         not re.fullmatch(r'[a-z][a-z0-9_]*', name)):
                     continue
                 result.append((macro, name))
