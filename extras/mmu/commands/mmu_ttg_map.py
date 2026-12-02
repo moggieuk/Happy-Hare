@@ -84,6 +84,8 @@ class MmuTtgMapCommand(BaseCommand):
                     else:
                         mmu.ttg_map.append(0)
                 mmu.gate_maps.persist_ttg_map()
+                mmu.gate_maps.ensure_ttg_match()
+                mmu.gate_maps.update_slicer_color_rgb() # Indexed by gate
 
             elif gate != -1:
                 status = mmu.gate_status[gate]
