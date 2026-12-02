@@ -2519,13 +2519,17 @@ class TestTheDefaultProfile(unittest.TestCase):
         self.assertIn(grey, mmu.get_filament_position_string())
 
     def test_residual_of_unknown_color_is_stored_empty_and_renders_the_webui_grey(self):
-        from extras.mmu.mmu_constants import UNKNOWN_FILAMENT_COLOR
+        from extras.mmu.mmu_constants import UNKNOWN_FILAMENT_COLOR, VARS_MMU_FILAMENT_REMAINING_COLOR
 
         mmu = self.console.hh.mmu
         mmu.gate_color[mmu.gate_selected] = 'ff0000'
         wrapper = mmu.mmu_unit().extruder_wrapper
         wrapper.set_filament_cut_fragment(5.)
         self.assertEqual(wrapper.filament_remaining_color, '')
+        # The legacy saved variable keeps the grey for UIs that do not yet read empty as unknown
+        saved = wrapper.var_manager.get
+        self.assertEqual(saved(VARS_MMU_FILAMENT_REMAINING_COLOR, None, wrapper.name), '')
+        self.assertEqual(saved(VARS_MMU_FILAMENT_REMAINING_COLOR, None), UNKNOWN_FILAMENT_COLOR)
         self.assertIn('{{%s}}' % UNKNOWN_FILAMENT_COLOR.lstrip('#').lower(), mmu.get_filament_position_string())
 
     def test_the_homing_chatter_stays_out_of_the_banner(self):

@@ -191,7 +191,8 @@ class MmuExtruderWrapper():
     # Color of what is left in the nozzle: the fragment a cut leaves, else the filament last loaded and purged
     def set_filament_color(self, color):
         self.filament_remaining_color = color
-        self.var_manager.set(VARS_MMU_FILAMENT_REMAINING_COLOR, color)              # TODO TEMP duplicate non-namespaced for older Mainsail/Fluidd UI
+        # TODO TEMP duplicate non-namespaced for older Mainsail/Fluidd UI, which do not read empty as unknown
+        self.var_manager.set(VARS_MMU_FILAMENT_REMAINING_COLOR, color or UNKNOWN_FILAMENT_COLOR)
         self.var_manager.set(VARS_MMU_FILAMENT_REMAINING_COLOR, color, self.name, write=True)
 
 
