@@ -1031,10 +1031,8 @@ class MmuController(MmuFilamentMovement):
         )
 
         status = self.get_status(0)
-        if status['filament_cut_fragment']:
-            residual_filament_color = status['filament_remaining_color']
-        else:
-            residual_filament_color = ""
+        has_residual = bool(status['filament_cut_fragment'])
+        residual_filament_color = status['filament_remaining_color']
 
         space         = UI_DOTTED_LINE
         gate_mark     = UI_GATE_MARK
@@ -1279,7 +1277,7 @@ class MmuController(MmuFilamentMovement):
         def nozzle_segment():
             if pos >= FILAMENT_POS_LOADED:
                 return arrow + home + "Nz" + TIP_OVERRIDE
-            if residual_filament_color:
+            if has_residual:
                 return residual_line + gate_mark + "Nz"
             return space + gate_mark + "Nz"
 
@@ -1447,8 +1445,8 @@ class MmuController(MmuFilamentMovement):
         visual = visual.replace(TIP_OVERRIDE, line if bold else arrow)
 
         if color and gate >= 0:
-            if residual_filament_color:
-                rgb_hex = MmuColorUtils.color_to_rgb_hex(residual_filament_color)
+            if has_residual:
+                rgb_hex = MmuColorUtils.color_to_rgb_hex(residual_filament_color, UNKNOWN_FILAMENT_COLOR)
                 visual = _color_filament(visual, rgb_hex, residual_line)
             else:
                 visual = visual.replace(residual_line, line)

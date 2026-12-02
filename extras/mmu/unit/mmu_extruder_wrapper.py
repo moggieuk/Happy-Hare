@@ -34,7 +34,7 @@ class MmuExtruderWrapper():
         self.connected_units = [mmu_unit]       # mmu_unit is just the first to load, not necessarily all
 
         self.filament_cut_fragment = 0.          # Filament left in the hotend by a tip cut (excludes calibrated residual)
-        self.filament_remaining_color = UNKNOWN_FILAMENT_COLOR # Color of remaining filament
+        self.filament_remaining_color = ''   # Color of remaining filament, empty if unknown
         self.filament_remaining_material = ""   # Material last fully loaded and purged into the extruder
         self.filament_remaining_temp = 0        # Nozzle temp that filament was run at (0 = unknown)
         self.retracted_length = 0.              # Park retraction of the filament in the hotend
@@ -92,6 +92,8 @@ class MmuExtruderWrapper():
         legacy_fragment = self.var_manager.get(VARS_MMU_FILAMENT_REMAINING, self.filament_cut_fragment, self.name)
         self.filament_cut_fragment = self.var_manager.get(VARS_MMU_FILAMENT_CUT_FRAGMENT, legacy_fragment, self.name)
         self.filament_remaining_color = self.var_manager.get(VARS_MMU_FILAMENT_REMAINING_COLOR, self.filament_remaining_color, self.name)
+        if self.filament_remaining_color.lower() == UNKNOWN_FILAMENT_COLOR.lower(): # Stored by earlier versions
+            self.filament_remaining_color = ''
         self.filament_remaining_material = self.var_manager.get(VARS_MMU_FILAMENT_REMAINING_MATERIAL, self.filament_remaining_material, self.name)
         self.filament_remaining_temp = self.var_manager.get(VARS_MMU_FILAMENT_REMAINING_TEMP, self.filament_remaining_temp, self.name)
         self.retracted_length = self.var_manager.get(VARS_MMU_RETRACTED_LENGTH, self.retracted_length, self.name)
@@ -179,7 +181,7 @@ class MmuExtruderWrapper():
         self._run_current_percent = 100
 
 
-    def set_filament_cut_fragment(self, length, color=UNKNOWN_FILAMENT_COLOR):
+    def set_filament_cut_fragment(self, length, color=''):
         self.filament_cut_fragment = length
         self.var_manager.set(VARS_MMU_FILAMENT_REMAINING, max(0, round(length, 1))) # TODO TEMP Legacy non-namespaced name still read by Mainsail/Fluidd UI
         self.var_manager.set(VARS_MMU_FILAMENT_CUT_FRAGMENT, max(0, round(length, 1)), self.name)
