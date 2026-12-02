@@ -2781,7 +2781,7 @@ class MmuFilamentMovement:
                     self.gate_material[self.gate_selected] if self.gate_selected >= 0 else ""
                 )
                 u.extruder_wrapper.set_filament_color(
-                    self.gate_color[self.gate_selected] if self.gate_selected >= 0 else UNKNOWN_FILAMENT_COLOR
+                    self.gate_color[self.gate_selected] if self.gate_selected >= 0 else ''
                 )
                 self._end_residual_heating()
 
@@ -3203,7 +3203,7 @@ class MmuFilamentMovement:
             color = (
                 self.gate_color[self.gate_selected]
                 if self.gate_selected >= 0
-                else UNKNOWN_FILAMENT_COLOR
+                else ''
             )
             u.extruder_wrapper.set_filament_cut_fragment(remaining, color)
 
