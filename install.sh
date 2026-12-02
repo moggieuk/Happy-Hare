@@ -371,7 +371,7 @@ restore_mmu_config() {
     fi
 
     if [ -e "${current_config}" ]; then
-        backup_base="${config_home}/mmu.old-$(date +%Y%m%d-%H%M%S)"
+        backup_base="${config_home}/HH-backups/mmu.old-$(date +%Y%m%d-%H%M%S)"
         current_backup=${backup_base}
         backup_suffix=0
         while [ -e "${current_backup}" ]; do
@@ -419,7 +419,7 @@ recover_last_config() {
     fi
 
     last_backup=
-    for backup_dir in "${config_home}"/mmu*; do
+    for backup_dir in "${config_home}"/mmu* "${config_home}"/HH-backups/mmu*; do
         [ -d "${backup_dir}" ] || continue
         [ "${backup_dir}" != "${current_config}" ] || continue
         [ -f "${backup_dir}/.mmu_config" ] || continue
@@ -443,7 +443,7 @@ recover_previous_config() {
     # Build the ordered choice list in this function's positional parameters.
     # Prepending each glob match reverses the normal oldest-to-newest ordering.
     set --
-    for backup_dir in "${config_home}"/mmu*; do
+    for backup_dir in "${config_home}"/mmu* "${config_home}"/HH-backups/mmu*; do
         [ -d "${backup_dir}" ] || continue
         [ "${backup_dir}" != "${current_config}" ] || continue
         [ -f "${backup_dir}/.mmu_config" ] || continue
