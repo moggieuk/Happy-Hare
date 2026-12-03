@@ -320,6 +320,15 @@ class TestTelemetryCapture(unittest.TestCase):
         self.assertEqual({r['event'] for r in records} - {'state_delta'}, set(), command)
         return {tuple(c['path']): c.get('value') for r in records for c in r['changes']}
 
+    def test_a_macro_variable_set_from_gcode_is_recorded_at_once(self):
+        capture = self.capture()
+        with mock.patch.object(self.State, 'static', side_effect=AssertionError('parameters re-read')):
+            changed = self.command_changes(
+                capture, "SET_GCODE_VARIABLE MACRO=_MMU_SEQUENCE_VARS VARIABLE=park_pause VALUE='(200, 100, 5, 0, 2)'")
+            self.assertEqual(changed, {('macros', '_MMU_SEQUENCE_VARS', 'park_pause'): [200, 100, 5, 0, 2]})
+            self.assertEqual(self.command_changes(
+                capture, 'SET_GCODE_VARIABLE MACRO=_MMU_SEQUENCE_VARS VARIABLE=restore_xy_pos VALUE="\'none\'"'), {})
+
     def test_a_command_that_changes_nothing_adds_no_record(self):
         capture = self.capture()
         self.assertEqual(self.command_changes(capture, 'MMU_STATUS QUIET=1'), {})

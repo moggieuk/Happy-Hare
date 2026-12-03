@@ -80,6 +80,11 @@ class MovementTelemetry:
         if self.listeners:
             self.state('gate_map_changed')
 
+    def state_changed(self):
+        """State the capture reads changed with no event of its own: it is read now."""
+        if self.listeners:
+            self.state('state_changed')
+
     def command_end(self):
         """A command has finished: the capture reads what it changed without an event of its own."""
         if self.listeners:

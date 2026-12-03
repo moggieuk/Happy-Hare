@@ -4,7 +4,8 @@
 #                          moggieuk@hotmail.com
 #
 # Goal: Observe G1 extrusion outside active printing, plus scoped MMU extrusion
-#       and the toolhead moves an MMU command makes.
+#       and the toolhead moves an MMU command makes. Prompt a state read when a
+#       macro variable is set.
 #
 # (\_/)
 # ( *,*)
@@ -23,6 +24,7 @@ class GcodeExtrusionTelemetry:
         self.owners = {}
         self.original = None
         self.original_g0 = None
+        self.original_set_variable = None
         mmu.printer.register_event_handler('klippy:ready', self.install)
 
     def install(self):
@@ -44,6 +46,11 @@ class GcodeExtrusionTelemetry:
         if original_g0 is not None:
             gcode.register_command('G0', self._handle_g0)
             self.original_g0 = original_g0
+        # One handler serves every macro's SET_GCODE_VARIABLE
+        original_set_variable = gcode.register_command('SET_GCODE_VARIABLE', None)
+        if original_set_variable is not None:
+            gcode.register_command('SET_GCODE_VARIABLE', self._handle_set_variable)
+            self.original_set_variable = original_set_variable
 
     @contextlib.contextmanager
     def scope(self, name, label=None):
@@ -118,6 +125,14 @@ class GcodeExtrusionTelemetry:
                 extrusion_speed_mm_s=abs(delta)/seconds if seconds else 0.,
                 estimated_duration_s=seconds,
                 **(dict(toolhead=self._path(move, before, after)) if stack and xyz else {}))
+        return result
+
+    def _handle_set_variable(self, gcmd):
+        telemetry = self.mmu.movement_telemetry
+        if not telemetry.listeners:
+            return self.original_set_variable(gcmd)
+        result = self.original_set_variable(gcmd)
+        telemetry.state_changed()
         return result
 
     def _handle_g0(self, gcmd):

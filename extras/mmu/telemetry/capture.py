@@ -300,7 +300,7 @@ kept; the limit only bounds a consumer that stops acknowledging.
                 parameters = self.state_provider.static()
                 delta += changes(self.parameters, parameters)
                 self.parameters = parameters
-            elif source['event'] != 'gate_map_changed':  # Only the read it prompts is recorded
+            elif source['event'] not in ('gate_map_changed', 'state_changed'):  # Only the read it prompts is recorded
                 record = plain(source)
         except Exception:
             self.failed = True  # The source detaches a listener that raises
@@ -314,8 +314,9 @@ kept; the limit only bounds a consumer that stops acknowledging.
             self.open_moves.add(source['move_id'])
         elif source['event'] in ('movement_outcome', 'selector_movement_outcome'):
             self.open_moves.discard(source['move_id'])
-        self.reactor.update_timer(self.settle_timer, self.reactor.NEVER if self.open_moves
-                                  else self.reactor.monotonic() + SETTLE_DELAY)
+        if event != 'state_changed':  # A lone read: nothing follows it that could settle late
+            self.reactor.update_timer(self.settle_timer, self.reactor.NEVER if self.open_moves
+                                      else self.reactor.monotonic() + SETTLE_DELAY)
         if event == 'toolchange' and self.record_mode() == 'toolchange':
             self.segment = (source['toolchange_id'], self.sequence)
         elif event == 'toolchange_end' and self.segment and self.segment[0] == source['toolchange_id']:
