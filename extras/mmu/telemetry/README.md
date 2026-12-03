@@ -198,23 +198,27 @@ clear their ownership state. Unscoped console events have an empty `context`.
 These outcomes have `status=submitted`: positions describe accepted commands,
 not measured physical completion. Estimated duration excludes acceleration and
 queue planning. XYZ is used only to estimate the extrusion rate for coordinated
-moves; XYZ positions are not included in these events, but in a `toolhead_move`
-of their own (below). Existing MMU movement operations suppress duplicate G1 events.
+moves. Inside an MMU command the outcome of such a move also carries its path
+as `toolhead` (below). Existing MMU movement operations suppress duplicate G1 events.
 
 ### Toolhead moves
 
 Inside an MMU command or a macro invoked through `wrap_gcode_command`, each `G1`
-or `G0` that changes X, Y or Z produces one `toolhead_move` record. This is the
+or `G0` that changes X, Y or Z is recorded once, with its path. This is the
 path of a park, a tip cut against its pin, a purge and a wipe.
+
+- A move that does not extrude is a `toolhead_move` record with the fields below.
+- A move that also extrudes stays one movement: its `movement_outcome` carries the
+  path fields as `toolhead`, and no `toolhead_move` is recorded.
 
 | Field | Meaning |
 |---|---|
 | `from`, `to` | `[x, y, z]` in gcode coordinates, as the macros and their position variables give them |
 | `origin` | `[x, y, z]` to add to reach Klipper's toolhead coordinates, which `axis_minimum` and `axis_maximum` are in (a `SET_GCODE_OFFSET` or `G92`) |
-| `speed_mm_s`, `estimated_duration_s` | The commanded feed rate, and the distance over it; acceleration is not allowed for |
-| `command`, `commandline`, `context` | `G1` or `G0`, its text, and the commands and macros it was made in |
+| `speed_mm_s`, `acceleration_mm_s2` | The feed rate and acceleration Klipper allows the move: the commanded rate held to `max_velocity`, `max_accel` and, for a move in Z, `max_z_velocity` and `max_z_accel` |
+| `estimated_duration_s` | The time from rest to rest at that speed and acceleration. Lookahead carries speed between moves, so a run of moves takes less |
+| `command`, `commandline`, `context` | On a `toolhead_move`: `G1` or `G0`, its text, and the commands and macros it was made in |
 
-- A move with extrusion as well produces its extrusion pair and a `toolhead_move`.
 - `timestamp` is when the move was queued, not when the toolhead arrives.
 - Outside an MMU command nothing is recorded and nothing is read: a print's own
   `G1` and `G0` are passed straight to Klipper. `G2` and `G3` are not observed.
