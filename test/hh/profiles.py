@@ -658,6 +658,16 @@ QUATTROBOX_V2 = Profile(
 # NOTE this is 5 gates on ONE unit. Genuine multi-unit needs F_MULTI_UNIT plus per-unit
 # Kconfig loading (installer/build.py:481-491), which cfg.py deliberately bypasses - so
 # multi-unit remains uncovered.
+# The toolhead's whole path at a toolchange: tip cut against the pin, then a purge and wipe
+QIDI_BLOBIFIER = QIDI.derive(
+    'qidi_blobifier',
+    syms={
+        'MMU_HAS_BLOBIFIER': True,
+        'PIN_BLOBIFIER_SERVO': 'PA1',
+        'PIN_BLOBIFIER_BUCKET_SWITCH': '^PA2',
+    },
+    description='QIDI Box 1.0 with a toolhead cutter and Blobifier purging')
+
 EMU = Profile(
     'emu',
     syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
@@ -1171,7 +1181,7 @@ BOXTURTLE_MAX_GATES = BOXTURTLE.derive(
 # also the startup picker's source, so its list and the accepted profile objects stay one
 # thing. The buffered and dual-extruder ERCF variants below are registered for tests but are
 # deliberately absent: one is synthetic and the other needs EXTRA_EXTRUDER_STUB.
-CONSOLE_PROFILES = (ERCF_VVD, ERCF_QUATTROBOX, BOXTURTLE2_ERCF, ERCF_MMU_CUTTER, BOXTURTLE, TRADRACK, TRADRACK_ENCODER, THREE_MS, CHAMELEON, HTLF, PICO_MMU, MMX, KMS, QIDI,
+CONSOLE_PROFILES = (ERCF_VVD, ERCF_QUATTROBOX, BOXTURTLE2_ERCF, ERCF_MMU_CUTTER, BOXTURTLE, TRADRACK, TRADRACK_ENCODER, THREE_MS, CHAMELEON, HTLF, PICO_MMU, MMX, KMS, QIDI, QIDI_BLOBIFIER,
                     QUATTROBOX_V2, EMU, EMU_EBB, EMU_EMB_C, ENCODER,
                     NFC_SINGLE, NFC_PER_GATE, NFC_PER_GATE_SPARSE, NFC_NEIGHBOR_CHECK,
                     NFC_NEIGHBOR_EVICT, NFC_GATE_CLEAR,

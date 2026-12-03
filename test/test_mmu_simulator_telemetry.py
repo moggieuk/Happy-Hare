@@ -83,6 +83,26 @@ class TestSimulatorMacros(unittest.TestCase):
                     if capture: capture.close()
                     console.close()
 
+    def test_toolchange_records_the_toolheads_path_to_the_cutter_pin_and_back(self):
+        from test.console import START_POSITION
+        console = Console(parse_args(['--profile','qidi','--no-serve','--no-log','--plain']))
+        capture = None
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                console.boot()
+                from extras.mmu.telemetry.capture import TelemetryCapture
+                capture = TelemetryCapture(console.hh.mmu, limit=6000)
+                console.run_command('MMU_LOAD')
+                console.run_command('MMU_CHANGE_TOOL TOOL=1')
+            self.assertEqual(console.hh.errors, [])
+            moves = [r for r in capture.read()['records'] if r['event']=='toolhead_move']
+            pin = console.hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS').variables['pin_loc_compressed_xy']
+            self.assertIn(list(pin), [m['to'][:2] for m in moves if '_MMU_CUT_TIP' in m['context']])
+            self.assertEqual(moves[-1]['to'], list(START_POSITION))
+        finally:
+            if capture: capture.close()
+            console.close()
+
     def test_real_purge_macro_restores_absolute_extrusion_mode(self):
         console = Console(parse_args(['--profile','ercf_vvd','--no-serve','--no-log','--plain']))
         try:

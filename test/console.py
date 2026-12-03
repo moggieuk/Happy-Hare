@@ -37,6 +37,7 @@ import shutil
 import sys
 import tempfile
 import time
+import types
 
 # The fakes log at debug/warning through the root logger and every test file quiets it at
 # import (e.g. test/test_mmu_bootup.py:30). A module that imports test.hh directly does
@@ -80,6 +81,8 @@ except Exception:                                   # pragma: no cover - Windows
 TIP_AT_GATE = -40.0
 DEFAULT_TEMP = 220
 DEFAULT_PROFILE = 'ercf_vvd'
+BUILD_VOLUME = ((0., 0., 0.), (350., 350., 340.))   # Simulated travel of the toolhead
+START_POSITION = (175., 175., 10.)
 PORT_ATTEMPTS = 20                              # Ports tried from the default when it is busy
 SERVE_EXAMPLE = "make console ARGS='--profile boxturtle2_ercf --serve 7131 --serve-host 0.0.0.0'"
 API_PORT = 7125                                 # Local simulator web API and Happy Hare Console
@@ -565,6 +568,17 @@ class Console:
             effects[name] = self._run_macro_body
         for name in ('_CUT_TIP_DO_CUT_MOTION', '_MMU_FORM_TIP'):
             effects[name] = self._run_macro_body
+        # Parking, the moves around a toolchange and Blobifier, so the toolhead's whole path is made
+        for name in ('_MMU_SAVE_POSITION', '_MMU_PARK', '_MMU_RESTORE_POSITION', '_MMU_CLEAR_POSITION',
+                     '_MMU_PRE_UNLOAD', '_MMU_POST_FORM_TIP', '_MMU_PRE_LOAD'):
+            effects[name] = self._run_macro_body
+        for section in self.hh.fileconfig.sections():
+            name = section.removeprefix('gcode_macro ').upper()
+            if section.startswith('gcode_macro ') and 'BLOBIFIER' in name:
+                effects[name] = self._run_macro_body
+        # Blobifier reads the part fan it turns down while it purges
+        if self.hh.printer.lookup_object('fan', None) is None:
+            self.hh.printer.add_object('fan', types.SimpleNamespace(get_status=lambda eventtime=None: {'speed': 0.}))
         # These bodies are toolhead moves: paced, each takes the time its own speeds give it
         self.hh.printer.harness_pace_toolhead = True
         self.cutter_telemetry_unsubscribe = self.hh.mmu.movement_telemetry.subscribe(self._on_cutter_telemetry)
@@ -590,6 +604,11 @@ class Console:
                      gate_status=self._weathered_gate_status if a.seed is not None and not a.no_prime else None,
                      prime=not a.no_prime, seed=a.seed or 0,
                      pre_bootup=self._home_before_bootup)
+        # A build volume the shipped positions fit in, with the toolhead over the plate
+        toolhead = self.hh.printer.lookup_object('toolhead')
+        toolhead.get_kinematics().set_limits(BUILD_VOLUME[0], BUILD_VOLUME[1])
+        toolhead.set_position(list(START_POSITION) + toolhead.get_position()[3:])
+        self.hh.printer.lookup_object('gcode_move').last_position[:3] = START_POSITION
         from extras.mmu.mmu_constants import FILAMENT_POS_NAME_MAP
         from extras.mmu.telemetry.capture import display_color as hex6
         mmu = self.hh.mmu
