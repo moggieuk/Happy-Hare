@@ -101,6 +101,15 @@ class TestTelemetryCapture(unittest.TestCase):
         self.assertEqual([record['event'] for record in capture.read()['records'][-2:]],
                          ['state_delta', 'toolhead_move'])
 
+    def test_an_unchanged_subtree_is_not_walked(self):
+        from extras.mmu.telemetry.capture import changes
+
+        class Unwalked(dict):
+            def keys(self):
+                raise AssertionError('walked')
+        self.assertEqual(changes(dict(same=Unwalked(a=1), other=dict(b=1)), dict(same=Unwalked(a=1), other=dict(b=2))),
+                         [dict(path=['other', 'b'], value=2)])
+
     def test_per_gate_heater_capability(self):
         unit = self.hh.mmu.mmu_machine.units[0]
         for heaters, expected in [([], False), ([None, None], False),

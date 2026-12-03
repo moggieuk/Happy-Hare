@@ -41,9 +41,11 @@ def changes(previous, current, path=()):
             result.append(dict(path=list(child), remove=True))
         elif key not in previous:
             result.append(dict(path=list(child), value=current[key]))
+        elif previous[key] == current[key]:
+            continue  # Most of the state is unchanged at any one event
         elif isinstance(previous[key], dict) and isinstance(current[key], dict):
             result.extend(changes(previous[key], current[key], child))
-        elif previous[key] != current[key]:
+        else:
             result.append(dict(path=list(child), value=current[key]))
     return result
 
