@@ -152,23 +152,19 @@ class TestConsoleHosting(unittest.TestCase):
     def configure_macro(self, macro, name, value):
         self.run_script('SET_GCODE_VARIABLE MACRO=%s VARIABLE=%s VALUE="%s"' % (macro, name, value))
 
-    def test_macro_edit_rides_on_the_next_event_and_cancelled_edits_leave_nothing(self):
+    def test_a_macro_edit_is_recorded_at_once_and_a_repeated_value_leaves_nothing(self):
         with contextlib.redirect_stdout(self.out):
             self.bridge.rpc_sim_console_restart(None, {'profile': 'ercf_vvd'})
         support = self.bridge.console_support
         initial = support.read_telemetry()['records'][0]
         macro = '_MMU_CUT_TIP_VARS'
         old = initial['state']['macros'][macro]['blade_pos']
-        self.configure_macro(macro, 'blade_pos', str(old + 5))
-        self.assertEqual(support.read_telemetry()['records'], [initial])
         self.configure_macro(macro, 'blade_pos', str(old))
-        self.console.hh.mmu.movement_telemetry.state('cut', cutter='toolhead')
-        self.assertEqual([r['event'] for r in support.read_telemetry()['records']], ['session', 'cut'])
+        self.assertEqual(support.read_telemetry()['records'], [initial])
         self.configure_macro(macro, 'blade_pos', str(old + 5))
-        self.console.hh.mmu.movement_telemetry.state('cut', cutter='toolhead')
-        delta = support.read_telemetry()['records'][-2]
-        self.assertEqual(delta['event'], 'state_delta')
-        self.assertIn(dict(path=['macros', macro, 'blade_pos'], value=old+5), delta['changes'])
+        records = support.read_telemetry()['records']
+        self.assertEqual([r['event'] for r in records], ['session', 'state_delta'])
+        self.assertEqual(records[-1]['changes'], [dict(path=['macros', macro, 'blade_pos'], value=old+5)])
 
     def test_grouped_configuration_precedes_move_with_historical_geometry(self):
         with contextlib.redirect_stdout(self.out):
@@ -181,27 +177,24 @@ class TestConsoleHosting(unittest.TestCase):
         with contextlib.redirect_stdout(self.out):
             self.console.hh.mmu.move_filament('after settings', 1, motor='gear')
         records = support.read_telemetry()['records']
-        config = next(r for r in records if r['event'] == 'state_delta')
-        self.assertGreaterEqual(len(config['changes']), 2)
-        self.assertLess(config['sequence'], next(r['sequence'] for r in records if r['event'] == 'movement_start'))
+        start = next(r['sequence'] for r in records if r['event'] == 'movement_start')
+        config = [c['path'][-1] for r in records if r['event'] == 'state_delta' and r['sequence'] < start for c in r['changes']]
+        self.assertEqual(config, ['blade_pos'] + ['toolhead_ooze_reduction'] * 2)  # Both units share the toolhead
         self.assertEqual(records[0]['state']['macros'][macro]['blade_pos'], old)
 
-    def test_sensor_toggles_ride_on_the_next_event(self):
+    def test_a_sensor_toggle_is_recorded_at_once(self):
         support = self.bridge.console_support
         initial = support.read_telemetry()['records'][0]
         name = next(n for n, sensor in initial['state']['printer']['mmu']['sensors'].items() if sensor['enabled'])
         def toggle(enabled):
             with contextlib.redirect_stdout(self.out):
                 self.bridge.rpc_sim_console_sensor(None, dict(name=name, enabled=enabled))
-        toggle(False)
-        toggle(True)
-        self.assertEqual(support.read_telemetry()['records'], [initial])
-        toggle(False)
-        self.assertEqual(support.read_telemetry()['records'], [initial])
-        with contextlib.redirect_stdout(self.out):
-            self.console.hh.mmu.move_filament('disabled sensor', 1, motor='gear')
-        records = support.read_telemetry()['records']
-        self.assertTrue(any(r['event'] == 'state_delta' for r in records))
+        path = ['printer', 'mmu', 'sensors', name, 'enabled']
+        for enabled in (False, True):
+            toggle(enabled)
+            last = support.read_telemetry()['records'][-1]
+            self.assertEqual(last['event'], 'state_delta')
+            self.assertIn(dict(path=path, value=enabled), last['changes'])
         self.assertTrue(initial['state']['printer']['mmu']['sensors'][name]['enabled'])
 
     def test_escaped_string_literals_reach_a_macro_variable_unchanged(self):

@@ -28,6 +28,8 @@ Web app:   replay -> animated steps (live)   |   load a saved JSONL (offline)
 - It holds a baseline of the full replay state plus ordered records.
 - At every event it reads the state, diffs it against the last read, and writes a `state_delta` before the event record.
 - It reads once more 0.25 s after the last event (never in the middle of a move). This catches values that settle late, such as the selector grip.
+- It reads after every `SET_GCODE_VARIABLE`, so a macro variable it holds is recorded where it changes.
+- It reads when the outermost MMU command ends, so a command that changes state without an event (a saved calibration, a sensor switched off, the MMU enabled) is recorded as it finishes. This read also compares the tunable parameters, which no other read does.
 - It keeps only records its consumers have not acknowledged. A 256-record cap bounds a consumer that stops acknowledging.
 
 **Delivery.**
@@ -226,6 +228,8 @@ path of a park, a tip cut against its pin, a purge and a wipe.
   `printer.toolhead` (`axis_minimum`, `axis_maximum`, `homed_axes`, from Klipper's
   kinematics) and, in `macros`, the position variables of `_MMU_SEQUENCE_VARS`,
   `_MMU_CUT_TIP_VARS`, `_BLOBIFIER_VARS` and `_MMU_PARK` where those macros exist.
+  `_MMU_PARK` holds the parking variables of the macro named by `park_macro` when that
+  replaces it.
 
 The simulator records physical extruder and synced motor steps for G-code and
 MMU moves, independently of filament grip. Coordinate resets and saved-state
@@ -320,7 +324,7 @@ Status alone is approximate: it has no inactive-sensor state and reports nothing
 Telemetry carries those. In telemetry the same edits arrive as `state_delta`
 records, produced from a `config_changed` event emitted where the parameter changes,
 so recordings are replayable without a printer. The session baseline holds each full
-parameter set once; it is not re-read per event.
+parameter set once; it is not re-read per event, only when a command ends.
 
 Buffers and encoders are simulator objects whose settings are not `MMU_TEST_CONFIG` parameters,
 so they are edited from the simulator console instead of a client. `/buffer [NAME] [RANGE=mm]
@@ -399,6 +403,20 @@ the next read are omitted. State is read at every event and once more 0.25 s aft
 last one (never in the middle of an open move), so a value assigned just after an event, such as a
 selector's grip, is recorded as a trailing `state_delta` without any polling. A change that
 raises no event of its own is captured by the next read, so it is stamped with that read's time.
+The end of the outermost MMU command prompts a read too (`command_end`, and `SET_FILAMENT_SENSOR`
+on an MMU sensor does the same), so what a command changes without an event is recorded when it
+finishes, not at the next unrelated event: `MMU_CALIBRATE_BOWDEN` and `MMU_CALIBRATE_GEAR` changing
+bowden lengths, `MMU_TEST_CONFIG CALIBRATED_...`, `MMU_SENSORS ENABLE=`, and `MMU ENABLE=1` forgetting
+the gate and tool. That read is the only one after the baseline that reads the tunable parameter sets
+again: a parameter a command assigns without a `config_changed` event (`MMU_SYNC_FEEDBACK ENABLE=`,
+`MMU_FLOWGUARD ENABLE=`, `MMU_FAN`, the toolhead calibration) is recorded then, and one a command
+changes and puts back is not. A command that changes nothing adds no record.
+`SET_GCODE_VARIABLE` prompts a read as well, wherever it is sent from, so a macro variable in the
+replay state (a park position, the `_MMU_PARK` variables the sequence macros set during a toolchange)
+is a `state_delta` at that point in the stream. Its handler is chained once at Klipper readiness, as
+the `G1` one is: with no subscriber it tests for one and delegates; with one it costs a state read
+(not the parameter sets), and a variable the capture does not hold adds no record.
+Other state that changes outside any MMU command and without an event still waits for the next read.
 Saving the gate map prompts a read of its own, so an edit made with `MMU_GATE_MAP` (a colour, an
 availability) is recorded when it is made. That prompt is not a record: only the `state_delta` is stored.
 A new session or expired cursor requires a reset.

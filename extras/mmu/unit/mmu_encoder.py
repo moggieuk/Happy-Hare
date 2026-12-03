@@ -51,6 +51,7 @@ class MmuEncoder:
         self.no_movement_samples = config.getint('no_movement_samples', 10, minval=1)   # How many no-movement samples to un-trigger sensor
         self.no_movement_count = 0
         self.sensor_triggered = False
+        self.encoder_resolution = encoder_resolution  # As configured, before calibration or autotune
         self.set_resolution(encoder_resolution)
         self._last_count_time = None          # Last time counts were received from MCU
         self._counts = self._last_count = 0
