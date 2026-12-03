@@ -149,6 +149,10 @@ _CMD_INRELEASE = PN532_COMMAND_INRELEASE
 # InListPassiveTarget baud-rate/type codes
 _BRTY_ISO14443A_106KBPS  = 0x00   # Standard NFC Type A — covers NTAG and Mifare
 
+# UM0701-02, RFConfiguration item 0x0A, Table 19: Type A 106 kbps analog defaults.
+_TYPE_A_106_ANALOG = (0x59, 0xF4, 0x3F, 0x11, 0x4D, 0x85,
+                      0x61, 0x6F, 0x26, 0x62, 0x87)
+
 # Byte offsets inside a parsed I2C read buffer
 # [STATUS, 0x00, 0x00, 0xFF, LEN, LCS, TFI, CMD, payload...]
 _OFF_STATUS  = 0
@@ -400,19 +404,38 @@ class _PN532Base:
         return value, db
 
     def set_rx_gain(self, db):
-        """Set CIU_RFCfg.RxGain for every PN532 transport."""
+        """Set and verify gain in the Type A profile and live CIU_RFCfg."""
         code = RX_GAIN_CODES['pn532'].get(db)
         if code is None:
             return False
-        # CIU_RFCfg (0x6316): bits 6:4 are RxGain. Preserve the documented
-        # power-on RFLevel value (bits 3:0 = 8); bit 7 is reserved zero.
+        # InListPassiveTarget reloads this profile, overwriting a register-only
+        # gain change. Keep the other analog fields at their Type A defaults.
+        analog = list(_TYPE_A_106_ANALOG)
+        analog[0] = (analog[0] & ~0x70) | (code << 4)
         payload = self._transceive(
-            [_CMD_WRITEREGISTER, 0x63, 0x16, (code << 4) | 0x08],
+            [_CMD_RFCONFIGURATION, 0x0A] + analog,
+            _CMD_RFCONFIGURATION + 1, read_len=12, timeout=0.200)
+        if payload is None:
+            return False
+        # Also update the current register so an immediate query agrees with
+        # the next activation, without having to start a scan during init.
+        payload = self._transceive(
+            [_CMD_WRITEREGISTER, 0x63, 0x16, analog[0]],
             _CMD_WRITEREGISTER + 1, read_len=12, timeout=0.200)
         if payload is None:
             return False
-        logger.info("[%s %s] rx_gain set to %d dB",
-                    self._name, self._transport_name, db)
+        try:
+            register, actual = self.get_rx_gain()
+        except RuntimeError as e:
+            logger.warning("[%s %s] rx_gain verification failed: %s",
+                           self._name, self._transport_name, e)
+            return False
+        if actual != db:
+            logger.warning("[%s %s] rx_gain verification failed: requested=%d dB, CIU_RFCfg=0x%02X",
+                           self._name, self._transport_name, db, register)
+            return False
+        logger.info("[%s %s] rx_gain set to %d dB (CIU_RFCfg=0x%02X; Type A profile updated)",
+                    self._name, self._transport_name, db, register)
         return True
 
     # ─────────────────────────────────────────────────────────────────────────

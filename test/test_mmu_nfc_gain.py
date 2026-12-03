@@ -10,6 +10,7 @@ install()
 
 from extras.mmu.unit.nfc import pn5180_driver, pn7160_driver, rc522_driver
 from extras.mmu.unit.nfc.pn532_driver import _PN532Base
+from extras.mmu.unit.nfc.mmu_nfc_reader import MmuNfcReader
 from extras.mmu.unit.nfc.reader_factory import rx_gain_from_config
 from extras.mmu.unit.nfc.rx_gain import RX_GAIN_DB
 
@@ -84,6 +85,14 @@ class FakeSpi:
 
 class TestMfrcGainWrites(unittest.TestCase):
 
+    def pn532(self, responses):
+        driver = _PN532Base(
+            'gate0', 0.250, 0.050, 0, False,
+            sleep_fn=lambda _seconds: None, time_fn=lambda: 0.0)
+        driver._transport_name = 'pn532/test'
+        driver._transceive = mock.Mock(side_effect=responses)
+        return driver
+
     def test_rc522_preserves_non_gain_register_bits(self):
         spi = FakeSpi(register_value=0x8B)
         driver = rc522_driver.RC522Driver(
@@ -93,16 +102,43 @@ class TestMfrcGainWrites(unittest.TestCase):
             spi.writes[-1],
             [((rc522_driver._RFCfgReg << 1) & 0x7E), 0xEB])
 
-    def test_pn532_all_transport_base_emits_write_register(self):
-        driver = _PN532Base(
-            'gate0', 0.250, 0.050, 0, False,
-            sleep_fn=lambda _seconds: None, time_fn=lambda: 0.0)
-        driver._transport_name = 'pn532/test'
-        calls = []
-        driver._transceive = lambda *args, **kwargs: calls.append((args, kwargs)) or []
+    def test_pn532_all_transport_base_sets_profile_and_live_gain_then_verifies(self):
+        driver = self.pn532([[], [], [0x59]])
         self.assertTrue(driver.set_rx_gain(38))
-        self.assertEqual(calls[0][0][0], [0x08, 0x63, 0x16, 0x58])
-        self.assertEqual(calls[0][0][1], 0x09)
+        self.assertEqual(driver._transceive.call_args_list, [
+            mock.call([0x32, 0x0A, 0x59, 0xF4, 0x3F, 0x11, 0x4D, 0x85,
+                       0x61, 0x6F, 0x26, 0x62, 0x87], 0x33,
+                      read_len=12, timeout=0.200),
+            mock.call([0x08, 0x63, 0x16, 0x59], 0x09, read_len=12, timeout=0.200),
+            mock.call([0x06, 0x63, 0x16], 0x07, read_len=12, timeout=0.200),
+        ])
+
+    def test_pn532_zero_or_invalid_gain_does_not_touch_hardware(self):
+        driver = self.pn532([])
+        for gain in (0, 17, 24):
+            self.assertFalse(driver.set_rx_gain(gain))
+        driver._transceive.assert_not_called()
+
+    def test_pn532_failed_profile_or_live_write_stops_the_sequence(self):
+        for responses in ([None], [[], None]):
+            with self.subTest(responses=responses):
+                driver = self.pn532(responses)
+                self.assertFalse(driver.set_rx_gain(23))
+                self.assertEqual(driver._transceive.call_count, len(responses))
+
+    def test_pn532_missing_or_wrong_readback_does_not_report_success(self):
+        for response in (None, [], [0x59]):
+            with self.subTest(response=response):
+                driver = self.pn532([[], [], response])
+                self.assertFalse(driver.set_rx_gain(23))
+                self.assertEqual(driver._transceive.call_count, 3)
+
+    def test_reader_zero_gain_keeps_the_existing_opt_out(self):
+        reader = MmuNfcReader.__new__(MmuNfcReader)
+        reader.rx_gain = 0
+        reader.reader = mock.Mock(spec=['set_rx_gain'])
+        reader._apply_rx_gain()
+        reader.reader.set_rx_gain.assert_not_called()
 
 
 class TestPn532GainReads(unittest.TestCase):

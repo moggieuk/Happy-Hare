@@ -1099,6 +1099,85 @@ class TestRenderedConfig(unittest.TestCase):
             self.assertIn(key, i2c, 'pn532/i2c lost %s' % key)
 
 
+class GainReloadingChip(PN532UartChip):
+    """The PN532 reloads its stored Type A analog profile on each activation."""
+
+    def __init__(self):
+        super().__init__('04851FAF732681')
+        # UM0701-02 Table 19, independently of the driver's constants.
+        self.profile = bytes.fromhex('59 f4 3f 11 4d 85 61 6f 26 62 87')
+        self.register = self.profile[0]
+
+    def on_write(self, port, data):
+        if len(data) >= 8 and data[:3] == b'\x00\x00\xff':
+            command = data[6:-2]
+            if command[:2] == b'\x32\x0a':
+                self.profile = bytes(command[2:])
+            elif command[:3] == b'\x08\x63\x16':
+                self.register = command[3]
+            elif command[0] == 0x4A:
+                self.register = self.profile[0]
+        super().on_write(port, data)
+
+    def _reply_for(self, cmd):
+        if cmd == 0x06:
+            return pn532_frame(0x07, [self.register])
+        if cmd == 0x08:
+            return pn532_frame(0x09)
+        return super()._reply_for(cmd)
+
+
+class TestUartGainRetention(unittest.TestCase):
+
+    def test_configured_gain_survives_repeated_passive_activation(self):
+        for db, code in ((18, 2), (23, 3), (33, 4), (38, 5), (43, 6), (48, 7)):
+            with self.subTest(db=db):
+                chip = GainReloadingChip()
+                drv, _port, _clock = driver(chip=chip)
+                drv.init()
+                self.assertTrue(drv.set_rx_gain(db))
+                expected = (code << 4) | 0x09
+                self.assertEqual(drv.get_rx_gain()[1], db)
+                for _ in range(3):
+                    self.assertEqual(drv.read_tag(), '04851FAF732681')
+                    self.assertEqual(drv.get_rx_gain(), (expected, db))
+                # No gain or profile writes are added to the poll loop.
+                self.assertEqual(chip.commands.count(0x32), 1)
+                self.assertEqual(chip.commands.count(0x08), 1)
+                self.assertEqual(chip.profile[1:],
+                                 bytes.fromhex('f4 3f 11 4d 85 61 6f 26 62 87'))
+
+    def test_reinitialization_replaces_the_previous_selected_profile(self):
+        chip = GainReloadingChip()
+        drv, _port, _clock = driver(chip=chip)
+        drv.init()
+        self.assertTrue(drv.set_rx_gain(48))
+        drv.read_tag()
+        self.assertEqual(drv.get_rx_gain(), (0x79, 48))
+        drv.init()
+        self.assertTrue(drv.set_rx_gain(23))
+        drv.read_tag()
+        self.assertEqual(drv.get_rx_gain(), (0x39, 23))
+
+    def test_nonblocking_presence_probes_keep_the_selected_gain(self):
+        chip = GainReloadingChip()
+        drv, _port, _clock = driver(chip=chip)
+        drv.init()
+        self.assertTrue(drv.set_rx_gain(23))
+        for _ in range(3):
+            self.assertTrue(drv.probe_start())
+            present = None
+            for _ in range(4):
+                present = drv.probe_poll()
+                if present is not None:
+                    break
+            self.assertTrue(present)
+            self.assertTrue(drv.probe_stop())
+            self.assertEqual(drv.get_rx_gain(), (0x39, 23))
+        self.assertEqual(chip.commands.count(0x32), 1)
+        self.assertEqual(chip.commands.count(0x08), 1)
+
+
 class TestUartReaderBoots(unittest.TestCase):
     """
     End to end: rendered config -> reader_factory -> PN532UARTDriver -> alive.
