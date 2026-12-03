@@ -665,8 +665,12 @@ QIDI_BLOBIFIER = QIDI.derive(
         'MMU_HAS_BLOBIFIER': True,
         'PIN_BLOBIFIER_SERVO': 'PA1',
         'PIN_BLOBIFIER_BUCKET_SWITCH': '^PA2',
+        # Simulator geometry: blade halfway down the 75mm from gears to nozzle, cutting 2.5mm.
+        'BOOL_CUT_TIP_CUTTER_BEFORE_EXTRUDER': False,
+        'VAR_CUT_TIP_BLADE_POS': 37.5,
+        'VAR_CUT_TIP_RETRACT_LENGTH': 35,
     },
-    description='QIDI Box 1.0 with a toolhead cutter and Blobifier purging')
+    description='QIDI Box 1.0 with a cutter in the extruder and Blobifier purging')
 
 EMU = Profile(
     'emu',
