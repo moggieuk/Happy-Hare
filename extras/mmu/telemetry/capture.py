@@ -276,12 +276,6 @@ kept; the limit only bounds a consumer that stops acknowledging.
         return [dict(path=[*path, source['name']], value=value) for path in self.scopes.get(source['scope'], ())]
 
     def on_event(self, source):
-        # A path is many moves: each is recorded as it comes, and the state read once they stop
-        if source['event'] == 'toolhead_move':
-            self._append(plain(source))
-            if not self.open_moves:
-                self.reactor.update_timer(self.settle_timer, self.reactor.monotonic() + SETTLE_DELAY)
-            return
         # Every event, including a configuration change, commits whatever else has changed since the last one
         try:
             current, delta = self._read()

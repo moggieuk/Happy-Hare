@@ -27,7 +27,6 @@ Web app:   replay -> animated steps (live)   |   load a saved JSONL (offline)
 **Capture.** When a consumer subscribes, Klipper starts a capture.
 - It holds a baseline of the full replay state plus ordered records.
 - At every event it reads the state, diffs it against the last read, and writes a `state_delta` before the event record.
-- A `toolhead_move` is the exception: it is recorded as it comes, without a state read, because a path is many moves. The state is read when they stop.
 - It reads once more 0.25 s after the last event (never in the middle of a move). This catches values that settle late, such as the selector grip.
 - It keeps only records its consumers have not acknowledged. A 256-record cap bounds a consumer that stops acknowledging.
 

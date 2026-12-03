@@ -94,11 +94,12 @@ class TestTelemetryCapture(unittest.TestCase):
             self.assertNotIn('state', record)
         json.dumps(records, allow_nan=False)
 
-    def test_a_toolhead_move_is_recorded_without_reading_the_state(self):
+    def test_a_state_change_before_a_toolhead_move_is_recorded_ahead_of_it(self):
         capture = self.capture()
-        with mock.patch.object(self.State, '__call__', side_effect=AssertionError('state read')):
-            self.hh.mmu.movement_telemetry.state('toolhead_move', to=[1, 2, 3])
-        self.assertEqual(capture.read()['records'][-1]['to'], [1, 2, 3])
+        self.hh.mmu.printer.lookup_object('extruder').get_heater().set_temp(220)
+        self.hh.mmu.movement_telemetry.state('toolhead_move', to=[1, 2, 3])
+        self.assertEqual([record['event'] for record in capture.read()['records'][-2:]],
+                         ['state_delta', 'toolhead_move'])
 
     def test_per_gate_heater_capability(self):
         unit = self.hh.mmu.mmu_machine.units[0]
