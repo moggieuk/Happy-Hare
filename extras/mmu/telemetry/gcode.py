@@ -3,7 +3,8 @@
 # Copyright (C) 2022-2026  moggieuk#6538 (discord)
 #                          moggieuk@hotmail.com
 #
-# Goal: Observe G1 extrusion outside active printing, plus scoped MMU extrusion.
+# Goal: Observe G1 extrusion outside active printing, plus scoped MMU extrusion
+#       and the toolhead moves an MMU command makes.
 #
 # (\_/)
 # ( *,*)
@@ -21,6 +22,7 @@ class GcodeExtrusionTelemetry:
         self.mmu = mmu
         self.owners = {}
         self.original = None
+        self.original_g0 = None
         mmu.printer.register_event_handler('klippy:ready', self.install)
 
     def install(self):
@@ -37,6 +39,11 @@ class GcodeExtrusionTelemetry:
             gcode.register_command('G1', original)
             raise
         self.original = original
+        # Klipper moves on G0 as it does on G1
+        original_g0 = gcode.register_command('G0', None)
+        if original_g0 is not None:
+            gcode.register_command('G0', self._handle_g0)
+            self.original_g0 = original_g0
 
     @contextlib.contextmanager
     def scope(self, name, label=None):
@@ -63,9 +70,10 @@ class GcodeExtrusionTelemetry:
             return self.original(gcmd)
         owner = greenlet.getcurrent()
         stack = self.owners.get(owner, ())
-        if ((not stack and mmu.is_printing()) or
-                'E' not in gcmd.get_command_parameters() or telemetry.operations):
+        if not stack and mmu.is_printing():
             return self.original(gcmd)
+        if 'E' not in gcmd.get_command_parameters() or telemetry.operations:
+            return self._travel(self.original, gcmd, stack, 'G1')
         move = mmu.printer.lookup_object('gcode_move')
         before = list(move.last_position)
         e_index = getattr(move, 'axis_map', {}).get('E', 3)
@@ -78,7 +86,7 @@ class GcodeExtrusionTelemetry:
         if move.absolute_coord and move.absolute_extrude:
             requested_e += move.base_position[e_index] - before[e_index]
         if not math.isfinite(requested_e) or requested_e == 0:
-            return self.original(gcmd)
+            return self._travel(self.original, gcmd, stack, 'G1')
         extruder = mmu.printer.lookup_object('toolhead').get_extruder()
         extruder_name = extruder.get_name()
         speed = move.speed
@@ -100,8 +108,8 @@ class GcodeExtrusionTelemetry:
             result = self.original(gcmd)
             after = list(move.last_position)
             delta = after[e_index] - before[e_index]
-            # Mixed XYZ/E feed rate belongs to the coordinated path. Keep XYZ
-            # out of telemetry, but use it to estimate extrusion pacing.
+            # Mixed XYZ/E feed rate belongs to the coordinated path: XYZ paces
+            # the extrusion here, and is recorded as a toolhead move of its own.
             xyz = math.sqrt(sum((after[i]-before[i])**2 for i in range(3)))
             travel = xyz if xyz else abs(delta)
             seconds = travel / move.speed if move.speed > 0 else None
@@ -109,4 +117,37 @@ class GcodeExtrusionTelemetry:
                 position_mm=after[e_index], speed_mm_s=move.speed,
                 extrusion_speed_mm_s=abs(delta)/seconds if seconds else 0.,
                 estimated_duration_s=seconds)
-            return result
+        if stack and xyz:
+            self._moved(move, before, after, gcmd, stack, 'G1')
+        return result
+
+    def _handle_g0(self, gcmd):
+        # Outside an MMU command nothing is looked at
+        if not self.owners:
+            return self.original_g0(gcmd)
+        return self._travel(self.original_g0, gcmd, self.owners.get(greenlet.getcurrent(), ()), 'G0')
+
+    def _travel(self, original, gcmd, stack, command):
+        """Run a move that is not recorded as extrusion; inside an MMU command its path is."""
+        if not stack:
+            return original(gcmd)
+        move = self.mmu.printer.lookup_object('gcode_move')
+        before = list(move.last_position)
+        result = original(gcmd)
+        after = move.last_position
+        if before[:3] != list(after[:3]):
+            self._moved(move, before, after, gcmd, stack, command)
+        return result
+
+    def _moved(self, move, before, after, gcmd, stack, command):
+        # Gcode coordinates, as the macros give them; origin places them in the machine's
+        origin = list(move.base_position[:3])
+        xyz = math.sqrt(sum((after[i]-before[i])**2 for i in range(3)))
+        speed = move.speed if math.isfinite(move.speed) and move.speed > 0 else None
+        self.mmu.movement_telemetry.state('toolhead_move',
+            command=command, commandline=gcmd.get_commandline(),
+            context=[name for name, _ in stack], origin=origin,
+            **{'from': [round(before[i]-origin[i], 4) for i in range(3)],
+               'to': [round(after[i]-origin[i], 4) for i in range(3)],
+               'speed_mm_s': speed,
+               'estimated_duration_s': xyz/speed if speed else None})

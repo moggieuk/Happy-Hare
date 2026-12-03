@@ -289,6 +289,34 @@ class TestGcodeTelemetry(unittest.TestCase):
         starts = [r for r in self.records if r['event'] == 'movement_start']
         self.assertTrue(all(r['context'] == [] for r in starts))
 
+    def moves(self):
+        return [r for r in self.records if r['event'] == 'toolhead_move']
+
+    def test_scoped_travel_is_recorded_as_a_toolhead_move(self):
+        with self.scope('MMU_TEST'):
+            self.run_gcode('G90\nG1 X10 Y20 Z5 F6000\nG0 X30\nG1 X30')
+        moves = self.moves()
+        self.assertEqual([m['command'] for m in moves], ['G1', 'G0'])
+        self.assertEqual([m['to'] for m in moves], [[10, 20, 5], [30, 20, 5]])
+        self.assertEqual(moves[1]['from'], [10, 20, 5])
+        self.assertEqual(moves[0]['context'], ['MMU_TEST'])
+        self.assertEqual(moves[0]['speed_mm_s'], 100)
+        self.assertEqual(moves[1]['estimated_duration_s'], .2)
+
+    def test_toolhead_move_is_in_gcode_coordinates_with_their_origin(self):
+        with self.scope('MMU_TEST'):
+            self.run_gcode('G90\nG1 X10 Y10\nSET_GCODE_OFFSET Z=2\nG1 Z5')
+        move = self.moves()[-1]
+        self.assertEqual((move['to'], move['origin']), ([10, 10, 5], [0, 0, 2]))
+
+    def test_print_travel_outside_a_command_is_passed_straight_through(self):
+        self.hh.mmu.psm.print_state = "printing"
+        printer = self.hh.printer
+        with mock.patch.object(printer, 'lookup_object', wraps=printer.lookup_object) as lookup:
+            self.run_gcode('G90\nG1 X10 Y20\nG0 X30')
+        self.assertNotIn(mock.call('gcode_move'), lookup.call_args_list)
+        self.assertEqual(self.moves(), [])
+
     def test_unscoped_non_extrusion_commands_are_not_captured(self):
         self.run_gcode('M83\nG0 E1\nG1 X1\nG1 E0')
         self.assertEqual(self.outcomes(), [])

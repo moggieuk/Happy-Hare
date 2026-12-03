@@ -75,7 +75,9 @@ class TestTelemetryCapture(unittest.TestCase):
         self.assertEqual(baseline['event'], 'session')
         self.assertEqual(baseline['version'], 1)
         state = baseline['state']
-        self.assertEqual(set(state['printer']), {'mmu', 'mmu_machine'})
+        self.assertEqual(set(state['printer']), {'mmu', 'mmu_machine', 'toolhead'})
+        self.assertEqual(state['printer']['toolhead']['axis_maximum'], [200, 200, 200])
+        self.assertEqual(state['macros']['_MMU_SEQUENCE_VARS']['park_pause'], [50, 50, 5, 0, 2])
         self.assertEqual(state['printer']['mmu']['gate'], 0)
         self.assertEqual(state['printer']['mmu']['gate_status'], self.hh.mmu.gate_status)
         self.assertEqual(state['printer']['mmu_machine']['purge_macro'],
@@ -91,6 +93,12 @@ class TestTelemetryCapture(unittest.TestCase):
             self.assertNotIn('session_id', record)
             self.assertNotIn('state', record)
         json.dumps(records, allow_nan=False)
+
+    def test_a_toolhead_move_is_recorded_without_reading_the_state(self):
+        capture = self.capture()
+        with mock.patch.object(self.State, '__call__', side_effect=AssertionError('state read')):
+            self.hh.mmu.movement_telemetry.state('toolhead_move', to=[1, 2, 3])
+        self.assertEqual(capture.read()['records'][-1]['to'], [1, 2, 3])
 
     def test_per_gate_heater_capability(self):
         unit = self.hh.mmu.mmu_machine.units[0]
