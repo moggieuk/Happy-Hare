@@ -287,6 +287,14 @@ class TestTelemetryCapture(unittest.TestCase):
         self.assertEqual(state['macros']['_MMU_SERVO_CUTTER_VARS']['blade_pos'], cutter.variables['blade_pos'])
         self.assertEqual(state['printer']['mmu_machine']['mmu_cutter'], {'blade_pos': cutter.variables['blade_pos']})
 
+    def test_the_blobifier_approach_shaker_and_heights_are_with_the_macros(self):
+        blobifier = mock.Mock(variables=dict(brush_clearance_x=20, purge_start=0.2, enable_shaker=1, shaker_arm_z=2))
+        lookup = self.hh.printer.lookup_object
+        self.hh.printer.lookup_object = lambda name, *default: (
+            blobifier if name == 'gcode_macro _BLOBIFIER_VARS' else lookup(name, *default))
+        self.addCleanup(setattr, self.hh.printer, 'lookup_object', lookup)
+        self.assertEqual(self.State(self.hh.mmu)()['macros']['_BLOBIFIER_VARS'], blobifier.variables)
+
     def test_a_translucent_filament_colour_keeps_its_alpha_beside_the_six_digit_colour(self):
         mmu = self.hh.mmu
         colours = list(mmu.gate_color)

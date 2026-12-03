@@ -99,8 +99,9 @@ class ReplayState:
         '_MMU_SEQUENCE_VARS': ('park_toolchange', 'park_runout', 'park_pause', 'park_cancel', 'park_complete',
                                'pre_unload_position', 'post_form_tip_position', 'pre_load_position', 'min_toolchange_z'),
         '_MMU_CUT_TIP_VARS': ('pin_loc_xy', 'pin_loc_compressed_xy', 'pin_park_dist', 'cutting_axis', 'safe_margin_xy'),
-        '_BLOBIFIER_VARS': ('purge_x', 'y_offset', 'tray_top', 'brush_start', 'brush_width', 'brush_y_offset',
-                            'brush_top', 'shaker_pos_x'),
+        '_BLOBIFIER_VARS': ('purge_x', 'y_offset', 'tray_top', 'purge_start', 'brush_start', 'brush_width',
+                            'brush_y_offset', 'brush_clearance_x', 'brush_top', 'enable_shaker', 'shaker_pos_x',
+                            'shaker_arm_z'),
     }
     PARK_VARIABLES = ('saved_xyz', 'saved_pos', 'next_xy', 'next_pos', 'toolchange_z')
 
