@@ -340,7 +340,7 @@ class TunableParametersBase:
                 # Call on_change handler AFTER the actual parameter is updated
                 if spec.on_change is not None:
                     spec.on_change(self, current, new_val)
-                self._announce_change(spec.name, new_val)
+                self._announce_change(spec.name, getattr(self, spec.name))
                 applied.append(name)
 
         if strict and unknown:
@@ -446,7 +446,7 @@ class TunableParametersBase:
             setattr(self, name, new)
             if spec.on_change is not None:
                 spec.on_change(self, old, new)
-            self._announce_change(name, new)
+            self._announce_change(name, getattr(self, name))
             return True
         return False
 

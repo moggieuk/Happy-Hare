@@ -186,22 +186,19 @@ class TestConsoleHosting(unittest.TestCase):
         self.assertLess(config['sequence'], next(r['sequence'] for r in records if r['event'] == 'movement_start'))
         self.assertEqual(records[0]['state']['macros'][macro]['blade_pos'], old)
 
-    def test_sensor_toggles_ride_on_the_next_event(self):
+    def test_a_sensor_toggle_is_recorded_at_once(self):
         support = self.bridge.console_support
         initial = support.read_telemetry()['records'][0]
         name = next(n for n, sensor in initial['state']['printer']['mmu']['sensors'].items() if sensor['enabled'])
         def toggle(enabled):
             with contextlib.redirect_stdout(self.out):
                 self.bridge.rpc_sim_console_sensor(None, dict(name=name, enabled=enabled))
-        toggle(False)
-        toggle(True)
-        self.assertEqual(support.read_telemetry()['records'], [initial])
-        toggle(False)
-        self.assertEqual(support.read_telemetry()['records'], [initial])
-        with contextlib.redirect_stdout(self.out):
-            self.console.hh.mmu.move_filament('disabled sensor', 1, motor='gear')
-        records = support.read_telemetry()['records']
-        self.assertTrue(any(r['event'] == 'state_delta' for r in records))
+        path = ['printer', 'mmu', 'sensors', name, 'enabled']
+        for enabled in (False, True):
+            toggle(enabled)
+            last = support.read_telemetry()['records'][-1]
+            self.assertEqual(last['event'], 'state_delta')
+            self.assertIn(dict(path=path, value=enabled), last['changes'])
         self.assertTrue(initial['state']['printer']['mmu']['sensors'][name]['enabled'])
 
     def test_escaped_string_literals_reach_a_macro_variable_unchanged(self):

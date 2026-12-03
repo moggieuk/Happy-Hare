@@ -85,7 +85,8 @@ def merge(target, source):
 class ReplayState:
     """
     Read a small allowlist directly, avoiding the broad mmu.get_status scan.
-    Tunable parameter sets are read once by static(); runtime edits arrive as config_changed events.
+    Tunable parameter sets are read by static(): once at the start, then only when a command ends.
+    Runtime edits made through the parameter sets arrive as config_changed events.
     """
     # Gate map attributes shown for a spool, beside the status, colour and weights read above
     GATE_MAP_ATTRIBUTES = ('gate_filament_name', 'gate_material', 'gate_vendor', 'gate_temperature',
@@ -100,8 +101,8 @@ class ReplayState:
         '_MMU_CUT_TIP_VARS': ('pin_loc_xy', 'pin_loc_compressed_xy', 'pin_park_dist', 'cutting_axis', 'safe_margin_xy'),
         '_BLOBIFIER_VARS': ('purge_x', 'y_offset', 'tray_top', 'brush_start', 'brush_width', 'brush_y_offset',
                             'brush_top', 'shaker_pos_x'),
-        '_MMU_PARK': ('saved_xyz', 'saved_pos', 'next_xy', 'next_pos', 'toolchange_z'),
     }
+    PARK_VARIABLES = ('saved_xyz', 'saved_pos', 'next_xy', 'next_pos', 'toolchange_z')
 
     def __init__(self, mmu):
         self.mmu = mmu
@@ -143,7 +144,7 @@ class ReplayState:
         return scopes
 
     def static(self):
-        """Tunable parameter sets, read once when capture starts."""
+        """Tunable parameter sets."""
         state = {}
         grouped = {}
         for params, path in self.parameter_sets():
@@ -209,6 +210,12 @@ class ReplayState:
             obj = mmu.printer.lookup_object('gcode_macro ' + name, None)
             if obj is not None:
                 macros.setdefault(name, {}).update({key: obj.variables[key] for key in keys if key in obj.variables})
+        # Recorded as _MMU_PARK whichever macro parks: park_macro, when it replaces _MMU_PARK, holds these
+        for name in ('_MMU_PARK', mmu._macro_name(mmu.p.park_macro)):
+            obj = mmu.printer.lookup_object('gcode_macro ' + name, None)
+            if obj is not None:
+                macros.setdefault('_MMU_PARK', {}).update(
+                    {key: obj.variables[key] for key in self.PARK_VARIABLES if key in obj.variables})
         travel = mmu.printer.lookup_object('toolhead').get_kinematics().get_status(now)
         drive = mmu.drive()
         colors = [display_hex(c) for c in mmu.gate_color]
@@ -241,7 +248,8 @@ class TelemetryCapture:
 Create only when a consumer requests capture, after Klipper is ready, and close
 when it leaves. State is read at each event, and once more when events have stopped
 (SETTLE_DELAY), so a value assigned just after an event is recorded without a polling
-timer. Changes that cancel before the next read are intentionally lost.
+timer. The end of a command is an event too, and the only read that includes the tunable
+parameter sets. Changes that cancel before the next read are intentionally lost.
 The stream folds acknowledged records into a rolling baseline, so only unacknowledged records are
 kept; the limit only bounds a consumer that stops acknowledging.
 """
@@ -260,9 +268,10 @@ kept; the limit only bounds a consumer that stops acknowledging.
         self.reactor = mmu.reactor
         self.open_moves = set()  # Started but not finished; state is not sampled in the middle of a move
         self.state = copy.deepcopy(self.state_provider())
-        # Parameter sets are read once; later edits are config_changed events routed by section name
+        # Parameter edits are config_changed events routed by section name; a command's end reads the sets again
         self.scopes = self.state_provider.scopes()
-        self.baseline = merge(copy.deepcopy(self.state), self.state_provider.static())
+        self.parameters = self.state_provider.static()
+        self.baseline = merge(copy.deepcopy(self.state), self.parameters)
         self.baseline_sequence = 0
         self.baseline_time = mmu.reactor.monotonic()
         self.settle_timer = self.reactor.register_timer(self._settle, self.reactor.NEVER)
@@ -284,7 +293,13 @@ kept; the limit only bounds a consumer that stops acknowledging.
             current, delta = self._read()
             record = None
             if source['event'] == 'config_changed':
-                delta += self._config_delta(source)
+                edits = self._config_delta(source)
+                apply_changes(self.parameters, edits)
+                delta += edits
+            elif source['event'] == 'command_end':
+                parameters = self.state_provider.static()
+                delta += changes(self.parameters, parameters)
+                self.parameters = parameters
             elif source['event'] != 'gate_map_changed':  # Only the read it prompts is recorded
                 record = plain(source)
         except Exception:

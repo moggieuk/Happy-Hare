@@ -758,6 +758,7 @@ class MmuController(MmuFilamentMovement):
             self._commands_running -= 1
             if not self._commands_running:
                 self.drive().hold_position()
+                self.movement_telemetry.command_end()
 
 
     @contextlib.contextmanager

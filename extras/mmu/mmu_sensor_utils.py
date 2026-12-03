@@ -307,6 +307,7 @@ class MmuRunoutHelper:
         mmu = self.printer.lookup_object('mmu', None)
         if mmu is not None:
             mmu.sensor_manager.persist_sensor_enabled_change(self)
+            mmu.movement_telemetry.command_end()
 
 
 
