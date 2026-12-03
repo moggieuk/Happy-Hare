@@ -20,6 +20,7 @@ Web app:   replay -> animated steps (live)   |   load a saved JSONL (offline)
 - filament moves, as start and outcome pairs
 - selector stepper and servo moves
 - G1 extrusion inside MMU commands and macros
+- toolhead moves (G1 and G0 with X, Y or Z) inside MMU commands and macros
 - state events: filament position, gate change, espooler start and stop, cut and release marks from the macros, configuration changes
 - `toolchange` and `toolchange_end`, which bracket the load, unload and change-tool commands
 
@@ -188,7 +189,7 @@ unscoped G1 extrusion is also observed, including while paused. Each produces on
 the original G1 text. Unannotated moves use that text as their label.
 Absolute/relative extrusion, coordinate resets and flow overrides are respected.
 During active printing, only the owning MMU execution context is observed;
-ordinary print moves, `G0`, and arc-generated segments are excluded. A permanent
+ordinary print moves, `G0` extrusion, and arc-generated segments are excluded. A permanent
 G1 wrapper is installed once at Klipper readiness, retaining the previous handler.
 Unscoped printing moves and calls without subscribers immediately delegate without
 reading coordinates. Scopes never change command registration, and errors always
@@ -197,8 +198,30 @@ clear their ownership state. Unscoped console events have an empty `context`.
 These outcomes have `status=submitted`: positions describe accepted commands,
 not measured physical completion. Estimated duration excludes acceleration and
 queue planning. XYZ is used only to estimate the extrusion rate for coordinated
-moves; XYZ positions are not included in these events. Existing MMU movement
-operations suppress duplicate G1 events.
+moves; XYZ positions are not included in these events, but in a `toolhead_move`
+of their own (below). Existing MMU movement operations suppress duplicate G1 events.
+
+### Toolhead moves
+
+Inside an MMU command or a macro invoked through `wrap_gcode_command`, each `G1`
+or `G0` that changes X, Y or Z produces one `toolhead_move` record. This is the
+path of a park, a tip cut against its pin, a purge and a wipe.
+
+| Field | Meaning |
+|---|---|
+| `from`, `to` | `[x, y, z]` in gcode coordinates, as the macros and their position variables give them |
+| `origin` | `[x, y, z]` to add to reach Klipper's toolhead coordinates, which `axis_minimum` and `axis_maximum` are in (a `SET_GCODE_OFFSET` or `G92`) |
+| `speed_mm_s`, `estimated_duration_s` | The commanded feed rate, and the distance over it; acceleration is not allowed for |
+| `command`, `commandline`, `context` | `G1` or `G0`, its text, and the commands and macros it was made in |
+
+- A move with extrusion as well produces its extrusion pair and a `toolhead_move`.
+- `timestamp` is when the move was queued, not when the toolhead arrives.
+- Outside an MMU command nothing is recorded and nothing is read: a print's own
+  `G1` and `G0` are passed straight to Klipper. `G2` and `G3` are not observed.
+- The baseline has what a client needs to draw the path without the printer:
+  `printer.toolhead` (`axis_minimum`, `axis_maximum`, `homed_axes`, from Klipper's
+  kinematics) and, in `macros`, the position variables of `_MMU_SEQUENCE_VARS`,
+  `_MMU_CUT_TIP_VARS`, `_BLOBIFIER_VARS` and `_MMU_PARK` where those macros exist.
 
 The simulator records physical extruder and synced motor steps for G-code and
 MMU moves, independently of filament grip. Coordinate resets and saved-state
@@ -209,6 +232,8 @@ The stream carries no individual filament or stepper samples.
 
 Simulator macros that use simplified effects still produce modeled movement;
 individual G1 events require an executed macro body. The console executes the
+parking, position save and restore, and Blobifier bodies, so the toolhead's path is
+recorded, and the
 reference purge, `_MMU_CUT_TIP`, and `_MMU_FORM_TIP` bodies and their helpers, so
 extrusion, retraction, push-back, and cooling moves are recorded individually with
 G1 trace pills. The real cut motion helper emits `_MMU_SEND_TELEMETRY EVENT="cut"`

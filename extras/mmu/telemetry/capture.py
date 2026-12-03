@@ -92,6 +92,15 @@ class ReplayState:
                            'gate_spool_id', 'gate_speed_override', 'gate_spool_rfid', 'ttg_map', 'endless_spool_groups')
     MACRO_VARIABLES = ('blade_pos', 'cutter_before_extruder',
                        'cooling_tube_position', 'cooling_tube_length')
+    # Where the toolhead is sent during MMU commands, and what parking has saved
+    POSITION_VARIABLES = {
+        '_MMU_SEQUENCE_VARS': ('park_toolchange', 'park_runout', 'park_pause', 'park_cancel', 'park_complete',
+                               'pre_unload_position', 'post_form_tip_position', 'pre_load_position', 'min_toolchange_z'),
+        '_MMU_CUT_TIP_VARS': ('pin_loc_xy', 'pin_loc_compressed_xy', 'pin_park_dist', 'cutting_axis', 'safe_margin_xy'),
+        '_BLOBIFIER_VARS': ('purge_x', 'y_offset', 'tray_top', 'brush_start', 'brush_width', 'brush_y_offset',
+                            'brush_top', 'shaker_pos_x'),
+        '_MMU_PARK': ('saved_xyz', 'saved_pos', 'next_xy', 'next_pos', 'toolchange_z'),
+    }
 
     def __init__(self, mmu):
         self.mmu = mmu
@@ -195,8 +204,16 @@ class ReplayState:
             obj = mmu.printer.lookup_object('gcode_macro ' + name, None)
             if obj is not None:
                 macros[name] = {key: obj.variables[key] for key in self.MACRO_VARIABLES if key in obj.variables}
+        for name, keys in self.POSITION_VARIABLES.items():
+            obj = mmu.printer.lookup_object('gcode_macro ' + name, None)
+            if obj is not None:
+                macros.setdefault(name, {}).update({key: obj.variables[key] for key in keys if key in obj.variables})
+        travel = mmu.printer.lookup_object('toolhead').get_kinematics().get_status(now)
         drive = mmu.drive()
         return plain(dict(printer=dict(
+            # Klipper's own build volume, for a recording read without the printer
+            toolhead=dict(axis_minimum=list(travel['axis_minimum'])[:3], axis_maximum=list(travel['axis_maximum'])[:3],
+                          homed_axes=travel['homed_axes']),
             mmu=dict(unit=mmu.mmu_unit().name, tool=mmu.tool_selected, gate=mmu.gate_selected,
                      filament_pos=mmu.filament_pos, filament_direction=mmu.filament_direction,
                      filament_position=round(drive.get_filament_position(), 2),
