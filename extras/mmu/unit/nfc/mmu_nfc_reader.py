@@ -375,6 +375,17 @@ class MmuNfcReader:
                 self.name, self.rx_gain, self.reader_type)
 
 
+    def get_rx_gain(self):
+        """Return live PN532 gain separately from the configured startup value."""
+        if self.reader_type != 'pn532':
+            raise RuntimeError('Receiver gain query is only supported for PN532 readers')
+        if not self.alive:
+            raise RuntimeError('Reader is not initialized; use MMU_NFC ... INIT=1 first')
+        register, actual = self.reader.get_rx_gain()
+        return dict(reader=self.name, register=register,
+                    actual_db=actual, configured_db=self.rx_gain)
+
+
     def read(self, timeout=0.5):
         """Read a tag/target once.
 

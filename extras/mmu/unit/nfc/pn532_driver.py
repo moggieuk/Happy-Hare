@@ -103,6 +103,7 @@
 # the presence probe below is a state machine rather than a short-timeout
 # _transceive() — see "Non-blocking presence probe" in _PN532Base.
 
+from contextlib import contextmanager
 import time
 import traceback
 
@@ -120,6 +121,7 @@ _TFI_PN532_TO_HOST = 0xD5
 
 # PN532 command codes, mirrored from HH_code/pn532.py.
 PN532_COMMAND_GETFIRMWAREVERSION = 0x02
+PN532_COMMAND_READREGISTER = 0x06
 PN532_COMMAND_WRITEREGISTER = 0x08
 PN532_COMMAND_SAMCONFIGURATION = 0x14
 PN532_COMMAND_RFCONFIGURATION = 0x32
@@ -137,6 +139,7 @@ PN532_ACK = [0x00, 0x00, 0xFF, 0x00, 0xFF, 0x00]
 
 # Internal aliases retained for the existing driver implementation.
 _CMD_GETFIRMWAREVERSION = PN532_COMMAND_GETFIRMWAREVERSION
+_CMD_READREGISTER = PN532_COMMAND_READREGISTER
 _CMD_WRITEREGISTER = PN532_COMMAND_WRITEREGISTER
 _CMD_SAMCONFIGURATION = PN532_COMMAND_SAMCONFIGURATION
 _CMD_RFCONFIGURATION = PN532_COMMAND_RFCONFIGURATION
@@ -146,6 +149,10 @@ _CMD_INRELEASE = PN532_COMMAND_INRELEASE
 
 # InListPassiveTarget baud-rate/type codes
 _BRTY_ISO14443A_106KBPS  = 0x00   # Standard NFC Type A — covers NTAG and Mifare
+
+# UM0701-02, RFConfiguration item 0x0A, Table 19: Type A 106 kbps analog defaults.
+_TYPE_A_106_ANALOG = (0x59, 0xF4, 0x3F, 0x11, 0x4D, 0x85,
+                      0x61, 0x6F, 0x26, 0x62, 0x87)
 
 # Byte offsets inside a parsed I2C read buffer
 # [STATUS, 0x00, 0x00, 0xFF, LEN, LCS, TFI, CMD, payload...]
@@ -233,6 +240,7 @@ class _PN532Base:
         # A fake clock whose sleep() advances the now() it reports makes those tests
         # free and their poll counts assertable.
         self._now            = time_fn if time_fn is not None else time.time
+        self._exchange_active = False
         self._clear_current_card()
         self._probe_reset_state()   # Non-blocking presence probe (homing) state
 
@@ -274,6 +282,10 @@ class _PN532Base:
 
     def probe_start(self):
         """Start one InListPassiveTarget scan. Returns True if the send went out."""
+        if self._exchange_active or self._probe_stage is not None:
+            return False
+        # Claim the probe before sending: transport writes may yield too.
+        self._probe_stage = 'ack'
         try:
             self._send([_CMD_INLISTPASSIVETARGET, 0x01, _BRTY_ISO14443A_106KBPS])
         except Exception as e:
@@ -337,6 +349,11 @@ class _PN532Base:
             return False
 
     def _probe_abort(self):
+        # Draining yields too; keep other commands out until cleanup finishes.
+        with self._command_exchange():
+            self._abort_and_drain()
+
+    def _abort_and_drain(self):
         """Cancel a command still in flight and discard any late response.
 
         Writing an ACK frame back to the PN532 aborts the running command - the
@@ -382,20 +399,54 @@ class _PN532Base:
             return False
         return True
 
+    def get_rx_gain(self):
+        """Read live CIU_RFCfg without initializing, scanning or changing RF setup."""
+        if self._probe_stage is not None:
+            raise RuntimeError('PN532 presence probe is active; wait until scanning stops')
+        payload = self._transceive(
+            [_CMD_READREGISTER, 0x63, 0x16], _CMD_READREGISTER + 1,
+            read_len=12, timeout=0.200)
+        if payload is None or len(payload) != 1:
+            raise RuntimeError('ReadRegister(CIU_RFCfg): expected one response byte')
+        value = payload[0]
+        code = (value >> 4) & 0x07
+        db = next((db for db, encoded in RX_GAIN_CODES['pn532'].items()
+                   if encoded == code), None)
+        return value, db
+
     def set_rx_gain(self, db):
-        """Set CIU_RFCfg.RxGain for every PN532 transport."""
+        """Set and verify gain in the Type A profile and live CIU_RFCfg."""
         code = RX_GAIN_CODES['pn532'].get(db)
         if code is None:
             return False
-        # CIU_RFCfg (0x6316): bits 6:4 are RxGain. Preserve the documented
-        # power-on RFLevel value (bits 3:0 = 8); bit 7 is reserved zero.
+        # InListPassiveTarget reloads this profile, overwriting a register-only
+        # gain change. Keep the other analog fields at their Type A defaults.
+        analog = list(_TYPE_A_106_ANALOG)
+        analog[0] = (analog[0] & ~0x70) | (code << 4)
         payload = self._transceive(
-            [_CMD_WRITEREGISTER, 0x63, 0x16, (code << 4) | 0x08],
+            [_CMD_RFCONFIGURATION, 0x0A] + analog,
+            _CMD_RFCONFIGURATION + 1, read_len=12, timeout=0.200)
+        if payload is None:
+            return False
+        # Also update the current register so an immediate query agrees with
+        # the next activation, without having to start a scan during init.
+        payload = self._transceive(
+            [_CMD_WRITEREGISTER, 0x63, 0x16, analog[0]],
             _CMD_WRITEREGISTER + 1, read_len=12, timeout=0.200)
         if payload is None:
             return False
-        logger.info("[%s %s] rx_gain set to %d dB",
-                    self._name, self._transport_name, db)
+        try:
+            register, actual = self.get_rx_gain()
+        except RuntimeError as e:
+            logger.warning("[%s %s] rx_gain verification failed: %s",
+                           self._name, self._transport_name, e)
+            return False
+        if actual != db:
+            logger.warning("[%s %s] rx_gain verification failed: requested=%d dB, CIU_RFCfg=0x%02X",
+                           self._name, self._transport_name, db, register)
+            return False
+        logger.info("[%s %s] rx_gain set to %d dB (CIU_RFCfg=0x%02X; Type A profile updated)",
+                    self._name, self._transport_name, db, register)
         return True
 
     # ─────────────────────────────────────────────────────────────────────────
@@ -445,22 +496,35 @@ class _PN532Base:
         dcs    = (-sum(data)) & 0xFF
         return [0x00, 0x00, 0xFF, length, lcs] + data + [dcs, 0x00]
 
+    @contextmanager
+    def _command_exchange(self):
+        # Reactor callbacks can re-enter the driver at any transport yield.
+        # Reject instead of waiting: the suspended caller must be able to resume.
+        if self._exchange_active:
+            raise RuntimeError('PN532 transaction is active; retry when the reader is idle')
+        self._exchange_active = True
+        try:
+            yield
+        finally:
+            self._exchange_active = False
+
     def _transceive(self, cmd_and_params, expected_cmd_resp,
                     read_len=_MAX_RESPONSE_BYTES, timeout=1.0):
         """Send a command frame and return the parsed response payload."""
-        try:
-            self._send(cmd_and_params)
-        except I2CStatusError as e:
-            logger.info("[%s %s] _transceive: cmd=0x%02X write failed: %s",
-                        self._name, self._transport_name, cmd_and_params[0], e)
-            return None
-        if not self._read_ack(timeout=min(max(timeout, 0.050), 1.000)):
-            if self._debug >= 3:
-                logger.info("[%s %s] _transceive: no valid ACK for "
-                            "cmd=0x%02X", self._name, self._transport_name,
-                            cmd_and_params[0])
-            return None
-        return self._recv(expected_cmd_resp, read_len=read_len, timeout=timeout)
+        with self._command_exchange():
+            try:
+                self._send(cmd_and_params)
+            except I2CStatusError as e:
+                logger.info("[%s %s] _transceive: cmd=0x%02X write failed: %s",
+                            self._name, self._transport_name, cmd_and_params[0], e)
+                return None
+            if not self._read_ack(timeout=min(max(timeout, 0.050), 1.000)):
+                if self._debug >= 3:
+                    logger.info("[%s %s] _transceive: no valid ACK for "
+                                "cmd=0x%02X", self._name, self._transport_name,
+                                cmd_and_params[0])
+                return None
+            return self._recv(expected_cmd_resp, read_len=read_len, timeout=timeout)
 
     # ─────────────────────────────────────────────────────────────────────────
     # Low-level debug helpers (transport-agnostic portion)
