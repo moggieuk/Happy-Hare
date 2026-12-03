@@ -28,6 +28,7 @@
 import logging
 import random
 import unittest
+from unittest import mock
 
 from test.hh.bootstrap import install
 
@@ -1125,6 +1126,76 @@ class GainReloadingChip(PN532UartChip):
         if cmd == 0x08:
             return pn532_frame(0x09)
         return super()._reply_for(cmd)
+
+
+class TestGainConcurrency(unittest.TestCase):
+
+    def test_gain_query_does_not_consume_inflight_scan(self):
+        # A G-code query can run while a shared-reader poll yields for I/O.
+        for phase in ('_send', '_read_ack', '_recv'):
+            with self.subTest(phase=phase):
+                chip = GainReloadingChip()
+                drv, _, _ = driver(chip=chip)
+                drv.init()
+                original = getattr(drv, phase)
+                queried = []
+
+                def interleave(*args, **kwargs):
+                    if not queried:
+                        queried.append(True)
+                        with self.assertRaisesRegex(RuntimeError, 'transaction is active'):
+                            drv.get_rx_gain()
+                    return original(*args, **kwargs)
+
+                with mock.patch.object(drv, phase, side_effect=interleave):
+                    self.assertEqual(drv.read_tag(), '04851FAF732681')
+                self.assertTrue(queried)
+                self.assertNotIn(0x06, chip.commands)
+                self.assertEqual(drv.get_rx_gain(), (0x59, 38))
+
+    def test_poll_cannot_interrupt_gain_query(self):
+        chip = GainReloadingChip()
+        drv, _, _ = driver(chip=chip)
+        drv.init()
+        original = drv._read_ack
+        commands_before = list(chip.commands)
+
+        def interleave(*args, **kwargs):
+            self.assertIsNone(drv.read_tag())
+            self.assertFalse(drv.probe_start())
+            return original(*args, **kwargs)
+
+        with mock.patch.object(drv, '_read_ack', side_effect=interleave):
+            self.assertEqual(drv.get_rx_gain(), (0x59, 38))
+        self.assertEqual(chip.commands, commands_before + [0x06])
+        self.assertEqual(drv.read_tag(), '04851FAF732681')
+
+    def test_gain_query_is_rejected_during_timeout_drain(self):
+        drv, _, _ = driver(chip=GainReloadingChip())
+        drv.init()
+        sleep = drv._sleep
+        queried = []
+
+        def interleave(seconds):
+            queried.append(True)
+            with self.assertRaisesRegex(RuntimeError, 'transaction is active'):
+                drv.get_rx_gain()
+            sleep(seconds)
+
+        with mock.patch.object(drv, '_sleep', side_effect=interleave):
+            drv._probe_abort()
+        self.assertTrue(queried)
+        self.assertEqual(drv.get_rx_gain(), (0x59, 38))
+
+    def test_failed_exchange_does_not_leave_reader_busy(self):
+        for phase in ('_send', '_read_ack', '_recv'):
+            with self.subTest(phase=phase):
+                drv, _, _ = driver(chip=GainReloadingChip())
+                drv.init()
+                with mock.patch.object(drv, phase, side_effect=RuntimeError('I/O failed')):
+                    with self.assertRaisesRegex(RuntimeError, 'I/O failed'):
+                        drv.get_rx_gain()
+                self.assertEqual(drv.get_rx_gain(), (0x59, 38))
 
 
 class TestUartGainRetention(unittest.TestCase):

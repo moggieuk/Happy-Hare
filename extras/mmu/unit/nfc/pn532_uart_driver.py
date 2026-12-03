@@ -620,7 +620,7 @@ class PN532UARTDriver(_PN532Base):
         """Write a bare ACK frame to cancel the command in flight."""
         self._write(PN532_ACK)
 
-    def _probe_abort(self):
+    def _abort_and_drain(self):
         """
         Cancel a command in flight and drain the late response it may leave.
 

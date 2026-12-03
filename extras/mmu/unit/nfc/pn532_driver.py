@@ -103,6 +103,7 @@
 # the presence probe below is a state machine rather than a short-timeout
 # _transceive() — see "Non-blocking presence probe" in _PN532Base.
 
+from contextlib import contextmanager
 import time
 import traceback
 
@@ -239,6 +240,7 @@ class _PN532Base:
         # A fake clock whose sleep() advances the now() it reports makes those tests
         # free and their poll counts assertable.
         self._now            = time_fn if time_fn is not None else time.time
+        self._exchange_active = False
         self._clear_current_card()
         self._probe_reset_state()   # Non-blocking presence probe (homing) state
 
@@ -280,6 +282,10 @@ class _PN532Base:
 
     def probe_start(self):
         """Start one InListPassiveTarget scan. Returns True if the send went out."""
+        if self._exchange_active or self._probe_stage is not None:
+            return False
+        # Claim the probe before sending: transport writes may yield too.
+        self._probe_stage = 'ack'
         try:
             self._send([_CMD_INLISTPASSIVETARGET, 0x01, _BRTY_ISO14443A_106KBPS])
         except Exception as e:
@@ -343,6 +349,11 @@ class _PN532Base:
             return False
 
     def _probe_abort(self):
+        # Draining yields too; keep other commands out until cleanup finishes.
+        with self._command_exchange():
+            self._abort_and_drain()
+
+    def _abort_and_drain(self):
         """Cancel a command still in flight and discard any late response.
 
         Writing an ACK frame back to the PN532 aborts the running command - the
@@ -485,22 +496,35 @@ class _PN532Base:
         dcs    = (-sum(data)) & 0xFF
         return [0x00, 0x00, 0xFF, length, lcs] + data + [dcs, 0x00]
 
+    @contextmanager
+    def _command_exchange(self):
+        # Reactor callbacks can re-enter the driver at any transport yield.
+        # Reject instead of waiting: the suspended caller must be able to resume.
+        if self._exchange_active:
+            raise RuntimeError('PN532 transaction is active; retry when the reader is idle')
+        self._exchange_active = True
+        try:
+            yield
+        finally:
+            self._exchange_active = False
+
     def _transceive(self, cmd_and_params, expected_cmd_resp,
                     read_len=_MAX_RESPONSE_BYTES, timeout=1.0):
         """Send a command frame and return the parsed response payload."""
-        try:
-            self._send(cmd_and_params)
-        except I2CStatusError as e:
-            logger.info("[%s %s] _transceive: cmd=0x%02X write failed: %s",
-                        self._name, self._transport_name, cmd_and_params[0], e)
-            return None
-        if not self._read_ack(timeout=min(max(timeout, 0.050), 1.000)):
-            if self._debug >= 3:
-                logger.info("[%s %s] _transceive: no valid ACK for "
-                            "cmd=0x%02X", self._name, self._transport_name,
-                            cmd_and_params[0])
-            return None
-        return self._recv(expected_cmd_resp, read_len=read_len, timeout=timeout)
+        with self._command_exchange():
+            try:
+                self._send(cmd_and_params)
+            except I2CStatusError as e:
+                logger.info("[%s %s] _transceive: cmd=0x%02X write failed: %s",
+                            self._name, self._transport_name, cmd_and_params[0], e)
+                return None
+            if not self._read_ack(timeout=min(max(timeout, 0.050), 1.000)):
+                if self._debug >= 3:
+                    logger.info("[%s %s] _transceive: no valid ACK for "
+                                "cmd=0x%02X", self._name, self._transport_name,
+                                cmd_and_params[0])
+                return None
+            return self._recv(expected_cmd_resp, read_len=read_len, timeout=timeout)
 
     # ─────────────────────────────────────────────────────────────────────────
     # Low-level debug helpers (transport-agnostic portion)
