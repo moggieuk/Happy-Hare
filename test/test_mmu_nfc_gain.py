@@ -1,9 +1,10 @@
 # Happy Hare test harness - static NFC receiver-gain configuration.
 
 import unittest
+from unittest import mock
 
 from test.hh.bootstrap import install
-from test.hh import cfg, profiles
+from test.hh import cfg, profiles, session
 
 install()
 
@@ -102,6 +103,150 @@ class TestMfrcGainWrites(unittest.TestCase):
         self.assertTrue(driver.set_rx_gain(38))
         self.assertEqual(calls[0][0][0], [0x08, 0x63, 0x16, 0x58])
         self.assertEqual(calls[0][0][1], 0x09)
+
+
+class TestPn532GainReads(unittest.TestCase):
+
+    def driver(self, payload):
+        driver = _PN532Base(
+            'gate0', 0.250, 0.050, 0, False,
+            sleep_fn=lambda _seconds: None, time_fn=lambda: 0.0)
+        driver._transport_name = 'pn532/test'
+        driver._transceive = mock.Mock(return_value=payload)
+        return driver
+
+    def test_reads_live_register_without_writing_or_scanning(self):
+        for db, code in ((18, 2), (23, 3), (33, 4), (38, 5), (43, 6), (48, 7)):
+            with self.subTest(db=db):
+                raw = (code << 4) | 0x09
+                driver = self.driver([raw])
+                self.assertEqual(driver.get_rx_gain(), (raw, db))
+                driver._transceive.assert_called_once_with(
+                    [0x06, 0x63, 0x16], 0x07, read_len=12, timeout=0.200)
+
+    def test_unmapped_gain_code_is_reported_as_unknown(self):
+        driver = self.driver([0x09])
+        self.assertEqual(driver.get_rx_gain(), (0x09, None))
+
+    def test_missing_or_malformed_response_fails_without_a_write(self):
+        for payload in (None, [], [0x59, 0x38]):
+            with self.subTest(payload=payload):
+                driver = self.driver(payload)
+                with self.assertRaisesRegex(RuntimeError, 'CIU_RFCfg'):
+                    driver.get_rx_gain()
+                self.assertEqual(driver._transceive.call_count, 1)
+
+    def test_active_presence_probe_is_left_untouched(self):
+        for stage in ('ack', 'response'):
+            with self.subTest(stage=stage):
+                driver = self.driver([0x59])
+                driver._probe_stage = stage
+                with self.assertRaisesRegex(RuntimeError, 'probe'):
+                    driver.get_rx_gain()
+                driver._transceive.assert_not_called()
+                self.assertEqual(driver._probe_stage, stage)
+
+
+class TestGainQueryCommand(unittest.TestCase):
+
+    def boot(self, profile='nfc_per_gate'):
+        hh = session(profile)
+        self.addCleanup(hh.close)
+        hh.boot()
+        return hh
+
+    def pn532(self, reader, raw=0x59, actual=38, configured=23):
+        chip = mock.Mock(spec=['get_rx_gain'])
+        chip.get_rx_gain.return_value = (raw, actual)
+        patch = mock.patch.multiple(
+            reader, reader_type='pn532', rx_gain=configured, reader=chip)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return chip
+
+    def test_gate_query_reports_actual_and_configured_without_tag_io(self):
+        hh = self.boot()
+        reader = hh.mmu.mmu_unit(2).nfc_manager.gate_readers[2]
+        chip = self.pn532(reader)
+        hh.run_gcode('MMU_NFC GATE=2 GAIN=1')
+        output = '\n'.join(hh.console)
+        for text in ('unit0_nfc2', 'CIU_RFCfg=0x59', 'actual_rx_gain=38 dB',
+                     'configured_rx_gain=23 dB'):
+            self.assertIn(text, output)
+        self.assertEqual(chip.method_calls, [mock.call.get_rx_gain()])
+        self.assertEqual(reader.rx_gain, 23)
+        self.assertEqual(hh.errors, [])
+
+    def test_shared_query_uses_the_existing_unit_selector(self):
+        hh = self.boot('nfc_single')
+        chip = self.pn532(hh.mmu.mmu_unit().nfc_manager.shared_reader)
+        hh.run_gcode('MMU_NFC UNIT=unit0 SHARED=1 GAIN=1')
+        self.assertIn('actual_rx_gain=38 dB', '\n'.join(hh.console))
+        self.assertEqual(chip.method_calls, [mock.call.get_rx_gain()])
+        self.assertEqual(hh.errors, [])
+
+    def test_global_gate_selects_a_reader_on_another_unit(self):
+        hh = self.boot('ercf_vvd')
+        mgr = hh.mmu.mmu_unit(9).nfc_manager
+        reader = mgr._reader_for(gate=9)
+        chip = self.pn532(reader)
+        hh.run_gcode('MMU_NFC GATE=9 GAIN=1')
+        output = '\n'.join(hh.console)
+        self.assertIn('unit1_nfc01', output)
+        self.assertIn('actual_rx_gain=38 dB', output)
+        self.assertEqual(chip.method_calls, [mock.call.get_rx_gain()])
+        self.assertEqual(hh.errors, [])
+
+    def test_multiple_gate_query_reads_only_the_selected_readers(self):
+        hh = self.boot()
+        mgr = hh.mmu.mmu_unit().nfc_manager
+        chips = [self.pn532(mgr.gate_readers[g]) for g in (0, 2)]
+        hh.run_gcode('MMU_NFC GATES=0,2 GAIN=1')
+        for chip in chips:
+            self.assertEqual(chip.method_calls, [mock.call.get_rx_gain()])
+        self.assertEqual(hh.errors, [])
+
+    def test_default_and_unknown_values_are_not_confused_with_a_measurement(self):
+        hh = self.boot()
+        reader = hh.mmu.mmu_unit().nfc_manager.gate_readers[2]
+        self.pn532(reader, raw=0x09, actual=None, configured=0)
+        hh.run_gcode('MMU_NFC GATE=2 GAIN=1')
+        output = '\n'.join(hh.console)
+        self.assertIn('CIU_RFCfg=0x09', output)
+        self.assertIn('actual_rx_gain=unknown (code 0)', output)
+        self.assertIn('configured_rx_gain=0 (chip default)', output)
+
+    def test_offline_reader_is_not_implicitly_initialized(self):
+        hh = self.boot()
+        reader = hh.mmu.mmu_unit().nfc_manager.gate_readers[2]
+        chip = self.pn532(reader)
+        reader.alive = False
+        hh.run_gcode('MMU_NFC GATE=2 GAIN=1')
+        self.assertIn('INIT=1', '\n'.join(hh.errors))
+        chip.get_rx_gain.assert_not_called()
+
+    def test_unsupported_reader_reports_an_error(self):
+        hh = self.boot()
+        hh.run_gcode('MMU_NFC GATE=2 GAIN=1')
+        self.assertIn('PN532', '\n'.join(hh.errors))
+
+    def test_disabled_reader_is_not_implicitly_enabled(self):
+        hh = self.boot()
+        mgr = hh.mmu.mmu_unit().nfc_manager
+        chip = self.pn532(mgr.gate_readers[2])
+        mgr.gate_enabled[2] = False
+        hh.run_gcode('MMU_NFC GATE=2 GAIN=1')
+        self.assertIn('disabled', '\n'.join(hh.console))
+        self.assertFalse(mgr.gate_enabled[2])
+        chip.get_rx_gain.assert_not_called()
+
+    def test_hardware_error_is_reported_without_reinitializing(self):
+        hh = self.boot()
+        chip = self.pn532(hh.mmu.mmu_unit().nfc_manager.gate_readers[2])
+        chip.get_rx_gain.side_effect = RuntimeError('no response')
+        hh.run_gcode('MMU_NFC GATE=2 GAIN=1')
+        self.assertIn('no response', '\n'.join(hh.errors))
+        self.assertEqual(chip.method_calls, [mock.call.get_rx_gain()])
 
 
 class TestPn5180GainWrites(unittest.TestCase):

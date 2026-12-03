@@ -120,6 +120,7 @@ _TFI_PN532_TO_HOST = 0xD5
 
 # PN532 command codes, mirrored from HH_code/pn532.py.
 PN532_COMMAND_GETFIRMWAREVERSION = 0x02
+PN532_COMMAND_READREGISTER = 0x06
 PN532_COMMAND_WRITEREGISTER = 0x08
 PN532_COMMAND_SAMCONFIGURATION = 0x14
 PN532_COMMAND_RFCONFIGURATION = 0x32
@@ -137,6 +138,7 @@ PN532_ACK = [0x00, 0x00, 0xFF, 0x00, 0xFF, 0x00]
 
 # Internal aliases retained for the existing driver implementation.
 _CMD_GETFIRMWAREVERSION = PN532_COMMAND_GETFIRMWAREVERSION
+_CMD_READREGISTER = PN532_COMMAND_READREGISTER
 _CMD_WRITEREGISTER = PN532_COMMAND_WRITEREGISTER
 _CMD_SAMCONFIGURATION = PN532_COMMAND_SAMCONFIGURATION
 _CMD_RFCONFIGURATION = PN532_COMMAND_RFCONFIGURATION
@@ -381,6 +383,21 @@ class _PN532Base:
                             self._name, self._transport_name, e)
             return False
         return True
+
+    def get_rx_gain(self):
+        """Read live CIU_RFCfg without initializing, scanning or changing RF setup."""
+        if self._probe_stage is not None:
+            raise RuntimeError('PN532 presence probe is active; wait until scanning stops')
+        payload = self._transceive(
+            [_CMD_READREGISTER, 0x63, 0x16], _CMD_READREGISTER + 1,
+            read_len=12, timeout=0.200)
+        if payload is None or len(payload) != 1:
+            raise RuntimeError('ReadRegister(CIU_RFCfg): expected one response byte')
+        value = payload[0]
+        code = (value >> 4) & 0x07
+        db = next((db for db, encoded in RX_GAIN_CODES['pn532'].items()
+                   if encoded == code), None)
+        return value, db
 
     def set_rx_gain(self, db):
         """Set CIU_RFCfg.RxGain for every PN532 transport."""
