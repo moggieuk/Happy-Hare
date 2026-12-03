@@ -109,16 +109,15 @@ class GcodeExtrusionTelemetry:
             after = list(move.last_position)
             delta = after[e_index] - before[e_index]
             # Mixed XYZ/E feed rate belongs to the coordinated path: XYZ paces
-            # the extrusion here, and is recorded as a toolhead move of its own.
+            # the extrusion here, and inside an MMU command its path is carried too.
             xyz = math.sqrt(sum((after[i]-before[i])**2 for i in range(3)))
             travel = xyz if xyz else abs(delta)
             seconds = travel / move.speed if move.speed > 0 else None
             operation.finish(status='submitted', actual_mm=delta,
                 position_mm=after[e_index], speed_mm_s=move.speed,
                 extrusion_speed_mm_s=abs(delta)/seconds if seconds else 0.,
-                estimated_duration_s=seconds)
-        if stack and xyz:
-            self._moved(move, before, after, gcmd, stack, 'G1')
+                estimated_duration_s=seconds,
+                **(dict(toolhead=self._path(move, before, after)) if stack and xyz else {}))
         return result
 
     def _handle_g0(self, gcmd):
@@ -136,18 +135,31 @@ class GcodeExtrusionTelemetry:
         result = original(gcmd)
         after = move.last_position
         if before[:3] != list(after[:3]):
-            self._moved(move, before, after, gcmd, stack, command)
+            self.mmu.movement_telemetry.state('toolhead_move',
+                command=command, commandline=gcmd.get_commandline(),
+                context=[name for name, _ in stack], **self._path(move, before, after))
         return result
 
-    def _moved(self, move, before, after, gcmd, stack, command):
+    def _path(self, move, before, after):
+        """Where a move took the toolhead, and the speed and acceleration Klipper allows it."""
         # Gcode coordinates, as the macros give them; origin places them in the machine's
         origin = list(move.base_position[:3])
-        xyz = math.sqrt(sum((after[i]-before[i])**2 for i in range(3)))
-        speed = move.speed if math.isfinite(move.speed) and move.speed > 0 else None
-        self.mmu.movement_telemetry.state('toolhead_move',
-            command=command, commandline=gcmd.get_commandline(),
-            context=[name for name, _ in stack], origin=origin,
-            **{'from': [round(before[i]-origin[i], 4) for i in range(3)],
-               'to': [round(after[i]-origin[i], 4) for i in range(3)],
-               'speed_mm_s': speed,
-               'estimated_duration_s': xyz/speed if speed else None})
+        delta = [after[i]-before[i] for i in range(3)]
+        distance = math.sqrt(sum(d*d for d in delta))
+        toolhead = self.mmu.printer.lookup_object('toolhead')
+        speed, accel = min(move.speed, toolhead.max_velocity), toolhead.max_accel
+        if delta[2]:
+            # Klipper holds the Z component of a move to the Z limits
+            kinematics, ratio = toolhead.get_kinematics(), distance/abs(delta[2])
+            speed = min(speed, getattr(kinematics, 'max_z_velocity', speed)*ratio)
+            accel = min(accel, getattr(kinematics, 'max_z_accel', accel)*ratio)
+        seconds = None
+        if math.isfinite(speed) and speed > 0 and accel > 0:
+            # From rest to rest: lookahead carries speed between moves, so this is the longest it takes
+            seconds = distance/speed+speed/accel if distance*accel >= speed*speed else 2*math.sqrt(distance/accel)
+        else:
+            speed = None
+        return {'origin': origin,
+                'from': [round(before[i]-origin[i], 4) for i in range(3)],
+                'to': [round(after[i]-origin[i], 4) for i in range(3)],
+                'speed_mm_s': speed, 'acceleration_mm_s2': accel, 'estimated_duration_s': seconds}
