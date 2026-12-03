@@ -50,16 +50,14 @@ def changes(previous, current, path=()):
     return result
 
 
+def display_hex(color):
+    """Hex for the Happy Hare Console: six digits, then two of alpha if translucent; grey when the colour is unset"""
+    from ..mmu_utils import MmuColorUtils
+    return MmuColorUtils.color_to_rgb_hex(color, '808182')
+
+
 def display_color(color):
-    """Six-digit hex for the Happy Hare Console, grey when the colour is unset"""
-    from ..mmu_utils import MmuColorUtils
-    return MmuColorUtils.color_to_rgb_hex(color, '808182')[:6]
-
-
-def display_alpha(color):
-    """The alpha of a translucent filament colour as two hex digits, empty when it has none"""
-    from ..mmu_utils import MmuColorUtils
-    return MmuColorUtils.color_to_rgb_hex(color, '808182')[6:8]
+    return display_hex(color)[:6]
 
 
 def apply_changes(state, delta):
@@ -213,6 +211,7 @@ class ReplayState:
                 macros.setdefault(name, {}).update({key: obj.variables[key] for key in keys if key in obj.variables})
         travel = mmu.printer.lookup_object('toolhead').get_kinematics().get_status(now)
         drive = mmu.drive()
+        colors = [display_hex(c) for c in mmu.gate_color]
         # Built from fresh lists of numbers and names; only values read from elsewhere are copied by plain()
         return dict(printer=dict(
             # Klipper's own build volume, for a recording read without the printer
@@ -222,8 +221,8 @@ class ReplayState:
                      filament_pos=mmu.filament_pos, filament_direction=mmu.filament_direction,
                      filament_position=plain(round(drive.get_filament_position(), 2)),
                      selector=plain(mmu.selector().get_status(now)),
-                     sync_mode=drive.get_sync_mode(), gate_status=list(mmu.gate_status), gate_color=[display_color(c) for c in mmu.gate_color],
-                     gate_color_alpha=[display_alpha(c) for c in mmu.gate_color],
+                     sync_mode=drive.get_sync_mode(), gate_status=list(mmu.gate_status), gate_color=[c[:6] for c in colors],
+                     gate_color_alpha=[c[6:8] for c in colors],
                      **{name: plain(getattr(mmu, name)) for name in self.GATE_FLOAT_ATTRIBUTES},
                      **{name: list(getattr(mmu, name)) for name in self.GATE_MAP_ATTRIBUTES},
                      active_sensors=[name for name, (_, sensor) in sensors.items() if id(sensor) in active],
