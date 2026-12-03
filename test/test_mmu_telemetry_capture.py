@@ -110,6 +110,17 @@ class TestTelemetryCapture(unittest.TestCase):
         self.assertEqual(changes(dict(same=Unwalked(a=1), other=dict(b=1)), dict(same=Unwalked(a=1), other=dict(b=2))),
                          [dict(path=['other', 'b'], value=2)])
 
+    def test_the_state_read_is_json_safe_and_detached_from_live_state(self):
+        from extras.mmu.telemetry.capture import plain, changes
+        mmu = self.hh.mmu
+        mmu.gate_td[0] = float('nan')
+        before = self.State(mmu)()
+        self.assertEqual(before, plain(before))
+        json.dumps(before, allow_nan=False)
+        mmu.gate_material[1] = 'changed in place'
+        self.assertEqual(changes(before, self.State(mmu)()),
+                         [dict(path=['printer', 'mmu', 'gate_material'], value=list(mmu.gate_material))])
+
     def test_per_gate_heater_capability(self):
         unit = self.hh.mmu.mmu_machine.units[0]
         for heaters, expected in [([], False), ([None, None], False),
