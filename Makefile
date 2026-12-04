@@ -298,6 +298,26 @@ backup = \
 	  $(SUDO)cp -a "$(1)" "$(call backup_name,$(1))"; \
 	fi
 
+# One-time migration: move legacy in-place backups (created before HH-backups/ existed)
+# into HH-backups/, so that folder is the single source of truth. Idempotent - it runs on
+# every install but only moves files while any remain, so it self-completes after the first
+# run. Collision-safe: an existing destination gets a numeric suffix rather than being
+# overwritten.
+migrate_legacy_backups = \
+	for name in mmu $(PRINTER_CONFIG_FILE) $(MOONRAKER_CONFIG_FILE); do \
+	  [ -n "$$name" ] || continue; \
+	  for legacy in "$(KLIPPER_CONFIG_HOME)/$$name.old-"*; do \
+	    [ -e "$$legacy" ] || continue; \
+	    base="$$(basename "$$legacy")"; \
+	    dest="$(HH_BACKUP_DIR)/$$base"; \
+	    n=0; \
+	    while [ -e "$$dest" ]; do n=$$((n+1)); dest="$(HH_BACKUP_DIR)/$$base-$$n"; done; \
+	    echo "$(C_INFO)Moving legacy backup '$$base' into HH-backups/$(C_OFF)"; \
+	    $(SUDO)mkdir -p "$(HH_BACKUP_DIR)"; \
+	    $(SUDO)mv "$$legacy" "$$dest"; \
+	  done; \
+	done
+
 restart_service = \
         if [ "$(F_NO_SERVICE)" ]; then \
           echo "$(C_WARNING)Skipping restart of $(2) service$(C_OFF)"; \
@@ -449,6 +469,8 @@ $(HH_BACKUP_DIR)/mmu$(backup_ext): $(addprefix $(OUT)/mmu/, $(hh_config_files)) 
 $(install_targets): build | python_deps
 
 install: $(install_targets)
+	@# Move any legacy in-place backups (pre-HH-backups) into HH-backups/ - one-time, idempotent
+	$(Q)$(call migrate_legacy_backups)
 	@# Backup current kconfig files in the klipper config directory
 	@echo "$(C_INFO)Copying kconfig files '$(notdir $(kconfig_files))' to $(KLIPPER_CONFIG_HOME)/mmu$(C_OFF)"
 	$(Q)for f in $(kconfig_files); do \
