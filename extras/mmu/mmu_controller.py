@@ -184,6 +184,8 @@ class MmuController(MmuFilamentMovement):
 
         self.pending_spool_id = -1      # For automatic assignment of spool_id if set perhaps by rfid reader
         self.pending_tag = None         # (uid, metadata) staged from a shared NFC read, applied to the next gate
+        self.pending_tag_source = None  # (unit index, deep read) of the staged tag, for status subscribers
+        self.pending_spool_id_timeout = None # When (reactor time) whatever is pending is discarded, for status subscribers
         self.pending_measurement = None # TD/color staged from an off-path TD-1 read, applied to the next gate
         self.nfc_lookup_pending = False # A shared NFC reader UID lookup is in flight (guards further shared reads)
         self._nfc_led_unit = None       # mmu_unit that initiated the current NFC read (for the fail flash)
@@ -881,6 +883,8 @@ class MmuController(MmuFilamentMovement):
             'filament_pos': self.filament_pos, # State machine position
             'filament_direction': self.filament_direction,
             'pending_spool_id': self.pending_spool_id,
+            'pending_spool_id_timeout': self.pending_spool_id_timeout, # When (reactor time) the pending is discarded, else None
+            'pending_nfc_tag': self.pending_nfc_tag_status(),
             'pending_td': self.pending_measurement['td'] if self.pending_measurement else None,
             'tool_extrusion_multipliers': self.tool_extrusion_multipliers,
             'tool_speed_multipliers': self.tool_speed_multipliers,
@@ -2250,7 +2254,7 @@ class MmuController(MmuFilamentMovement):
             # A resolved spool is authoritative over any staged tag metadata, but keep the uid
             # so it can still be recorded on the gate once applied
             self.pending_tag = (self.pending_tag[0], None) if self.pending_tag is not None else None
-            self.reactor.update_timer(self.pending_timer, self.reactor.monotonic() + self.p.spoolman_pending_id_timeout)
+            self._arm_pending_timer()
             self.log_info(f"Spool ID: Assignment of {next_spool_id} will timeout in {self.p.spoolman_pending_id_timeout} seconds")
             self._pending_led_sync()
         else:
@@ -2262,10 +2266,7 @@ class MmuController(MmuFilamentMovement):
             # timer to prevent reuse. Anything staged renews the window, including a bare
             # uid: too weak to light the overlay, but it must still expire on time rather
             # than stay armed until a restart.
-            if self.pending_staged:
-                self.reactor.update_timer(self.pending_timer, self.reactor.monotonic() + self.p.spoolman_pending_id_timeout)
-            else:
-                self.reactor.update_timer(self.pending_timer, self.reactor.NEVER)
+            self._arm_pending_timer(self.pending_staged)
             self._pending_led_sync()
 
 
@@ -2310,6 +2311,27 @@ class MmuController(MmuFilamentMovement):
         self.pending_timer = self.reactor.register_timer(self._pending_timer_handler, self.reactor.NEVER)
 
 
+    def pending_nfc_tag_status(self):
+        """The tag a shared reader has staged, as status subscribers see it, else None."""
+        if self.pending_tag is None or self.pending_tag_source is None:
+            return None
+        unit, deep_read = self.pending_tag_source
+        return dict(uid=self.pending_tag[0], unit=unit, deep_read=deep_read)
+
+
+    def _arm_pending_timer(self, armed=True):
+        """
+        Start the pending window afresh, or end it. The deadline is kept for status
+        subscribers and any telemetry capture reads the change now.
+        """
+        deadline = self.reactor.monotonic() + self.p.spoolman_pending_id_timeout if armed else None
+        was_armed = self.pending_spool_id_timeout is not None
+        self.pending_spool_id_timeout = None if deadline is None else round(deadline)
+        self.reactor.update_timer(self.pending_timer, self.reactor.NEVER if deadline is None else deadline)
+        if armed or was_armed:
+            self.movement_telemetry.state_changed()
+
+
     def _pending_timer_handler(self, eventtime):
         self.log_info("Spool ID: Automatic assignment of id timed out")
         self._clear_pending()
@@ -2341,6 +2363,7 @@ class MmuController(MmuFilamentMovement):
         if self.pending_tag is None:
             return False
         self.pending_tag = None
+        self.pending_tag_source = None
         self.pending_spool_id = -1
         self._settle_pending()
         return True
@@ -2369,6 +2392,7 @@ class MmuController(MmuFilamentMovement):
         """
         if self.pending_staged:
             self._pending_led_sync()
+            self.movement_telemetry.state_changed()
         else:
             self._clear_pending()
 
@@ -2394,8 +2418,9 @@ class MmuController(MmuFilamentMovement):
         """
         self.pending_spool_id = -1
         self.pending_tag = None
+        self.pending_tag_source = None
         self.pending_measurement = None
-        self.reactor.update_timer(self.pending_timer, self.reactor.NEVER)
+        self._arm_pending_timer(False)
         self._pending_led_stop() # End the base pending overlay (phase + warn timer + repaint)
 
 
@@ -4309,7 +4334,7 @@ class MmuController(MmuFilamentMovement):
         if unit is not None and self._nfc_led_enabled(unit):
             self._nfc_led_on_read(unit, deep=bool(metadata), gate=gate)
         if gate is None:
-            self._stage_pending_tag(uid, metadata)
+            self._stage_pending_tag(uid, metadata, unit)
         else:
             self._apply_tag_to_gate(gate, uid, metadata)
         # Record the UID unconditionally, regardless of Spoolman mode, AFTER
@@ -4337,8 +4362,7 @@ class MmuController(MmuFilamentMovement):
         pending phase belongs to a pending spool_id.
         """
         self.pending_measurement = record
-        self.reactor.update_timer(self.pending_timer,
-                                  self.reactor.monotonic() + self.p.spoolman_pending_id_timeout)
+        self._arm_pending_timer()
         self._pending_led_sync()
         # log_info, not log_debug - the only acknowledgment an off-path scanner produces
         self.log_info("TD-1: %s TD %.2f, color %s - staged for the next gate loaded"
@@ -4346,7 +4370,7 @@ class MmuController(MmuFilamentMovement):
                          record['td'], record['color']))
 
 
-    def _stage_pending_tag(self, uid, metadata):
+    def _stage_pending_tag(self, uid, metadata, unit=None):
         """
         Stage a tag (uid, with or without deep-read metadata) from a shared reader
         to be applied to the gate that the next load/preload targets (mirrors
@@ -4354,8 +4378,8 @@ class MmuController(MmuFilamentMovement):
         _check_pending_filament.
         """
         self.pending_tag = (uid, metadata)
-        self.reactor.update_timer(self.pending_timer,
-                                  self.reactor.monotonic() + self.p.spoolman_pending_id_timeout)
+        self.pending_tag_source = (None if unit is None else unit.unit_index, metadata is not None)
+        self._arm_pending_timer()
         self._pending_led_sync()
         # log_info, not log_debug: this is the ONLY acknowledgment a shared reader produces.
         # A per-gate read says "gate N filament set from tag ..." (_apply_tag_to_gate), so at

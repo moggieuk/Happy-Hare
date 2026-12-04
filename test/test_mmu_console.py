@@ -3256,6 +3256,19 @@ class TestSharedNfcSimulation(unittest.TestCase):
         self.assertEqual(mmu.gate_filament_name[0], 'PLA Matte')
         self.assertEqual(self.console.hh.errors, [])
 
+    def test_a_staged_tag_and_when_it_is_discarded_are_in_status(self):
+        mmu = self.console.hh.mmu
+        self._meta('/tag BADCAFE005 unit0')
+        now = mmu.reactor.monotonic()
+        status = mmu.get_status(now)
+        self.assertEqual(status['pending_nfc_tag'], dict(uid='BADCAFE005', unit=0, deep_read=False))
+        self.assertIsInstance(status['pending_spool_id_timeout'], int)
+        self.assertTrue(now < status['pending_spool_id_timeout'] <= now + mmu.p.spoolman_pending_id_timeout + 1)
+        mmu.cancel_pending()
+        status = mmu.get_status(mmu.reactor.monotonic())
+        self.assertIsNone(status['pending_nfc_tag'])
+        self.assertIsNone(status['pending_spool_id_timeout'])
+
     def test_a_gate_with_no_reader_says_so_and_names_the_unit(self):
         """
         No fallback: acting on the shared reader would touch every other gate on the

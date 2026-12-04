@@ -304,6 +304,20 @@ class TestTelemetryCapture(unittest.TestCase):
         self.assertEqual(recorded['gate_color'][:2], ['ff0000', 'ff0000'])
         self.assertEqual(recorded['gate_color_alpha'][:2], ['80', ''])
 
+    def test_a_tag_staged_by_a_shared_reader_and_its_discard_are_recorded_where_they_happen(self):
+        mmu = self.hh.mmu
+        self.addCleanup(mmu.cancel_pending)
+        capture = self.capture()
+        mmu._stage_pending_tag('04A1B2C3', dict(material='PLA'), mmu.mmu_unit(0))
+        mmu.cancel_pending()
+        staged, discarded = capture.read()['records'][1:3]
+        self.assertEqual([staged['event'], discarded['event']], ['state_delta', 'state_delta'])
+        self.assertIn(dict(path=['printer', 'mmu', 'pending_nfc_tag'], value=dict(uid='04A1B2C3', unit=0, deep_read=True)),
+                      staged['changes'])
+        self.assertIn(dict(path=['printer', 'mmu', 'pending_spool_id_timeout'], value=mmu.pending_spool_id_timeout or None),
+                      discarded['changes'])
+        self.assertIn(dict(path=['printer', 'mmu', 'pending_nfc_tag'], value=None), discarded['changes'])
+
     def test_sensor_enablement_and_macro_dimensions_are_recorded(self):
         mmu = self.hh.mmu
         mmu.p.form_tip_macro = '_MMU_CUT_TIP'
