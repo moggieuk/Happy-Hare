@@ -590,6 +590,38 @@ KMS = Profile(
           'TOOLHEAD_TYPE_JABBERWOCKY': True},
     description='KMS 1.0 (4 gates) · encoder · buffer · form tip')
 
+# Night Owl at its shipped 2 gates on the OwlFC-Mini, with what a user adds to it: a common
+# PN532 reader, a TD-1 in the shared bowden, an enclosure heater and an AHT2X environment
+# sensor, which reports the humidity a drying cycle works to.
+#
+# The OwlFC-Mini has no heater output, thermistor input or I2C header, and Happy Hare does
+# not create heater objects, so the [heater_generic] is what the user would hand-write in the
+# misc hardware section, on the board's two spare switch inputs.
+NIGHT_OWL = Profile(
+    'night_owl',
+    syms={
+        'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+        'MMU_TYPE_NIGHT_OWL_1_0': True,
+        'MMU_HAS_NFC_READER': True,
+        'MMU_HAS_COMMON_NFC_READER': True,
+        'CHOICE_NFC_READER_TYPE_PN532': True,
+        'PARAM_NFC_READER_I2C_BUS': 'i2c1',
+        'MMU_HAS_TD1': True,
+        'PARAM_TD1_BOWDEN_DEVICE': 'TD1-OWL',
+        'MMU_HAS_HEATER': True,
+        'MMU_HAS_ENVIRONMENT_SENSOR': True,
+        'PARAM_FILAMENT_HEATER': 'unit0_heater',
+    },
+    extra_params={'PARAM_MISC_HARDWARE': """[heater_generic unit0_heater]
+heater_pin: unit0:PB10
+sensor_type: Generic 3950
+sensor_pin: unit0:PB2
+control: watermark
+min_temp: 0
+max_temp: 70
+"""},
+    description='Night Owl 1.0 (2 gates) · NFC shared PN532 · TD-1 bowden · buffer · form tip')
+
 # QIDI Box: fixed STM32F401xC controller, four hardware-current-controlled gear
 # drivers, shared hub endstop, tension feedback, and an extruder-entry sensor on
 # the separate THR toolhead MCU. Exercise the normal optional environment-sensor
@@ -1190,7 +1222,7 @@ BOXTURTLE_MAX_GATES = BOXTURTLE.derive(
 # also the startup picker's source, so its list and the accepted profile objects stay one
 # thing. The buffered and dual-extruder ERCF variants below are registered for tests but are
 # deliberately absent: one is synthetic and the other needs EXTRA_EXTRUDER_STUB.
-CONSOLE_PROFILES = (ERCF_VVD, ERCF_QUATTROBOX, BOXTURTLE2_ERCF, ERCF_MMU_CUTTER, BOXTURTLE, TRADRACK, TRADRACK_ENCODER, THREE_MS, CHAMELEON, HTLF, PICO_MMU, MMX, KMS, QIDI, QIDI_BLOBIFIER,
+CONSOLE_PROFILES = (ERCF_VVD, ERCF_QUATTROBOX, BOXTURTLE2_ERCF, ERCF_MMU_CUTTER, BOXTURTLE, TRADRACK, TRADRACK_ENCODER, THREE_MS, CHAMELEON, HTLF, PICO_MMU, MMX, KMS, NIGHT_OWL, QIDI, QIDI_BLOBIFIER,
                     QUATTROBOX_V2, EMU, EMU_EBB, EMU_EMB_C, ENCODER,
                     NFC_SINGLE, NFC_PER_GATE, NFC_PER_GATE_SPARSE, NFC_NEIGHBOR_CHECK,
                     NFC_NEIGHBOR_EVICT, NFC_GATE_CLEAR,

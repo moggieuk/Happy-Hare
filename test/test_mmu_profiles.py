@@ -20,6 +20,8 @@
 #   mmx        4 gates,  ServoSelector         - vendor-supplied gate angles, including a
 #                                                full load/unload behavioral test
 #   kms        4 gates,  VirtualSelector       - default KMS buffer with per-gate exit sensors
+#   night_owl  2 gates,  VirtualSelector       - OwlFC-Mini with a shared NFC reader, bowden
+#                                                TD-1, heater and environment sensor
 #   qidi       4 gates,  VirtualSelector       - fixed QIDI v2 board, shared hub sensor,
 #                                                THR-hosted extruder sensor and stock dryer
 #   quattrobox_v2 4 gates, VirtualSelector     - Chameleon X5 board defaults: heater, BME280s,
@@ -70,6 +72,7 @@ BOOTABLE = {
     'pico_mmu': (4, 'ServoSelector'),
     'mmx': (4, 'ServoSelector'),
     'kms': (4, 'VirtualSelector'),
+    'night_owl': (2, 'VirtualSelector'),
     'qidi': (4, 'VirtualSelector'),
     'quattrobox_v2': (4, 'VirtualSelector'),
     'emu': (5, 'VirtualSelector'),
@@ -471,6 +474,30 @@ class TestEveryBootableProfile(unittest.TestCase):
 
         hh.run_gcode('MMU_TEST_CONFIG UNIT=0 gate_preload_endstop=none')
         self.assertEqual(unit.p.gate_preload_endstop, 'none')
+        self.assertEqual(hh.errors, [])
+
+    def test_night_owl(self):
+        """Night Owl boots with its reader, TD-1, heater and a humidity-reporting sensor."""
+        hh = session('night_owl', virtual_nfc=True)
+        self.addCleanup(hh.close)
+        with self.assertNoLogs(level='WARNING'):
+            hh.boot()
+        self.assertTrue(hh.fired('mmu:bootup'))
+        self.assertEqual(hh.errors, [])
+        self.assertEqual(hh.mmu.num_gates, 2)
+        unit = hh.mmu.mmu_unit(0)
+        self.assertEqual(type(unit.selector).__name__, 'VirtualSelector')
+        self.assertEqual(unit.p.gate_homing_endstop, 'mmu_exit')
+        self.assertEqual(unit.p.gate_preload_endstop, 'mmu_exit')
+
+        self.assertEqual(unit.filament_heater, 'heater_generic unit0_heater')
+        self.assertEqual(unit.environment_sensor, 'temperature_sensor unit0_Env')
+        self.assertEqual(unit.td1_devices, ['TD1-OWL'] * 2)
+        self.assertEqual(sorted(hh.nfc_chips), ['unit0_nfc'])
+
+        at = len(hh.console)
+        hh.run_gcode('MMU_HEATER DRY=1')
+        self.assertIn('Target humidity: 25.0% (current: 40.0%)', '\n'.join(hh.console[at:]))
         self.assertEqual(hh.errors, [])
 
     def test_qidi_toolchange_after_seeded_calibration(self):
