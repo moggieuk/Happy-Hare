@@ -101,6 +101,27 @@ class MaterialPurgeTestCase(unittest.TestCase):
         self.hh.run_gcode('MMU_TEST_CONFIG purge_change_min_volume=100')
         self.assertEqual(self.material_volume_during_purge('PLA', 'PLA', key='toolchange_purge_volume'), [100.0])
 
+    def test_extruder_only_load_purges_as_a_full_load_does(self):
+        self.hh.run_gcode('MMU_GATE_MAP GATE=0 MATERIAL=ABS COLOR=000000')
+        self.hh.run_gcode('MMU_GATE_MAP GATE=1 MATERIAL=PLA COLOR=000000')
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.hh.run_gcode('MMU_SELECT GATE=1')
+        self.hh.place_filament(1, position=self.hh.filament().layout['extruder_entry'] - 5.)
+        seen = []
+        effects = self.hh.printer.harness_macro_effects
+        purge_macro = self.hh.mmu.p.purge_macro
+        original = effects.get(purge_macro)
+
+        def effect(m, gcmd):
+            seen.append(self.hh.mmu.get_status(0)['toolchange_material_purge_volume'])
+            if original is not None:
+                original(m, gcmd)
+        effects[purge_macro] = effect
+        self.hh.run_gcode('MMU_LOAD EXTRUDER_ONLY=1')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(seen, [150.0])
+
     def test_retry_after_failed_purge_keeps_extra_volume(self):
         self.hh.run_gcode('MMU_TEST_CONFIG retry_tool_change_on_error=1')
         self.assertEqual(self.material_volume_during_purge('ABS', 'PLA', fail_first='purge_macro'), [150.0, 150.0])
