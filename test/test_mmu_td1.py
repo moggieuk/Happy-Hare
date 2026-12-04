@@ -2283,3 +2283,23 @@ class TestTd1AutoUnitQualification(unittest.TestCase):
             hh.run_gcode("MMU_TD1 SERIAL=ONE ENABLE=0 QUIET=1")
             self.assertEqual(hh.errors, [])
             self.assertFalse(hh.mmu.td1.devices["ONE"].enabled)
+
+class TestSimulatedScanner(unittest.TestCase):
+    """The simulator's in-path scanner reads the filament the model moves past it."""
+
+    def test_a_load_past_the_scanner_measures_the_gate(self):
+        hh = session(profiles.get('td1_advanced'))
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True, selected_gate=0)
+        hh.attach_moonraker()
+        self.assertIsNone(hh.mmu.gate_td[0])
+        hh.moonraker.td1.lens = hh.td1_lens
+        hh.place_filament(0)
+        hh.mmu.gate_maps.set_gate_status(0, 1)
+        hh.heat_extruder()
+        self.assertIsNone(hh.td1_lens(hh.mmu.mmu_unit(0).td1_manager.serial_for(0)))   # Parked short of it
+        hh.run_gcode('MMU_LOAD')
+        self.assertEqual(hh.errors, [])
+        self.assertIsNotNone(hh.mmu.gate_td[0])
+        self.assertRegex(hh.mmu.gate_td1_color[0], '^[0-9a-f]{6}$')
+
