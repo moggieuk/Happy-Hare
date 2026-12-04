@@ -187,23 +187,22 @@ restart_klipper = 0
 .SECONDEXPANSION:
 .DEFAULT_GOAL := build
 .PRECIOUS: $(KCONFIG_CONFIG) $(KCONFIG_CONFIG)_%
-.PHONY: menuconfig install uninstall check_version diff lint spellcheck test console filament_display plot_sync venv installer_venv clean_venv build clean variables python_deps fix_links kconfig_needs_update olddefconfig kconfig_import kconfig_baseline_clean verify_pickle
-.SECONDARY: \
-	$(HH_BACKUP_DIR)/mmu$(backup_ext) \
-	$(HH_BACKUP_DIR)/$(MOONRAKER_CONFIG_FILE)$(backup_ext) \
-	$(HH_BACKUP_DIR)/$(PRINTER_CONFIG_FILE)$(backup_ext)
-
-
-
-#####################
-##### File sets #####
-#####################
-
 hh_klipper_extras_files := $(wildcard extras/*.py extras/mmu/*.py extras/mmu/telemetry/*.py extras/mmu/unit/*.py extras/mmu/unit/nfc/*.py extras/mmu/unit/td1/*.py extras/mmu/unit/selectors/*.py extras/mmu/commands/*.py)
 hh_old_klipper_modules  := mmu_toolhead.py mmu_encoder.py mmu_espooler.py mmu_leds.py mmu_sensors.py mmu/* # These will get removed upon install/uninstall
 hh_old_config_files     := macros/mmu_fan_control.cfg # These will get removed upon install
 hh_old_klipper_files    := extras/mmu/commands/mmu_cut_tip_motion.py # These will get removed upon install
 hh_moonraker_components := $(wildcard components/*.py)
+
+
+# .SECONDARY block moved here after all variables are defined.
+.SECONDARY: \
+	$(HH_BACKUP_DIR)/mmu$(backup_ext)\
+	$(HH_BACKUP_DIR)/$(MOONRAKER_CONFIG_FILE)$(backup_ext)\
+	$(HH_BACKUP_DIR)/$(PRINTER_CONFIG_FILE)$(backup_ext)\
+	$(addprefix $(OUT)/klippy/, $(hh_klipper_extras_files))\
+	$(addprefix $(OUT)/moonraker/, $(hh_moonraker_components))\
+	$(addprefix $(OUT)/mmu/, $(hh_config_files))
+
 
 # All repo configs files less mmu_vars.cfg. Zero-length files (e.g. config/base/*.cfg
 # upgrade-path placeholders, see config/base/README.md) are deliberately excluded here:
@@ -280,14 +279,12 @@ copy = \
 strip_prefix = $(patsubst $(1)%,%,$(2))
 
 backup_ext  := .old-$(shell date '+%Y%m%d-%H%M%S')
-HH_BACKUP_DIR := $(KLIPPER_CONFIG_HOME)/HH-backups
-backup_name = $(HH_BACKUP_DIR)/$(notdir $(1))$(backup_ext)
+backup_name = $(addsuffix $(backup_ext),$(1))
 backup = \
 	if [ -n "$(2)" ]; then \
 	  echo "$(C_INFO)Skipping backup of '$(1)' because recovery already preserved it$(C_OFF)"; \
 	elif [ -e "$(1)" ] && [ ! -e "$(call backup_name,$(1))" ]; then \
 	  echo "$(C_INFO)Making a backup of '$(1)' to '$(notdir $(call backup_name,$(1)))'$(C_OFF)"; \
-	  $(SUDO)mkdir -p $(HH_BACKUP_DIR); \
 	  $(SUDO)cp -a "$(1)" "$(call backup_name,$(1))"; \
 	fi
 
@@ -309,7 +306,7 @@ restart_service = \
 # Interactive Refresh only: each Kconfig file as it was just before menuconfig opened, so
 # the build applies just what menuconfig changed (installer/cfg_import.py writes them)
 MENUCONFIG_BASE := $(OUT)/menuconfig_base
-summary_base = $(or $(HH_RESTORED_FROM),$(HH_BACKUP_DIR)/mmu$(backup_ext))
+summary_base = $(or $(HH_RESTORED_FROM),$(call backup_name,$(KLIPPER_CONFIG_HOME)/mmu))
 baseline_pickles := $(if $(filter y,$(F_MENUCONFIG_BASELINE)), \
 	$(addsuffix .pickle,$(filter-out %.pickle,$(wildcard $(MENUCONFIG_BASE)/$(notdir $(KCONFIG_CONFIG))*))))
 
@@ -407,37 +404,37 @@ $(MOONRAKER_HOME)/%: $(OUT)/% | $(MOONRAKER_HOME)/moonraker/components
 
 ifneq ($(strip $(MOONRAKER_CONFIG_FILE)),)
 # Install moonraker.conf
-$(KLIPPER_CONFIG_HOME)/$(MOONRAKER_CONFIG_FILE): $(OUT)/$$(@F) | $(HH_BACKUP_DIR)/$(MOONRAKER_CONFIG_FILE)$(backup_ext)
+$(KLIPPER_CONFIG_HOME)/$(MOONRAKER_CONFIG_FILE): $(OUT)/$$(@F) | $(call backup_name,$$@)
 	$(Q)$(call install,$<,$@)
 	$(Q)$(eval restart_moonraker = 1)
 endif
 
 ifneq ($(strip $(PRINTER_CONFIG_FILE)),)
 # Install printer.cfg
-$(KLIPPER_CONFIG_HOME)/$(PRINTER_CONFIG_FILE): $(OUT)/$$(@F) | $(HH_BACKUP_DIR)/$(PRINTER_CONFIG_FILE)$(backup_ext)
+$(KLIPPER_CONFIG_HOME)/$(PRINTER_CONFIG_FILE): $(OUT)/$$(@F) | $(call backup_name,$$@)
 	$(Q)$(call install,$<,$@)
 	$(Q)$(eval restart_klipper = 1)
 endif
 
 # Install Happy-Hare *.cfg files
-$(KLIPPER_CONFIG_HOME)/mmu/%.cfg: $(OUT)/mmu/%.cfg | $(HH_BACKUP_DIR)/mmu$(backup_ext) 
+$(KLIPPER_CONFIG_HOME)/mmu/%.cfg: $(OUT)/mmu/%.cfg | $(call backup_name,$(KLIPPER_CONFIG_HOME)/mmu) 
 	$(Q)$(call install,$<,$@)
 	$(Q)$(eval restart_klipper = 1)
 
 # Special recipe for mmu_vars.cfg, so it doesn't overwrite an existing mmu_vars.cfg
 # Avoiding use of non-POSIX $(Q)$(call install,$(firstword $|),$@,--no-clobber)
-$(KLIPPER_CONFIG_HOME)/mmu/mmu_vars.cfg: | $(OUT)/mmu/mmu_vars.cfg $(HH_BACKUP_DIR)/mmu$(backup_ext)
+$(KLIPPER_CONFIG_HOME)/mmu/mmu_vars.cfg: | $(OUT)/mmu/mmu_vars.cfg $(call backup_name,$(KLIPPER_CONFIG_HOME)/mmu)
 	$(Q)$(SUDO)mkdir -p "$(dir $@)"
 	$(Q)[ -f "$@" ] || $(SUDO)cp -p "$(firstword $|)" "$@"
 	$(Q)$(eval restart_klipper = 1)
 
 # Recipe to backup printer.cfg and moonraker.conf before installing
-$(HH_BACKUP_DIR)/%$(backup_ext): $(OUT)/% | build
-	$(Q)$(call backup,$(KLIPPER_CONFIG_HOME)/$*)
+$(call backup_name,$(KLIPPER_CONFIG_HOME)/%): $(OUT)/% | build
+	$(Q)$(call backup,$(basename $@))
 
 # Recipe to backup Happy-Hare configs before installing
-$(HH_BACKUP_DIR)/mmu$(backup_ext): $(addprefix $(OUT)/mmu/, $(hh_config_files)) | build
-	$(Q)$(call backup,$(KLIPPER_CONFIG_HOME)/mmu,$(F_NO_MMU_BACKUP))
+$(call backup_name,$(KLIPPER_CONFIG_HOME)/mmu): $(addprefix $(OUT)/mmu/, $(hh_config_files)) | build
+	$(Q)$(call backup,$(basename $@),$(F_NO_MMU_BACKUP))
 
 $(install_targets): build | python_deps
 
