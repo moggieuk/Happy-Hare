@@ -241,6 +241,16 @@ The bypass is gate and tool `-2`; its loads and unloads are extruder-only moves 
   `color`, `td`, `spool_id`, `temperature`), empty when nothing is. Setting or clearing it is recorded as a
   `state_delta` where it happens.
 
+### TD-1 scanner
+
+- `printer.mmu_machine.units.<unit>.td1_devices`: the scanner serial for each of the unit's gates, in the filament
+  path, else `null`. A serial that repeats is one scanner in the shared Bowden; a blank entry is a gate with none.
+- `printer.mmu_machine.units.<unit>.td1_device`: the serial of the unit's off-path scanner, else `null`.
+- `printer.mmu.gate_td1_color`: the color last measured for each gate (`rrggbb`), blank when there is none.
+  `printer.mmu.gate_td` is the TD measured with it.
+- `printer.mmu.td1`: Happy Hare's use of each gate's scanner: `enabled`, `auto`, `disabled`, or blank with no scanner.
+- `printer.mmu.pending_td`: the TD an off-path scanner measured, held for the gate loaded next, else `null`.
+
 ### Shared NFC reader
 
 A tag shown to a unit's shared reader is held for the gate loaded next, until
