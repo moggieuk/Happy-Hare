@@ -231,6 +231,32 @@ path of a park, a tip cut against its pin, a purge and a wipe.
   `_MMU_PARK` holds the parking variables of the macro named by `park_macro` when that
   replaces it.
 
+### Bypass
+
+The bypass is gate and tool `-2`; its loads and unloads are extruder-only moves recorded with that gate.
+
+- `printer.mmu_machine.units.<unit>.has_bypass`: whether the unit shows the bypass as its own (`show_bypass`). At most
+  one unit does; the bypass can be selected whether or not any does.
+- `printer.mmu.bypass_filament`: what is known of the filament in the bypass (`filament_name`, `material`, `vendor`,
+  `color`, `td`, `spool_id`, `temperature`), empty when nothing is. Setting or clearing it is recorded as a
+  `state_delta` where it happens.
+
+### Shared NFC reader
+
+A tag shown to a unit's shared reader is held for the gate loaded next, until
+`spoolman_pending_id_timeout` runs out. The replay state carries it:
+
+- `printer.mmu_machine.units.<unit>.nfc_reader`: the shared reader's name, else `null`.
+- `printer.mmu.pending_nfc_tag`: `{uid, unit, deep_read}` while a tag is held, else `null`.
+  `unit` is the index of the unit that read it; `deep_read` says the tag's memory was read
+  as well as its uid.
+- `printer.mmu.pending_spool_id` and `printer.mmu.pending_spool_id_timeout`: the spool
+  Spoolman resolved it to (`-1` for none), and when the hold ends, on the clock `timestamp`
+  uses and to the nearest second. `null` when nothing is held.
+
+Staging, a Spoolman result, use by a gate and expiry are each recorded as a `state_delta`
+where they happen. The same three values are in `printer.mmu` status.
+
 The simulator records physical extruder and synced motor steps for G-code and
 MMU moves, independently of filament grip. Coordinate resets and saved-state
 restoration do not count as motion. This lets Happy Hare measure real macro
