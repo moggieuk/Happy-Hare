@@ -234,6 +234,11 @@ class FakeTd1Transport:
     depends on it - it waits for a reading newer than the baseline it armed with, so
     a frozen stamp reads as "filament crossed the scanner and it said nothing".
 
+    An in-path scanner can also watch the filament path: with `lens` set, a scanner
+    nothing has been presented to reports whatever lens(serial) says is in front of it
+    (td, color), re-measured on every poll like anything else. present() overrides
+    that until remove().
+
     Three states Happy Hare treats differently:
         present(serial, ...)  a measurement           -> staged/attributed
         remove(serial)        connected, nothing read -> "not measured anything yet"
@@ -251,6 +256,7 @@ class FakeTd1Transport:
         self.reboots = []       # serials rebooted, in order
         self.offline = False    # no [td1] component at all - "bridge unavailable"
         self.measurements = 0   # readings stamped, which is what drives the clock
+        self.lens = None        # serial -> (td, color) of the filament crossing it, or None
 
     # -- the device table --------------------------------------------------
     def attach(self, *serials):
@@ -305,7 +311,9 @@ class FakeTd1Transport:
             if serial in self.errors:
                 devices[serial] = {'error': self.errors[serial]}
             elif reading is None:
-                devices[serial] = {}
+                seen = self.lens(serial) if self.lens is not None else None
+                devices[serial] = {} if seen is None else {
+                    'td': float(seen[0]), 'color': str(seen[1]).lower(), 'scan_time': self._stamp()}
             else:
                 devices[serial] = dict(reading,
                                        scan_time=reading['scan_time'] or self._stamp())

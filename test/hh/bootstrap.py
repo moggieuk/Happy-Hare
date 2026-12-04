@@ -8,7 +8,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
-import os, shutil, logging, tempfile, contextlib
+import os, re, shutil, logging, tempfile, contextlib
 
 from . import cfg as cfg_mod
 from . import profiles as profiles_mod
@@ -1275,6 +1275,29 @@ class Session:
             self.mmu.p.default_gate_remaining_weight[gate] = remaining
             applied[gate] = attrs
         return applied
+
+    def td1_lens(self, serial):
+        """
+        What an in-path TD-1 scanner has in front of it: (td, color) of the filament
+        crossing it, or None. For FakeTd1Transport.lens.
+
+        Happy Hare has no position for a scanner, so the model picks one: a scanner
+        several gates share is at the shared exit, a gate's own at its exit sensor.
+        The color is the gate's own where that is a hex value, and the TD follows from
+        how light it is, so the same filament always measures the same.
+        """
+        model = self.printer.harness_filament
+        for manager in self.mmu.td1.managers():
+            gates = [g for g in manager.mmu_unit.gate_range() if manager.serial_for(g) == serial]
+            for gate in gates:
+                at = model.landmark('mmu_shared_exit' if len(gates) > 1 else 'mmu_exit', gate)
+                if model.tail[gate] <= at <= model.tip[gate]:
+                    color = str(self.mmu.gate_color[gate] or '')[:6].lower()
+                    if not re.fullmatch('[0-9a-f]{6}', color):
+                        color = ('c0392b', '27ae60', '2980b9', 'f39c12')[gate % 4]
+                    light = sum(int(color[i:i + 2], 16) for i in (0, 2, 4)) / 765.
+                    return round(0.5 + 7.5 * light, 1), color
+        return None
 
     def attach_moonraker(self, spools=None, hostname='mmu-sim', **kwargs):
         """

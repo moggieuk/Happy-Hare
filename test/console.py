@@ -649,6 +649,8 @@ class Console:
             if served:
                 spools = self._library_spools(spools)
             self.hh.attach_moonraker(spools=spools)
+            # In-path TD-1 scanners read the filament the model moves past them
+            self.hh.moonraker.td1.lens = self.hh.td1_lens
             if served:
                 self._assign_library_spools()
 
@@ -1656,7 +1658,9 @@ class Console:
          '"/tag BADCAFE005 unit0" resolves to a real spool'),
         ('/td1 [TD [COLOR]] [WHERE]',
          'present filament measuring TD to a TD-1 scanner, or off|unplug|plug|fail '
-         'instead. WHERE is a gate or USB serial; bare /td1 reports every scanner'),
+         'instead. WHERE is a gate or USB serial; bare /td1 reports every scanner. '
+         'An in-path scanner reads the filament loaded past it unasked; presenting '
+         'overrides that until "off"'),
         ('/header [GROUPS]', 'set header groups: %s, or "all"/"off"' % ','.join(GROUPS)),
         ('/log [N]', 'path to mmu.log and its last N lines (default 20)'),
         ('/errors', 'every !! message this session'),
