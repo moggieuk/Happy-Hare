@@ -224,7 +224,7 @@ class TestInstallSh(unittest.TestCase):
         self.assertEqual((repo_dest / ".mmu_config").stat().st_mtime, 1000000000)
 
         preserved = [
-            path for path in config_home.glob("mmu.old-*")
+            path for path in (config_home / "HH-backups").glob("mmu.old-*")
             if (path / "current-marker").exists()
         ]
         self.assertEqual(len(preserved), 1)
@@ -298,6 +298,7 @@ class TestInstallSh(unittest.TestCase):
             "installer-backup-test",
             "Q=",
             "KCONFIG_CONFIG={}".format(self.root / "missing-kconfig"),
+            "CONFIG_KLIPPER_CONFIG_HOME={}".format(self.root),
             "BACKUP_TEST_PATH={}".format(mmu),
         ]
 
@@ -318,9 +319,9 @@ class TestInstallSh(unittest.TestCase):
             capture_output=True,
             check=True,
         )
-        self.assertEqual(len(list(self.root.glob("mmu.old-*"))), 1)
+        self.assertEqual(len(list((self.root / "HH-backups").glob("mmu.old-*"))), 1)
         self.assertIn(
-            "$(call backup,$(basename $@),$(F_NO_MMU_BACKUP))",
+            "$(call backup,$(KLIPPER_CONFIG_HOME)/mmu,$(F_NO_MMU_BACKUP))",
             MAKEFILE.read_text(encoding="utf-8"),
         )
 
@@ -598,7 +599,7 @@ class TestInstallSh(unittest.TestCase):
         ), stdin="2\n")
 
         self.assertFalse((config_home / "mmu").exists())
-        self.assertTrue((config_home / "mmu.V3" / "v3-marker").exists())
+        self.assertTrue((config_home / "HH-backups" / "mmu.V3" / "v3-marker").exists())
 
         printer = (config_home / "printer.cfg").read_text(encoding="utf-8")
         self.assertNotIn("include mmu/", printer)
