@@ -318,6 +318,18 @@ class TestTelemetryCapture(unittest.TestCase):
                       discarded['changes'])
         self.assertIn(dict(path=['printer', 'mmu', 'pending_nfc_tag'], value=None), discarded['changes'])
 
+    def test_the_unit_that_shows_the_bypass_and_the_filament_in_it_are_recorded(self):
+        mmu = self.hh.mmu
+        self.addCleanup(mmu.set_bypass_filament, {})
+        capture = self.capture()
+        units = capture.read()['records'][0]['state']['printer']['mmu_machine']['units']
+        self.assertEqual({name: unit['has_bypass'] for name, unit in units.items()},
+                         {unit.name: bool(unit.has_bypass()) for unit in mmu.mmu_machine.units})
+        mmu.set_bypass_filament(dict(color='ff0000', material='PLA'))
+        delta = capture.read()['records'][1]
+        self.assertEqual(delta['event'], 'state_delta')
+        self.assertIn(dict(path=['printer', 'mmu', 'bypass_filament', 'color'], value='ff0000'), delta['changes'])
+
     def test_sensor_enablement_and_macro_dimensions_are_recorded(self):
         mmu = self.hh.mmu
         mmu.p.form_tip_macro = '_MMU_CUT_TIP'

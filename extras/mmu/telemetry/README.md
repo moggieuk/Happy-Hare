@@ -231,6 +231,16 @@ path of a park, a tip cut against its pin, a purge and a wipe.
   `_MMU_PARK` holds the parking variables of the macro named by `park_macro` when that
   replaces it.
 
+### Bypass
+
+The bypass is gate and tool `-2`; its loads and unloads are extruder-only moves recorded with that gate.
+
+- `printer.mmu_machine.units.<unit>.has_bypass`: whether the unit shows the bypass as its own (`show_bypass`). At most
+  one unit does; the bypass can be selected whether or not any does.
+- `printer.mmu.bypass_filament`: what is known of the filament in the bypass (`filament_name`, `material`, `vendor`,
+  `color`, `td`, `spool_id`, `temperature`), empty when nothing is. Setting or clearing it is recorded as a
+  `state_delta` where it happens.
+
 ### Shared NFC reader
 
 A tag shown to a unit's shared reader is held for the gate loaded next, until

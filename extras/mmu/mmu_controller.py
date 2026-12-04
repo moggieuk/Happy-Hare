@@ -2624,6 +2624,7 @@ class MmuController(MmuFilamentMovement):
         # Always replace, never mutate in place, or webhooks won't see the change
         self.bypass_filament = filament
         self.var_manager.set(VARS_MMU_BYPASS_FILAMENT, filament, write=True)
+        self.movement_telemetry.state_changed()
 
 
 # -----------------------------------------------------------------------------------------------------------
