@@ -1955,7 +1955,7 @@ class TestConsoleScript(unittest.TestCase):
 
     def test_mmu_help_only_marks_actual_gcode_macros(self):
         rc, out = self._run(
-            ['MMU_HELP'],
+            ['MMU_HELP ALL=1 INTERNAL=1'],
             ['--header', 'off', '--profile', 'nfc_per_gate'])
         self.assertEqual(rc, 0, out[-2000:])
         self.assertIn('MMU_RFID_INIT', out)
@@ -1963,6 +1963,19 @@ class TestConsoleScript(unittest.TestCase):
         self.assertIn('MMU_RFID_READ', out)
         self.assertNotIn('MMU_RFID_READ²', out)
         self.assertIn('MMU_COLD_PULL²', out)
+
+    def test_mmu_help_keeps_directly_registered_commands_internal(self):
+        args = ['--header', 'off', '--profile', 'nfc_per_gate']
+        rc, out = self._run(['MMU_HELP'], args)
+        self.assertEqual(rc, 0, out[-2000:])
+        self.assertNotIn('MMU_RFID_INIT', out)
+        self.assertNotIn('MMU_STEPPER_STATUS', out)
+        self.assertIn('MMU_DUMP_VARS²', out)
+
+        rc, out = self._run(['MMU_HELP INTERNAL=1'], args)
+        self.assertEqual(rc, 0, out[-2000:])
+        self.assertIn('MMU_RFID_INIT', out)
+        self.assertIn('MMU_STEPPER_STATUS', out)
 
     def test_vars_reports_both_status_objects(self):
         rc, out = self._run(['/vars'], ['--header', 'off'])
