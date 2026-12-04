@@ -330,6 +330,20 @@ class TestTelemetryCapture(unittest.TestCase):
         self.assertEqual(delta['event'], 'state_delta')
         self.assertIn(dict(path=['printer', 'mmu', 'bypass_filament', 'color'], value='ff0000'), delta['changes'])
 
+    def test_the_td1_scanners_and_a_reading_stored_for_a_gate_are_recorded(self):
+        mmu = self.hh.mmu
+        capture = self.capture()
+        state = capture.read()['records'][0]['state']['printer']
+        self.assertEqual({name: (unit['td1_device'], unit['td1_devices']) for name, unit in state['mmu_machine']['units'].items()},
+                         {unit.name: (unit.td1_device or None, unit.td1_devices or None) for unit in mmu.mmu_machine.units})
+        self.assertEqual(state['mmu']['td1'], mmu.td1.get_status()['td1'])
+        self.assertIsNone(state['mmu']['pending_td'])
+        mmu.mmu_unit(0).td1_manager.apply(0, dict(td=4., color='123456', scan_time='2026-09-19T00:00:00Z'))
+        delta = capture.read()['records'][1]
+        self.assertEqual(delta['event'], 'state_delta')
+        self.assertIn(dict(path=['printer', 'mmu', 'gate_td1_color'], value=list(mmu.gate_td1_color)), delta['changes'])
+        self.assertEqual(mmu.gate_td1_color[0], '123456')
+
     def test_sensor_enablement_and_macro_dimensions_are_recorded(self):
         mmu = self.hh.mmu
         mmu.p.form_tip_macro = '_MMU_CUT_TIP'

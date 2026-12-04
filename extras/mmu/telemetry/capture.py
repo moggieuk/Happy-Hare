@@ -90,7 +90,8 @@ class ReplayState:
     """
     # Gate map attributes shown for a spool, beside the status, colour and weights read above
     GATE_MAP_ATTRIBUTES = ('gate_filament_name', 'gate_material', 'gate_vendor', 'gate_temperature',
-                           'gate_spool_id', 'gate_speed_override', 'gate_spool_rfid', 'ttg_map', 'endless_spool_groups')
+                           'gate_spool_id', 'gate_speed_override', 'gate_spool_rfid', 'gate_td1_color', 'ttg_map',
+                           'endless_spool_groups')
     GATE_FLOAT_ATTRIBUTES = ('gate_td', 'gate_initial_weight', 'gate_remaining_weight')
     MACRO_VARIABLES = ('blade_pos', 'cutter_before_extruder',
                        'cooling_tube_position', 'cooling_tube_length')
@@ -175,6 +176,7 @@ class ReplayState:
                 filament_always_gripped=bool(unit.filament_always_gripped),
                 toolhead=dict(name=unit.toolhead_wrapper.name),
                 nfc_reader=unit.nfc_reader or None, has_bypass=bool(unit.has_bypass()),
+                td1_device=unit.td1_device or None, td1_devices=plain(unit.td1_devices) or None,
                 bowden_lengths=plain({str(g): unit.calibrator.get_bowden_length(g) for g in unit.gate_range()}),
                 sensors=[name for name, (_, sensor) in sensors.items() if id(sensor) in unit_sensors],
                 extruder=plain(dict(name=unit.extruder_wrapper.name,
@@ -232,6 +234,8 @@ class ReplayState:
                      selector=plain(mmu.selector().get_status(now)),
                      pending_spool_id=mmu.pending_spool_id, pending_spool_id_timeout=mmu.pending_spool_id_timeout,
                      pending_nfc_tag=mmu.pending_nfc_tag_status(), bypass_filament=plain(dict(mmu.bypass_filament)),
+                     td1=mmu.td1.get_status()['td1'],
+                     pending_td=plain(mmu.pending_measurement['td']) if mmu.pending_measurement else None,
                      sync_mode=drive.get_sync_mode(), gate_status=list(mmu.gate_status), gate_color=[c[:6] for c in colors],
                      gate_color_alpha=[c[6:8] for c in colors],
                      **{name: plain(getattr(mmu, name)) for name in self.GATE_FLOAT_ATTRIBUTES},
