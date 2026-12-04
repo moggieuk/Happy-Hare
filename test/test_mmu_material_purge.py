@@ -160,3 +160,37 @@ class ReferencePurgeMacroTestCase(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class BypassPurgeTestCase(unittest.TestCase):
+
+    def setUp(self):
+        self.hh = session('chameleon')
+        self.hh.boot(calibrate=True)
+        self.assertEqual(self.hh.errors, [], 'bootup was not clean')
+        self.hh.heat_extruder(220)
+
+    def tearDown(self):
+        self.hh.close()
+
+    def test_bypass_load_purges_what_the_last_filament_left(self):
+        mmu = self.hh.mmu
+        mmu.mmu_unit().extruder_wrapper.filament_remaining_material = 'ABS'
+        self.hh.run_gcode('MMU_TEST_CONFIG purge_material_change_volume=150 purge_change_min_volume=100')
+        self.hh.run_gcode('MMU_SELECT BYPASS=1')
+        self.hh.run_gcode('MMU_GATE_MAP BYPASS=1 MATERIAL=PLA')
+
+        seen = []
+        effects = self.hh.printer.harness_macro_effects
+        original = effects.get(mmu.p.purge_macro)
+
+        def effect(m, gcmd):
+            status = mmu.get_status(0)
+            seen.append((status['toolchange_purge_volume'] >= 150., status['toolchange_material_purge_volume']))
+            if original is not None:
+                original(m, gcmd)
+        effects[mmu.p.purge_macro] = effect
+        self.hh.run_gcode('MMU_LOAD')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(seen, [(True, 150.0)])
+        self.assertEqual(mmu.get_status(0)['toolchange_purge_volume'], 0.)
