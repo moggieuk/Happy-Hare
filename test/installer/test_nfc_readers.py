@@ -113,5 +113,76 @@ class TestSparseProfileLoads(unittest.TestCase):
         cfg.assert_sane(cfg.render(profiles.get("nfc_per_gate_sparse")))
 
 
+class TestMCUUARTReaders(unittest.TestCase):
+    def render(self, name):
+        return cfg.assemble(cfg.render(profiles.get(name)))
+
+    def assert_mcu_reader(self, parser, name, mcu, channel):
+        section = 'mmu_nfc_reader ' + name
+        self.assertEqual(parser[section]['reader_type'], 'pn532')
+        self.assertEqual(parser[section]['interface'], 'uart')
+        self.assertEqual(parser[section]['uart_mcu'], mcu)
+        self.assertEqual(parser[section]['uart_channel'], str(channel))
+        for option in ('serial', 'baud', 'i2c_mcu', 'i2c_bus', 'cs_pin'):
+            self.assertNotIn(option, parser[section])
+
+    def test_shared_reader_uses_external_mcu_and_channel(self):
+        parser = self.render('nfc_pn532_mcu_uart')
+        self.assert_mcu_reader(parser, 'unit0_nfc', 'rfid', 0)
+        self.assertNotIn('mcu rfid', parser.sections())
+        self.assertEqual(parser['mmu_unit unit0']['nfc_reader'], 'unit0_nfc')
+
+    def test_four_gate_readers_use_independent_channels_on_one_hub(self):
+        parser = self.render('nfc_pn532_mcu_uart_per_gate')
+        for i in range(4):
+            self.assert_mcu_reader(parser, 'unit0_nfc%d' % i, 'rfid', i)
+        self.assertNotIn('mcu rfid', parser.sections())
+
+    def test_mixed_host_and_mcu_uart_preserves_each_sources_options(self):
+        profile = profiles.get('nfc_pn532_mcu_uart_per_gate').derive('mixed_uart', syms={
+            'CHOICE_NFC_READER_TYPE_PN532_UART_1': True,
+            'PARAM_NFC_READER_SERIAL_1': '/dev/serial/by-id/host-pn532',
+            'PARAM_NFC_READER_UART_MCU_2': 'rfid2',
+            'PARAM_NFC_READER_UART_CHANNEL_2': 0,
+            'PARAM_NFC_READER_GATE_3': False})
+        parser = cfg.assemble(cfg.render(profile))
+        self.assert_mcu_reader(parser, 'unit0_nfc0', 'rfid', 0)
+        self.assert_mcu_reader(parser, 'unit0_nfc2', 'rfid2', 0)
+        host = parser['mmu_nfc_reader unit0_nfc1']
+        self.assertEqual(host['serial'], '/dev/serial/by-id/host-pn532')
+        self.assertEqual(host['baud'], '115200')
+        self.assertNotIn('uart_mcu', host)
+        self.assertNotIn('uart_channel', host)
+        self.assertNotIn('mmu_nfc_reader unit0_nfc3', parser.sections())
+        self.assertEqual(reader_names(parser),
+                         ['unit0_nfc0', 'unit0_nfc1', 'unit0_nfc2', ''])
+
+    def test_fifth_lane_can_use_another_hub(self):
+        profile = profiles.get('nfc_pn532_mcu_uart_per_gate').derive('five_readers', syms={
+            'PARAM_NUM_GATES': 5,
+            'CHOICE_NFC_READER_TYPE_PN532_MCU_UART_4': True,
+            'PARAM_NFC_READER_UART_MCU_4': 'rfid2',
+            'PARAM_NFC_READER_UART_CHANNEL_4': 0})
+        parser = cfg.assemble(cfg.render(profile))
+        for i in range(4):
+            self.assert_mcu_reader(parser, 'unit0_nfc%d' % i, 'rfid', i)
+        self.assert_mcu_reader(parser, 'unit0_nfc4', 'rfid2', 0)
+        self.assertEqual(len(reader_names(parser)), 5)
+
+    def test_multiple_units_reference_external_hubs_without_generating_mcus(self):
+        base = profiles.get('nfc_pn532_mcu_uart_per_gate')
+        profile = profiles.clone_across_units('multi_uart', base, ('unit0', 'unit1'))
+        profile.units[1] = profile.units[1].derive(syms={
+            'PARAM_NFC_READER_UART_MCU_%d' % i: 'rfid2' for i in range(4)})
+        parser = cfg.assemble(cfg.render(profile))
+        for unit, hub in (('unit0', 'rfid'), ('unit1', 'rfid2')):
+            self.assertEqual(reader_names(parser, unit),
+                             ['%s_nfc%d' % (unit, i) for i in range(4)])
+            for i in range(4):
+                self.assert_mcu_reader(parser, '%s_nfc%d' % (unit, i), hub, i)
+        self.assertNotIn('mcu rfid', parser.sections())
+        self.assertNotIn('mcu rfid2', parser.sections())
+
+
 if __name__ == "__main__":
     unittest.main()
