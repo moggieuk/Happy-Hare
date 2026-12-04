@@ -3801,14 +3801,15 @@ class MmuController(MmuFilamentMovement):
           TODO FIXME: This is no longer correct if switching between toolheads because
                       color in previous toolhead is not the last slicer color
         """
-        if to_tool < 0:
+        bypass = to_tool == TOOL_GATE_BYPASS
+        if to_tool < 0 and not bypass:
             return 0, 0, 0
 
         fil_diameter = 1.75
         svolume = 0.
             
         slicer_purge_volumes = self.slicer_tool_map['purge_volumes']
-        if slicer_purge_volumes:
+        if slicer_purge_volumes and not bypass:
             if from_tool >= 0: 
                 svolume = slicer_purge_volumes[from_tool][to_tool]
             else:   
@@ -3816,15 +3817,20 @@ class MmuController(MmuFilamentMovement):
                 svolume = max(row[to_tool] for row in slicer_purge_volumes)
                     
         # Always add volume of residual filament (cut fragment and bit always left in the hotend)
-        to_gate = self.ttg_map[to_tool]
-        to_unit = self.mmu_unit(gate=to_gate)
+        if bypass:
+            to_unit = self.mmu_unit()
+            to_material = self.bypass_filament.get('material', '')
+        else:
+            to_gate = self.ttg_map[to_tool]
+            to_unit = self.mmu_unit(gate=to_gate)
+            to_material = self.gate_material[to_gate]
         remaining = to_unit.extruder_wrapper.get_status(0)['extruder_filament_remaining']
 
         # Extra volume to flush out a different material
         if from_material is None:
             from_material = to_unit.extruder_wrapper.filament_remaining_material
         mvolume = 0.
-        if self.gate_maps.is_material_change(from_material, self.gate_material[to_gate]):
+        if self.gate_maps.is_material_change(from_material, to_material):
             mvolume = self.p.purge_material_change_volume
 
         total = svolume + mvolume + math.pi * ((fil_diameter / 2) ** 2) * remaining
