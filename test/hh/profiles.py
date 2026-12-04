@@ -48,6 +48,8 @@ class UnitProfile:
 SPOOLMAN_MODE_SYMS = {'CHOICE_SPOOLMAN_SUPPORT_OFF': 'off', 'CHOICE_SPOOLMAN_SUPPORT_RO': 'readonly',
                       'CHOICE_SPOOLMAN_SUPPORT_PUSH': 'push', 'CHOICE_SPOOLMAN_SUPPORT_PULL': 'pull'}
 
+MAX_DESCRIPTION = 102
+
 
 class Profile:
     """
@@ -69,7 +71,10 @@ class Profile:
     max_gates:    the most gates a unit can configure, as ./install.sh -g passes it
                   (default: Kconfig's own, 12).
     description:  one line for the profile picker. Read back with the Spoolman mode the
-                  syms select appended, so it cannot disagree with them.
+                  syms select appended, so it cannot disagree with them. What is built
+                  in, joined by ' · ' in this order and only where present: MMU type
+                  and gates, NFC, TD-1, encoder, buffer, tip, purge. At most
+                  MAX_DESCRIPTION characters as the picker shows it.
     parameters:   [mmu_parameters] option -> value, set on the assembled config. For
                   options with no Kconfig symbol, which the shipped template leaves
                   commented out for the user to hand-edit (the default_* reset lists).
@@ -164,7 +169,7 @@ BOXTURTLE = Profile(
         'PARAM_NFC_GATE_CLEAR_DISTANCE': 0,
         'PARAM_NFC_PRELOAD_CLEAR_DISTANCE': 0,
     },
-    description='BoxTurtle 1.0 - Type B, VirtualSelector, 4 gates, multigear',
+    description='BoxTurtle 1.0 (4 gates) · buffer · form tip',
     # The per-gate exit is just past each drive, while the shared exit is at
     # the downstream hub. BoxTurtle parks 10 mm beyond the former when
     # preloading and 100 mm before the latter after normal gate homing. Leave
@@ -205,14 +210,14 @@ BOXTURTLE_TEST = BOXTURTLE.derive(
 NFC_SINGLE = BOXTURTLE_TEST.derive(
     'nfc_single',
     syms={'MMU_HAS_NFC_READER': True, 'MMU_HAS_COMMON_NFC_READER': True},
-    description='BoxTurtle + one common NFC reader (RC522/SPI)')
+    description='BoxTurtle 1.0 (4 gates) · NFC shared RC522 · buffer · form tip')
 
 # One reader per gate. This is the profile that exercises the per-gate read/LED path
 # and MmuNfcEndstop, and the one that surfaces the mmu_nfc_reader.py:132 crash.
 NFC_PER_GATE = BOXTURTLE_TEST.derive(
     'nfc_per_gate',
     syms={'MMU_HAS_NFC_READER': True, 'MMU_HAS_PER_GATE_NFC_READERS': True},
-    description='BoxTurtle + per-gate NFC readers')
+    description='BoxTurtle 1.0 (4 gates) · NFC per-gate RC522 · buffer · form tip')
 
 # Per-gate readers with gate 2 switched OFF at the menuconfig toggle while its reader NAME
 # is left behind, which is what a real .mmu_config looks like after someone edits the name
@@ -225,7 +230,7 @@ NFC_PER_GATE = BOXTURTLE_TEST.derive(
 NFC_PER_GATE_SPARSE = NFC_PER_GATE.derive(
     'nfc_per_gate_sparse',
     syms={'PARAM_NFC_READER_GATE_2': False, 'PARAM_NFC_READER_2': 'unit0_nfc2'},
-    description='BoxTurtle + per-gate NFC readers, gate 2 switched off (stale name kept)')
+    description='BoxTurtle 1.0 (4 gates) · NFC per-gate RC522, none on gate 2 · buffer · form tip')
 
 # Per-gate readers with NFC neighbor-field CHECKING switched on (no eviction motion): a tag
 # positively registered to a neighboring gate is refused rather than attributed, but nothing
@@ -234,7 +239,7 @@ NFC_PER_GATE_SPARSE = NFC_PER_GATE.derive(
 NFC_NEIGHBOR_CHECK = NFC_PER_GATE.derive(
     'nfc_neighbor_check',
     syms={'PARAM_NFC_NEIGHBOR_CHECK': True},
-    description='BoxTurtle + per-gate NFC readers, neighbor field check (no eviction)')
+    description='BoxTurtle 1.0 (4 gates) · NFC per-gate RC522, neighbor check · buffer · form tip')
 
 # Per-gate readers with neighbor EVICTION switched on too. The jog is BACKWARD (-40): a
 # backward jog is unconditionally legal regardless of gate_homing_endstop (only a FORWARD
@@ -244,7 +249,7 @@ NFC_NEIGHBOR_CHECK = NFC_PER_GATE.derive(
 NFC_NEIGHBOR_EVICT = NFC_PER_GATE.derive(
     'nfc_neighbor_evict',
     syms={'PARAM_NFC_NEIGHBOR_EVICT_DISTANCE': '-40'},
-    description='BoxTurtle + per-gate NFC readers, neighbor eviction enabled (backward jog)')
+    description='BoxTurtle 1.0 (4 gates) · NFC per-gate RC522, neighbor evict · buffer · form tip')
 
 # BoxTurtle + one TD-1 scanner serving every gate on the unit.
 #
@@ -256,7 +261,7 @@ TD1_SHARED = BOXTURTLE_TEST.derive(
     'td1_shared',
     syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
           'MMU_HAS_TD1': True, 'PARAM_TD1_BOWDEN_DEVICE': 'TD1-0042'},
-    description='BoxTurtle + one TD-1 scanner in the shared bowden')
+    description='BoxTurtle 1.0 (4 gates) · TD-1 bowden · buffer · form tip')
 
 # The other topology: a scanner filament never passes through, that you present filament
 # to by hand. Its readings are staged as pending for the next gate preloaded, exactly as
@@ -266,7 +271,7 @@ TD1_OFFPATH = BOXTURTLE_TEST.derive(
     syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
           'MMU_HAS_TD1': True, 'MMU_HAS_OFFPATH_TD1': True,
           'PARAM_TD1_DEVICE': 'TD1-0099'},
-    description='BoxTurtle + an off-path TD-1 you present filament to')
+    description='BoxTurtle 1.0 (4 gates) · TD-1 off-path · buffer · form tip')
 
 # Both at once, as the NFC readers allow
 TD1_BOTH = BOXTURTLE_TEST.derive(
@@ -274,7 +279,7 @@ TD1_BOTH = BOXTURTLE_TEST.derive(
     syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
           'MMU_HAS_TD1': True, 'PARAM_TD1_BOWDEN_DEVICE': 'TD1-0042',
           'MMU_HAS_OFFPATH_TD1': True, 'PARAM_TD1_DEVICE': 'TD1-0099'},
-    description='BoxTurtle + a bowden TD-1 and an off-path one')
+    description='BoxTurtle 1.0 (4 gates) · TD-1 bowden + off-path · buffer · form tip')
 
 # One scanner per gate, with gate 2 deliberately left without one: the per-gate list has
 # to carry a placeholder for that gate so the list index stays the local gate number.
@@ -289,7 +294,7 @@ TD1_PER_GATE = BOXTURTLE_TEST.derive(
           'PARAM_TD1_DEVICE_0': 'TD1-0042', 'PARAM_TD1_DEVICE_1': 'TD1-0043',
           'PARAM_TD1_DEVICE_GATE_2': False, 'PARAM_TD1_DEVICE_2': 'TD1-0099',
           'PARAM_TD1_DEVICE_3': 'TD1-0042'},
-    description='BoxTurtle + per-gate TD-1 scanners (gate 2 unassigned)')
+    description='BoxTurtle 1.0 (4 gates) · TD-1 per-gate, none on gate 2 · buffer · form tip')
 
 # The feature switched on and nothing filled in - what you get by ticking the box in
 # menuconfig and moving on. Must render no assignment at all rather than an empty one,
@@ -298,7 +303,7 @@ TD1_UNCONFIGURED = BOXTURTLE_TEST.derive(
     'td1_unconfigured',
     syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
           'MMU_HAS_TD1': True},
-    description='BoxTurtle + TD-1 enabled but no scanner serial entered')
+    description='BoxTurtle 1.0 (4 gates) · TD-1 enabled, no scanner · buffer · form tip')
 
 # Both capture policies on, plus a non-default measurement wait.
 TD1_ADVANCED = TD1_PER_GATE.derive(
@@ -306,7 +311,7 @@ TD1_ADVANCED = TD1_PER_GATE.derive(
     syms={'PARAM_TD1_CAPTURE_TIMEOUT': '8',
           'PARAM_TD1_AUTO_UPDATE': True,
           'PARAM_TD1_CAPTURE_ON_LOAD': True},
-    description='BoxTurtle + per-gate TD-1 scanners, automatic capture enabled')
+    description='BoxTurtle 1.0 (4 gates) · TD-1 per-gate, auto capture · buffer · form tip')
 
 # Per-gate readers with the self-jog ratification escalation switched on for MMU_NFC_SCAN,
 # independent of neighbor eviction above (nfc_neighbor_evict_distance stays 0 here) - a
@@ -318,7 +323,7 @@ TD1_ADVANCED = TD1_PER_GATE.derive(
 NFC_GATE_CLEAR = NFC_PER_GATE.derive(
     'nfc_gate_clear',
     syms={'PARAM_NFC_GATE_CLEAR_DISTANCE': '-40'},
-    description='BoxTurtle + per-gate NFC readers, self-jog clear distance enabled (backward jog)')
+    description='BoxTurtle 1.0 (4 gates) · NFC per-gate RC522, gate clear · buffer · form tip')
 
 # PN5180 is the second SPI reader type, and the only one needing pins beyond the SPI
 # bus: BUSY (how the driver paces every command) and RST (its only recovery route).
@@ -331,7 +336,7 @@ NFC_PN5180 = BOXTURTLE.derive(
           'PIN_NFC_READER_CS': 'unit0:PA4',
           'PIN_NFC_READER_BUSY': 'unit0:PB0',
           'PIN_NFC_READER_RESET': 'unit0:PB1'},
-    description='BoxTurtle + one common NFC reader (PN5180/SPI)')
+    description='BoxTurtle 1.0 (4 gates) · NFC shared PN5180 · buffer · form tip')
 
 # Deliberately MIXED: gate 0 is PN5180, gates 1-3 stay RC522. The per-gate params are
 # rendered from lists built by symbol-name suffix (installer/build.py:252-268), so a
@@ -344,7 +349,7 @@ NFC_PN5180_PER_GATE = BOXTURTLE.derive(
           'PIN_NFC_READER_CS_0': 'unit0:PA4',
           'PIN_NFC_READER_BUSY_0': 'unit0:PB0',
           'PIN_NFC_READER_RESET_0': 'unit0:PB1'},
-    description='BoxTurtle + per-gate readers, gate 0 PN5180 and the rest RC522')
+    description='BoxTurtle 1.0 (4 gates) · NFC per-gate PN5180 (gate 0) + RC522 · buffer · form tip')
 
 # PN532 is the first I2C reader type to get a profile at all - before this the whole
 # MCU_I2C_from_config path was unrendered and untested. Common reader, hardware bus.
@@ -353,7 +358,7 @@ NFC_PN532 = BOXTURTLE.derive(
     syms={'MMU_HAS_NFC_READER': True, 'MMU_HAS_COMMON_NFC_READER': True,
           'CHOICE_NFC_READER_TYPE_PN532': True,
           'PARAM_NFC_READER_I2C_BUS': 'i2c1'},
-    description='BoxTurtle + one common NFC reader (PN532/hardware i2c)')
+    description='BoxTurtle 1.0 (4 gates) · NFC shared PN532/I2C · buffer · form tip')
 
 # THE POINT OF SOFTWARE I2C. Every PN532 is hardwired to address 0x24 (36), so they
 # cannot share a bus. Two gates, two DISTINCT pin pairs, both at 36 - which is only a
@@ -373,7 +378,7 @@ NFC_PN532_SW_I2C = BOXTURTLE.derive(
           'CHOICE_NFC_READER_I2C_SOFTWARE_1': True,
           'PIN_NFC_READER_I2C_SCL_1': 'unit0:PC4',
           'PIN_NFC_READER_I2C_SDA_1': 'unit0:PC5'},
-    description='Two per-gate PN532 readers, each on its own software i2c bus')
+    description='BoxTurtle 1.0 (4 gates) · NFC per-gate PN532/soft I2C (gates 0-1) + RC522 · buffer')
 
 # PN532 over HSU/UART - the only reader that is NOT MCU-mediated. klippy opens a host
 # serial port itself, so the rendered section has no pins at all: just serial + baud.
@@ -388,7 +393,7 @@ NFC_PN532_UART = BOXTURTLE.derive(
           'CHOICE_NFC_READER_TYPE_PN532_UART': True,
           'PARAM_NFC_READER_SERIAL':
               '/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0'},
-    description='BoxTurtle + one common NFC reader (PN532/HSU UART)')
+    description='BoxTurtle 1.0 (4 gates) · NFC shared PN532/UART · buffer · form tip')
 
 # MIXED per-gate, for the same reason NFC_PN5180_PER_GATE is mixed: gate 0 on UART and
 # the rest on RC522 is where a missing per-gate list entry shows up. A uniform-UART
@@ -402,7 +407,7 @@ NFC_PN532_UART_PER_GATE = BOXTURTLE.derive(
           'CHOICE_NFC_READER_TYPE_PN532_UART_0': True,
           'PARAM_NFC_READER_SERIAL_0':
               '/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0'},
-    description='BoxTurtle + per-gate readers, gate 0 PN532/UART and the rest RC522')
+    description='BoxTurtle 1.0 (4 gates) · NFC per-gate PN532/UART (gate 0) + RC522 · buffer · form tip')
 
 # PN532 over SPI: a chip whose DEFAULT transport is i2c, on the SPI branch of the
 # template. RC522/PN5180 get away without an `interface:` key because spi is their
@@ -413,7 +418,7 @@ NFC_PN532_SPI = BOXTURTLE.derive(
     syms={'MMU_HAS_NFC_READER': True, 'MMU_HAS_COMMON_NFC_READER': True,
           'CHOICE_NFC_READER_TYPE_PN532_SPI': True,
           'PIN_NFC_READER_CS': 'unit0:PA4'},
-    description='BoxTurtle + one common NFC reader (PN532/SPI)')
+    description='BoxTurtle 1.0 (4 gates) · NFC shared PN532/SPI · buffer · form tip')
 
 # Mixed per-gate, for the same reason as NFC_PN532_UART_PER_GATE: gate 0 PN532/SPI
 # beside RC522 gates is where the interface key must appear on exactly one gate.
@@ -422,7 +427,7 @@ NFC_PN532_SPI_PER_GATE = BOXTURTLE.derive(
     syms={'MMU_HAS_NFC_READER': True, 'MMU_HAS_PER_GATE_NFC_READERS': True,
           'CHOICE_NFC_READER_TYPE_PN532_SPI_0': True,
           'PIN_NFC_READER_CS_0': 'unit0:PA4'},
-    description='BoxTurtle + per-gate readers, gate 0 PN532/SPI and the rest RC522')
+    description='BoxTurtle 1.0 (4 gates) · NFC per-gate PN532/SPI (gate 0) + RC522 · buffer · form tip')
 
 # The round-trip profile: per-gate NFC + Spoolman in a WRITABLE mode + auto-create
 # + deep read. All four are needed or the interesting paths gate themselves off:
@@ -438,7 +443,7 @@ NFC_SPOOLMAN = NFC_PER_GATE.derive(
         'PARAM_SPOOLMAN_NFC_AUTO_CREATE': True,
         'PARAM_NFC_DEEP_READ': True,
     },
-    description='Per-gate NFC + auto-create + deep read')
+    description='BoxTurtle 1.0 (4 gates) · NFC per-gate RC522, auto-create · buffer · form tip')
 
 # Same but with a unit-level (non-per-gate) reader, for the shared-reader pending
 # spool_id flow. NOTE: the reader is currently orphaned by a template bug (see
@@ -451,7 +456,7 @@ NFC_SPOOLMAN_SHARED = NFC_SINGLE.derive(
         'PARAM_SPOOLMAN_NFC_AUTO_CREATE': True,
         'PARAM_NFC_DEEP_READ': True,
     },
-    description='Unit-level NFC + auto-create + deep read')
+    description='BoxTurtle 1.0 (4 gates) · NFC shared RC522, auto-create · buffer · form tip')
 
 # Tradrack: a second real machine, and importantly a PHYSICAL selector
 # (LinearServoSelector) rather than BoxTurtle's VirtualSelector - so the tests are not all
@@ -463,7 +468,7 @@ TRADRACK = Profile(
         # The one profile where Spoolman decides what is in each gate
         'CHOICE_SPOOLMAN_SUPPORT_PULL': True,
     },
-    description='Tradrack 1.0 - physical LinearServoSelector')
+    description='Tradrack 1.0 (10 gates) · form tip')
 
 TRADRACK_ENCODER = TRADRACK.derive(
     'tradrack_encoder',
@@ -476,7 +481,7 @@ TRADRACK_ENCODER = TRADRACK.derive(
         'CHOICE_GATE_HOMING_ENDSTOP_SHARED_EXIT': True,
     },
     filament_layout={'mmu_shared_exit': 10.0, 'mmu_encoder': 41.0},
-    description='Tradrack 1.0 + Binky encoder, shared-exit homing')
+    description='Tradrack 1.0 (10 gates) · encoder · form tip')
 
 # 3MS has no Bowden move: each gate feeds directly to the extruder-entry sensor. This
 # exercises MmuSensorManager's alias from that sensor to mmu_shared_exit, which lets the
@@ -489,7 +494,7 @@ THREE_MS = Profile(
         'BOARD_TYPE_MMB_2_0': True,
         'PIN_EXTRUDER_SENSOR': 'mcu:PA7',
     },
-    description='3MS 1.0 - no-Bowden Type B homing at the extruder sensor',
+    description='3MS 1.0 (4 gates) · form tip',
     # The console presents filament at -40 mm and 3MS parks 250 mm behind its
     # extruder-entry datum. Put that datum at +210 mm so preload/load can reach it
     # within gate_homing_max and unload returns to the exact presented position.
@@ -537,7 +542,7 @@ CHAMELEON = Profile(
           'BOARD_TYPE_MMB_2_0': True,
           'MMU_HAS_SENSOR_SHARED_EXIT': True,
           'PIN_SHARED_EXIT_SENSOR': '^unit0:PC7'},
-    description='3D Chameleon 1.0 - 4 gates, the only RotarySelector')
+    description='3D Chameleon 1.0 (4 gates) · form tip')
 
 # HTLF: the second RotarySelector, and the one whose gates run the other way. Gate 0's cam lobe
 # is the FARTHEST from home (AFC_HTLF.calculate_lobe_movement), so its CAD gate width is
@@ -552,7 +557,7 @@ HTLF = Profile(
           'MMU_TYPE_HTLF_1_0': True,
           'BOARD_TYPE_ERB_2': True,
           'MMU_HAS_SENSOR_SHARED_EXIT': True},
-    description='HTLF 1.0 - 4 gates, RotarySelector with descending cam positions')
+    description='HTLF 1.0 (4 gates) · form tip')
 
 # PicoMMU and MMX are the two shipped ServoSelector machines. Like Chameleon, neither
 # chooses a controller board or a gate-homing sensor on its own, so the harness supplies
@@ -563,7 +568,7 @@ PICO_MMU = Profile(
           'MMU_TYPE_PICO_MMU_1_0': True,
           'BOARD_TYPE_MMB_2_0': True,
           'MMU_HAS_SENSOR_SHARED_EXIT': True},
-    description='PicoMMU 1.0 - 4 gates, ServoSelector requiring calibration')
+    description='PicoMMU 1.0 (4 gates) · form tip')
 
 MMX = Profile(
     'mmx',
@@ -571,7 +576,7 @@ MMX = Profile(
           'MMU_TYPE_MMX_1_0': True,
           'BOARD_TYPE_MMB_2_0': True,
           'MMU_HAS_SENSOR_SHARED_EXIT': True},
-    description='MMX 1.0 - 4 gates, ServoSelector with vendor gate angles')
+    description='MMX 1.0 (4 gates) · form tip')
 
 # KMS with its ordinary defaults. OPTION_KMS_BUFFER is deliberately not set here: the
 # machine type implies it, and that default enables the four per-gate mmu_exit sensors.
@@ -583,7 +588,7 @@ KMS = Profile(
     syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
           'MMU_TYPE_KMS_1_0': True,
           'TOOLHEAD_TYPE_JABBERWOCKY': True},
-    description='KMS 1.0 defaults - 4 gates, exit sensors, Jabberwocky toolhead')
+    description='KMS 1.0 (4 gates) · encoder · buffer · form tip')
 
 # QIDI Box: fixed STM32F401xC controller, four hardware-current-controlled gear
 # drivers, shared hub endstop, tension feedback, and an extruder-entry sensor on
@@ -602,7 +607,7 @@ QIDI = Profile(
         'VAR_CUT_TIP_RETRACT_LENGTH': 20,
         'VAR_CUT_TIP_PUSHBACK_LENGTH': 12,
     },
-    description='QIDI Box 1.0 - Q1 Pro toolhead with cutter before the extruder',
+    description='QIDI Box 1.0 (4 gates) · NFC per-pair RC522 · buffer · cut tip before extruder',
     # Keep a compact simulated internal leg and ~750 mm hub-to-extruder leg.
     # Preload uses the production homing limit to find the shared hub sensor,
     # then retracts to park clear of the shared path.
@@ -644,7 +649,7 @@ QUATTROBOX_V2 = Profile(
         'MMU_HAS_TD1': True,
         'PARAM_TD1_BOWDEN_DEVICE': 'TD1-QB2',
     },
-    description='QuattroBox v2 on Chameleon X5 - heater, BME280s, PSF buffer, shared NFC + TD-1',
+    description='QuattroBox 2.0 (4 gates) · NFC shared PN532 · TD-1 bowden · encoder · analog buffer',
     # Preload parks 10 mm past the per-gate exit and gate parking is 30 mm before the hub, so
     # the hub needs the same clearance as BoxTurtle's. gate_endstop_to_encoder is 0: the
     # encoder sits at the hub.
@@ -670,13 +675,13 @@ QIDI_BLOBIFIER = QIDI.derive(
         'VAR_CUT_TIP_BLADE_POS': 37.5,
         'VAR_CUT_TIP_RETRACT_LENGTH': 35,
     },
-    description='QIDI Box 1.0 with a cutter in the extruder and Blobifier purging')
+    description='QIDI Box 1.0 (4 gates) · NFC per-pair RC522 · buffer · cut tip · Blobifier purge')
 
 EMU = Profile(
     'emu',
     syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
           'MMU_TYPE_EMU_1_0': True, 'MMU_HAS_HEATER': True},
-    description='EMU 1.0 - 5 gates, per-gate heaters, proportional (analog) buffer sensor')
+    description='EMU 1.0 (5 gates) · analog buffer · form tip')
 
 # The alternate EMU wiring: all five per-gate MCUs are EBB36/42 gen1 boards, with a
 # single five-pixel exit chain attached to gate 0's EBB.  Keep the LED map explicit:
@@ -691,7 +696,7 @@ EMU_EBB = EMU.derive(
         'PARAM_ENTRY_LEDS': '',
         'PARAM_EXIT_LEDS': 'neopixel:_unit0_gate0_leds (1-5)',
     },
-    description='EMU 1.0 - 5 EBB36/42 gen1 MCUs, per-gate heaters, exit LEDs on gate 0')
+    description='EMU 1.0 (5 gates) on EBB gen1 boards · analog buffer · form tip')
 
 # EMB-C is a single CAN MCU with up to five independently driven EMU gates.
 # Unlike SLB and EBB, it shares one MCU while retaining one five-pixel LED
@@ -702,7 +707,7 @@ EMU_EMB_C = EMU.derive(
         'MMU_HAS_PER_GATE_MCU': False,
         'BOARD_TYPE_EMB_C': True,
     },
-    description='EMU 1.0 - 2-5 lanes on one EMB-C CAN MCU with managed fans')
+    description='EMU 1.0 (5 gates) on one EMB-C board · analog buffer · form tip')
 
 # BoxTurtle plus an encoder, homing to it instead of to the gate switch. KMS also ships an
 # encoder, but its exit sensors win the default homing choice, so _home_to_gate's encoder branch
@@ -723,7 +728,7 @@ ENCODER = BOXTURTLE_TEST.derive(
         'PIN_ENCODER': 'unit0:PA6',
         'CHOICE_GATE_HOMING_ENDSTOP_ENCODER': True,
     },
-    description='BoxTurtle + encoder, gate_homing_endstop=encoder')
+    description='BoxTurtle 1.0 (4 gates) · encoder · buffer · form tip')
 
 # BoxTurtle + an analog wheel sensor as the encoder (MmuAnalogCounter): analog_pin instead of
 # encoder_pin. Homing keeps the base fixture's per-gate exit sensors, since an analog encoder
@@ -968,7 +973,7 @@ ERCF_VVD = Profile(
         # Gate:                        #0 #1 #2 #3 #4 #5 #6 #7 #8  #9  #10 #11 #12
         'default_endless_spool_groups': '0, 1, 2, 3, 4, 5, 6, 6, 6, 3,  7,  8,  8',
     },
-    description='ERCF 1.1sb (9 gates) + ViViD 1.0 (4 gates) - the only multi-unit profile')
+    description='ERCF 1.1sb (9 gates) + ViViD 1.0 (4 gates) · NFC · TD-1 · cut tip')
 
 # Synthetic variant for tests that specifically need unit-scoped sync-feedback state on BOTH
 # sides of a unit hand-off. Keep it out of the default console profile: the real ERCF unit0
@@ -1086,7 +1091,7 @@ ERCF_QUATTROBOX = Profile(
         }),
     ],
     filament_layout={'mmu_shared_exit': 150.0},
-    description='ERCF (8 gates) + QuattroBox v2 (4 gates), shared buffer, separate encoders, per-gate exits on QuattroBox only')
+    description='ERCF 1.1 (8 gates) + QuattroBox 2.0 (4 gates) · encoder · analog buffer · cut tip')
 
 
 # Two BoxTurtles (4 gates each, virtual selectors) and an ERCF (8 gates, servo selector with an
@@ -1130,7 +1135,7 @@ BOXTURTLE2_ERCF = Profile(
         }),
     ],
     filament_layout={'mmu_shared_exit': 150.0},
-    description='2 x BoxTurtle 1.0 (4 gates each, VirtualSelector) + ERCF 1.1sb (8 gates, encoder)')
+    description='2x BoxTurtle 1.0 (4 gates each) + ERCF 1.1sb (8 gates) · encoder · buffer · cut tip')
 
 
 # A single ERCF whose only cutter is at the MMU: no tip is formed or cut at the toolhead, and
@@ -1160,7 +1165,7 @@ ERCF_MMU_CUTTER = Profile(
         'PIN_SERVO_CUTTER_SERVO': 'PG15',
         'VAR_SEQUENCE_USER_POST_UNLOAD_EXTENSION': 'SERVO_CUTTER_ACTION',
     },
-    description='ERCF 1.1sb (8 gates, encoder) with a servo cutter at the MMU and no tip forming')
+    description='ERCF 1.1sb (8 gates) · encoder · cut tip at MMU')
 
 TRADRACK_MAX_GATES = TRADRACK.derive(
     'tradrack_max_gates',

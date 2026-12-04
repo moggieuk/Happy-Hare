@@ -1690,6 +1690,12 @@ class TestProfilePicker(unittest.TestCase):
         return console_mod.choose_startup_profile(
             self.profiles(), input_fn=lambda _prompt: next(answers))
 
+    def test_descriptions_fit_the_picker(self):
+        for profile in profiles.CONSOLE_PROFILES:
+            shown = profile.description + (' (default)' if profile.name == console_mod.DEFAULT_PROFILE else '')
+            with self.subTest(profile=profile.name):
+                self.assertLessEqual(len(shown), profiles.MAX_DESCRIPTION)
+
     def test_enter_chooses_the_default(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.choose(['']), 'ercf_vvd')
