@@ -3,12 +3,16 @@
 
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 from unittest.mock import Mock
 
 from test.hh.bootstrap import install
 install()
 
 from extras.mmu.unit.nfc import pn532_mcu_uart as uart
+from extras.mmu.unit.nfc import reader_factory
+from extras.mmu.unit.nfc.pn532_uart_driver import PN532UARTDriver
+from test.hh.nfc_fixtures import PN532UartChip, PN532_UART_ACK, pn532_frame
 
 
 class Reactor:
@@ -382,3 +386,206 @@ class TestMCUUARTTransport(unittest.TestCase):
         self.port.write(b'x')
         with self.assertRaisesRegex(IOError, 'timed out'):
             self.port.flush()
+
+
+class TestMCUUARTDriver(unittest.TestCase):
+    """Real factory, transport, HSU parser and PN532 commands over a fake MCU.
+
+    Confirmations and RX arrive on separate reactor turns. A deliberately slow
+    bridge can therefore exercise behavior a synchronous fake serial port hides.
+    """
+
+    def setUp(self):
+        self.printer = Printer()
+        self.reactor = self.printer.reactor
+        self.mcu = self.printer.mcus['mcu rfid'] = mcu()
+        self.driver = self.build()
+        self.port = self.driver._uart_transport
+        self.port._build_config()
+        self.chip = PN532UartChip('04851FAF732681')
+        self.writes = []
+        self.tx = bytearray()
+        self.epoch = self.sequence = 0
+        self.confirm_delay = .001
+        self.clear_status = 0
+        self.silent_scan = False
+        self.drop_confirmations = False
+        self.mcu.lookup_command.return_value.send.side_effect = self.send
+
+    def build(self, name='unit0_nfc0', **options):
+        cfg = config(self.printer, name, **options)
+        driver = reader_factory.create_reader(
+            cfg, {}, 'pn532', 0, interface='uart',
+            sleep_fn=lambda seconds: self.reactor.advance(seconds), crc_delay=0.)
+        driver._now = self.reactor.monotonic
+        return driver
+
+    def later(self, delay, callback):
+        def run(eventtime):
+            callback()
+            return self.reactor.NEVER
+        self.reactor.register_timer(run, self.reactor.now + delay)
+
+    def send(self, values):
+        oid, sequence, operation, data = values
+        status = self.clear_status if operation == uart.CLEAR_RX else 0
+        if not self.drop_confirmations:
+            self.later(self.confirm_delay, lambda: self.port._handle_result(
+                {'sequence': sequence, 'status': status}))
+        if operation == uart.CLEAR_RX:
+            self.epoch, self.sequence = sequence, 0
+            return
+        data = bytes(data)
+        self.writes.append(data)
+        if data == PN532_UART_ACK:
+            self.chip.aborts += 1
+            return
+        self.tx.extend(data)
+        start = self.tx.find(b'\x00\x00\xff')
+        if start < 0 or len(self.tx) < start + 5:
+            return
+        length = self.tx[start + 3] + 7
+        if len(self.tx) < start + length:
+            return
+        frame = bytes(self.tx[start:start + length])
+        prefix = bytes(self.tx[:start])
+        del self.tx[:start + length]
+        command = frame[6]
+        # Reproduce the bridge's observed pre-SAM requirement rather than
+        # accepting a driver which forgets the wake prefix or splits its write.
+        if command in (0x02, 0x14) and command not in self.chip.commands:
+            if prefix != self.driver._WAKE_PREAMBLE:
+                return
+        self.chip.commands.append(command)
+        if command == 0x4A and self.silent_scan:
+            return
+        if command == 0x40:
+            page = frame[9]
+            reply = pn532_frame(0x41, [0] + list(range(page * 4, page * 4 + 16)))
+        else:
+            reply = self.chip._reply_for(command)
+        if reply is not None:
+            combined = PN532_UART_ACK + reply
+            # Deliberately split within the ACK, not just between complete frames.
+            for i, fragment in enumerate((combined[:3], combined[3:])):
+                params = dict(epoch=self.epoch, sequence=self.sequence,
+                              status=0, data=fragment)
+                self.sequence += 1
+                self.later(.003 + i * .002,
+                           lambda params=params: self.port._handle_rx(params))
+
+    def test_live_gain_query_sends_only_read_register_over_mcu_transport(self):
+        with mock.patch.object(self.chip, '_reply_for',
+                               return_value=pn532_frame(0x07, [0x59])):
+            self.assertEqual(self.driver.get_rx_gain(), (0x59, 38))
+        self.assertEqual(self.chip.commands, [0x06])
+        self.assertEqual(len(self.writes), 1)
+        self.assertEqual(self.writes[0], b'\x00\x00\xff\x04\xfc\xd4\x06\x63\x16\xad\x00')
+
+    def test_factory_configures_without_opening_and_uses_same_pn532_driver(self):
+        self.assertIsInstance(self.driver, PN532UARTDriver)
+        self.assertIsNone(self.driver._serial)
+        self.assertFalse(self.writes)
+        self.mcu.create_oid.assert_called_once()
+
+    def test_source_conflicts_and_fixed_baud_rejected(self):
+        for options, message in (({'serial': '/dev/test'}, 'mutually exclusive'),
+                                 ({'baud': 9600}, '115200'),
+                                 ({'uart_mcu': ''}, 'must name an MCU'),
+                                 ({'uart_channel': None}, 'must be specified'),
+                                 ({'uart_channel': 4}, 'out of range')):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, message):
+                self.build('invalid', **options)
+
+    def test_channel_without_mcu_is_rejected(self):
+        cfg = config(self.printer, serial='/dev/test')
+        cfg.get.side_effect = lambda key, default=None: (
+            {'serial': '/dev/test', 'uart_channel': 0}.get(key, default))
+        with self.assertRaisesRegex(ValueError, 'uart_channel requires uart_mcu'):
+            reader_factory.create_reader(cfg, {}, 'pn532', 0, interface='uart')
+
+    def test_init_combines_wake_and_command_then_reads_firmware_and_uid(self):
+        self.driver.init()
+        self.assertEqual(self.chip.commands[:2], [0x02, 0x14])
+        for write in self.writes[:2]:
+            self.assertTrue(write.startswith(self.driver._WAKE_PREAMBLE))
+        self.assertTrue(self.driver.is_alive())
+        target = self.driver.read_target()
+        self.assertEqual(target['uid'], '04851FAF732681')
+
+    def test_slow_confirmation_does_not_consume_pn532_ack_timeout(self):
+        self.confirm_delay = .100
+        self.driver.init()
+        self.assertTrue(self.driver.is_alive())
+
+    def test_read_pages_reuses_existing_pn532_commands_and_releases_target(self):
+        self.driver.init()
+        self.assertIsNotNone(self.driver.read_target())
+        raw = self.driver.ntag_read_user_memory(start_page=4, end_page=15)
+        self.assertEqual(raw, bytearray(range(16, 64)))
+        self.assertEqual(self.chip.commands.count(0x40), 3)
+        self.assertIsNone(self.driver.current_target)
+        self.assertEqual(self.chip.commands[-1], 0x52)
+
+    def test_probe_start_and_poll_do_not_wait_for_mcu(self):
+        start = self.reactor.now
+        self.assertTrue(self.driver.probe_start())
+        self.assertIsNone(self.driver.probe_poll())
+        self.assertEqual(self.reactor.now, start)
+        self.reactor.advance(.020)
+        self.assertIsNone(self.driver.probe_poll())  # Complete ACK.
+        self.assertTrue(self.driver.probe_poll())   # Complete target response.
+        self.assertEqual(self.reactor.now, start + .020)
+
+    def test_no_card_is_false_without_faulting_transport(self):
+        self.chip.clear()
+        self.driver.probe_start()
+        self.reactor.advance(.020)
+        self.assertIsNone(self.driver.probe_poll())
+        self.assertFalse(self.driver.probe_poll())
+        self.assertFalse(self.driver._faulted)
+
+    def test_watchdog_cancel_does_not_sleep_and_next_scan_waits_for_cleanup(self):
+        self.silent_scan = True
+        self.driver.probe_start()
+        self.reactor.advance(2.010)
+        start = self.reactor.now
+        self.assertFalse(self.driver.probe_poll())
+        self.assertEqual(self.reactor.now, start)
+        self.assertIsNone(self.driver._probe_stage)
+        self.assertTrue(self.driver.probe_start())
+        self.silent_scan = False
+        self.reactor.advance(.030)
+        self.assertIsNone(self.driver.probe_poll())
+        self.assertTrue(self.driver.probe_poll())
+        self.assertEqual(self.chip.aborts, 1)
+
+    def test_failed_clear_is_fatal_and_never_sends_pn532_frame(self):
+        self.clear_status = 64
+        with self.assertRaisesRegex(RuntimeError, 'invalid request'):
+            self.driver.init()
+        self.assertFalse(self.writes)
+        self.assertTrue(self.driver._faulted)
+        self.assertIsNone(self.driver._serial)
+
+    def test_probe_receive_error_latches_driver_until_explicit_init(self):
+        self.driver.probe_start()
+        self.reactor.advance(.020)
+        self.port._handle_rx(dict(epoch=self.port._rx_epoch,
+                                  sequence=999, status=0, data=b'bad'))
+        self.assertFalse(self.driver.probe_poll())
+        self.assertTrue(self.driver._faulted)
+        count = len(self.writes)
+        self.assertFalse(self.driver.probe_start())
+        self.assertEqual(len(self.writes), count)
+        self.driver.init()
+        self.assertTrue(self.driver.is_alive())
+        self.mcu.create_oid.assert_called_once()
+
+    def test_clear_exception_is_not_swallowed_and_write_is_not_attempted(self):
+        self.driver._open()
+        self.port.reset_input_buffer = Mock(side_effect=IOError('clear failed'))
+        with self.assertRaisesRegex(RuntimeError, 'clear failed'):
+            self.driver._send([0x4A, 1, 0])
+        self.assertFalse(self.writes)
+        self.assertTrue(self.driver._faulted)

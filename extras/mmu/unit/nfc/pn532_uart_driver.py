@@ -4,8 +4,7 @@
 # Copyright (C) 2022-2026  moggieuk#6538 (discord)
 #                          moggieuk@hotmail.com
 #
-# Goal: Drive a PN532 over a host serial port - the one reader transport that is
-#       not mediated by an MCU
+# Goal: Drive a PN532 over a host serial port or an MCU UART byte bridge
 #
 # (\_/)
 # ( *,*)
@@ -45,20 +44,17 @@
 #   3. The stream needs resync. The chip emits leading 0x00 padding, and an
 #      abandoned exchange leaves a whole late frame in the buffer.
 #
-# NOT MCU-mediated
-# ────────────────
-# Every other reader transport in Happy Hare goes through Klipper's bus.py and is
-# therefore driven by the MCU. This one is not: it opens a host serial port inside
-# the klippy process, because Klipper has no generic host-accessible UART
-# primitive for arbitrary devices. The precedent is mainline Klipper's
-# extras/palette2.py, the only other host-I/O extras module: a non-blocking port
-# (timeout=0) polled from reactor timers.
+# Byte transport
+# ──────────────
+# The default opens a host serial port (timeout=0), as in Klipper's palette2.py.
+# An optional MCU transport instead consumes RX-push data from its local cache;
+# it owns bridge commands, confirmations and clear barriers. Both feed the same
+# HSU framer and PN532 protocol. Neither performs a blocking read.
 #
 # Consequences, all load-bearing:
 #   - The port must be non-blocking and every wait must yield via self._sleep
 #     (reactor.pause). A blocking read here stalls the printer, not just the poll.
-#   - Each reader needs its own tty, so HSU suits the shared-reader / low-gate
-#     case. Software I2C is the answer for a reader-per-gate build.
+#   - Each reader needs its own tty or MCU UART channel.
 #   - pyserial is imported lazily, inside _open(). It is not a Happy Hare
 #     dependency (it IS in Klipper's own klippy-requirements.txt, so a real
 #     install has it) and it is absent from the test venv.
@@ -68,6 +64,7 @@ from .pn532_driver import (
     _PN532Base,
     _MAX_RESPONSE_BYTES,
     PN532_ACK,
+    PN532_COMMAND_SAMCONFIGURATION,
     check_preambled_frame,
     _hex,
 )
@@ -273,6 +270,9 @@ class PN532UARTDriver(_PN532Base):
     serial_factory : callable or None
         Test seam: callable(port, baud) returning a pyserial-like object. When
         None (production) the port is opened with pyserial in _open().
+    uart_transport : MCUUARTTransport or None
+        Configured MCU byte transport. Resources exist at config time; its
+        serial handle is opened during init, like a host serial port.
     """
 
     # Bound the "discard a frame that isn't the one I want and keep looking" path
@@ -297,11 +297,14 @@ class PN532UARTDriver(_PN532Base):
                  low_level_debug=False,
                  sleep_fn=None,
                  time_fn=None,
-                 serial_factory=None):
+                 serial_factory=None,
+                 uart_transport=None):
         self._port           = serial_port
         self._baud           = baud
         self._serial         = None
         self._serial_factory = serial_factory
+        self._uart_transport = uart_transport
+        self._wake_pending = False
         # Set when an I/O error takes the port down (adapter unplugged, USB reset).
         # Blocks reopening until init() runs, so a homing poll cannot hammer open()
         # every 20ms for the rest of the print - see _on_io_error().
@@ -353,9 +356,12 @@ class PN532UARTDriver(_PN532Base):
         # reported failures differently from production would be testing something
         # other than what ships.
         try:
-            self._serial = (self._serial_factory(self._port, self._baud)
-                            if self._serial_factory is not None
-                            else self._open_pyserial())
+            if self._uart_transport is not None:
+                self._serial = self._uart_transport.open()
+            else:
+                self._serial = (self._serial_factory(self._port, self._baud)
+                                if self._serial_factory is not None
+                                else self._open_pyserial())
         except Exception as e:
             self._serial = None
             raise RuntimeError(
@@ -402,8 +408,19 @@ class PN532UARTDriver(_PN532Base):
         # the ONLY thing that clears the latch, which is what makes MMU_RFID_INIT
         # the documented recovery step rather than a per-tick retry.
         self._faulted = False
+        if self._uart_transport is not None:
+            self.close()
+        self._wake_pending = False
         self._open()
-        return super(PN532UARTDriver, self).init()
+        try:
+            return super(PN532UARTDriver, self).init()
+        except RuntimeError:
+            # The common wake retry reports a generic wiring failure. Retain
+            # the underlying MCU error when the UART handle has faulted.
+            if self._uart_transport is not None and self._faulted:
+                raise RuntimeError('[%s pn532/uart] %s'
+                                   % (self._name, self._fault_reason))
+            raise
 
     def close(self):
         """Close the port so a later init() can reopen it. Safe to call twice."""
@@ -418,14 +435,19 @@ class PN532UARTDriver(_PN532Base):
                 logger.info("[%s %s] close: close failed: %s",
                             self._name, self._transport_name, e)
 
-    def _flush_input(self):
+    def _flush_input(self, quiet_time=0.):
         """Drop both buffered layers: our accumulator and the OS receive buffer."""
         self._framer.reset()
         if self._serial is None:
             return
         try:
-            self._serial.reset_input_buffer()
+            if self._uart_transport is not None:
+                self._serial.reset_input_buffer(quiet_time=quiet_time)
+            else:
+                self._serial.reset_input_buffer()
         except Exception as e:
+            if self._uart_transport is not None:
+                self._on_io_error('clear RX', e)
             if self._debug >= 4:
                 logger.info("[%s %s] _flush_input: failed: %s",
                             self._name, self._transport_name, e)
@@ -491,6 +513,13 @@ class PN532UARTDriver(_PN532Base):
         # is already in the OS buffer, which is why this flush has no I2C analogue.
         self._open()
         self._flush_input()
+        if self._uart_transport is not None and (
+                self._wake_pending
+                or cmd_and_params[0] == PN532_COMMAND_SAMCONFIGURATION):
+            # On the tested bridge, pre-SAM commands need the wake burst and
+            # frame in the same UART write. Leave host-serial wake timing alone.
+            frame = self._WAKE_PREAMBLE + frame
+            self._wake_pending = False
         self._write(frame)
 
     def _await(self, match_fn, timeout, poll_interval, what):
@@ -541,6 +570,13 @@ class PN532UARTDriver(_PN532Base):
 
     def _read_ack(self, timeout=1.0, poll_interval=0.005):
         """Wait for the ACK frame that follows a command write."""
+        if self._uart_transport is not None:
+            # Blocking PN532 exchanges may yield while transport writes finish.
+            # The presence probe uses _probe_fetch_ack(), never this method.
+            try:
+                self._uart_transport.flush()
+            except (OSError, IOError) as e:
+                self._on_io_error('write confirmation', e)
         def match(kind, frame):
             if kind == FRAME_ACK:
                 return True
@@ -641,6 +677,18 @@ class PN532UARTDriver(_PN532Base):
         optimization, not the guarantee.
         """
         self._probe_stage = None
+        if self._uart_transport is not None:
+            # Queue cancel -> quiet interval -> clear. A watchdog may call this
+            # from a homing tick: do not wait for MCU confirmation or sleep.
+            try:
+                self._probe_send_abort()
+                self._flush_input(quiet_time=self._ABORT_MAX_TIME)
+            except Exception as e:
+                if self._debug >= 4:
+                    logger.info('[%s %s] _probe_abort: %s',
+                                self._name, self._transport_name, e)
+            self._framer.reset()
+            return
         try:
             self._probe_send_abort()
         except Exception as e:
@@ -683,6 +731,9 @@ class PN532UARTDriver(_PN532Base):
     def _transport_wake_preamble(self):
         """Send the HSU 0x55 resync burst before a GetFirmwareVersion attempt."""
         self._open()
+        if self._uart_transport is not None:
+            self._wake_pending = True
+            return
         if self._debug >= 4:
             logger.info("[%s %s] _transport_wake_preamble: TX %s",
                         self._name, self._transport_name,

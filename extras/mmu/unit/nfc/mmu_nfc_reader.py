@@ -83,7 +83,7 @@
 #
 # PN532 over HSU/UART - pn532 + interface: uart
 # ─────────────────────────────────────────────
-# HSU is the PN532's UART mode, reached over a USB-serial adapter on the host:
+# HSU is the PN532's UART mode, reached over a host adapter or MCU UART bridge:
 #
 # [mmu_nfc_reader gate0]
 #   reader_type: pn532
@@ -96,18 +96,40 @@
 # A0/A1). Wire adapter TX->PN532 RX, RX->TX, plus GND and 3V3/5V per your board.
 #
 # Notes:
-#   - This is the ONE transport that does not go through the MCU. The klippy process
-#     opens the serial port itself, so the reader plugs into the host (Pi), not into
-#     an MMU/toolhead board. Everything else here is driven over I2C/SPI by an MCU.
+#   - With serial, klippy opens the host device itself. With uart_mcu (below),
+#     the MCU forwards bytes over its existing CAN or native USB connection.
 #   - Use the /dev/serial/by-id/ path. /dev/ttyUSB0 is not stable across reboots or
 #     replugs, and swapping with another adapter is a confusing failure.
 #   - One reader per port, exclusively - two readers on one tty would interleave
-#     frames on a single stream. So UART suits ONE shared reader, or a small number
-#     of gates with an adapter each; software I2C (below) is the answer for a
-#     reader-per-gate build.
+#     frames on a single stream. Each host reader needs its own serial adapter;
+#     an MCU bridge provides independent UART channels instead.
 #   - A missing or unplugged adapter does not stop klippy from starting: the port
 #     opens during reader init, and the reader is simply reported not alive. Replug
 #     and run MMU_RFID_INIT to recover.
+#
+# PN532 on an RFID-UART-HUB MCU bridge
+# ----------------------------------
+# Define [mcu rfid] in your printer configuration, using canbus_uuid plus
+# canbus_interface, or serial for the HUB's native USB connection. It needs the
+# PN532 UART bridge protocol-1 firmware with RX push and 40-byte fragments:
+# https://github.com/jacksky6/klipper/tree/pn532-uart-bridge
+# Ordinary Klipper MCU firmware does not provide these UART bridge commands.
+#
+# [mmu_nfc_reader gate0]
+#   reader_type: pn532
+#   interface: uart
+#   uart_mcu: rfid
+#   uart_channel: 0                 # connector 1; connectors 1..4 use channels 0..3
+#
+# serial and uart_mcu are mutually exclusive. MCU UART is fixed at 115200 baud.
+# Each (MCU, channel) belongs to one reader object, even across MMU units. For a
+# shared/paired reader, reference that reader's name in nfc_reader/nfc_readers;
+# do not define its port twice. Different HUBs can reuse the same channel number.
+# No [pn532_uart ...] or [pn532_uart_test] sections/plugins are needed by HH.
+# Remove diagnostic definitions using these ports before enabling HH readers.
+# All NFC scheduling, gain selection and card parsing use the existing HH paths.
+# UART errors take the reader offline until MMU_RFID_INIT; loss of the HUB MCU
+# itself still follows Klipper's normal MCU shutdown behavior.
 #
 # Software (bit-banged) I2C - pn532/pn7160
 # ────────────────────────────────────────
