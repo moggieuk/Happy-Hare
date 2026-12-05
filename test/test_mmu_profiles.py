@@ -380,6 +380,26 @@ class TestEveryBootableProfile(unittest.TestCase):
         self.assertEqual(hh.mmu.filament_pos, FILAMENT_POS_UNLOADED)
         self.assertEqual(hh.errors, [])
 
+    def test_night_owl_recovery_leaves_a_forward_preload_park_unloaded(self):
+        hh = session('night_owl', virtual_nfc=True)
+        self.addCleanup(hh.close)
+        hh.boot()
+        hh.mmu.select_gate(0)
+
+        from extras.mmu.mmu_constants import FILAMENT_POS_IN_BOWDEN, FILAMENT_POS_UNKNOWN
+
+        # A preload parks past the exit sensor, an unload well short of it: the sensor is
+        # covered either way, so only the last known state tells a preload from a part load
+        hh.place_filament(0, position=hh.preload_park(0))
+        hh.mmu.set_filament_pos_state(FILAMENT_POS_UNLOADED, silent=True)
+        hh.mmu.recover_filament_pos(can_heat=False, silent=True)
+        self.assertEqual(hh.mmu.filament_pos, FILAMENT_POS_UNLOADED)
+
+        hh.mmu.set_filament_pos_state(FILAMENT_POS_UNKNOWN, silent=True)
+        hh.mmu.recover_filament_pos(can_heat=False, silent=True)
+        self.assertEqual(hh.mmu.filament_pos, FILAMENT_POS_IN_BOWDEN)
+        self.assertEqual(hh.errors, [])
+
     def test_no_bowden_mode_rejects_non_extruder_gate_endstop(self):
         hh = self._check('3ms')
         unit = hh.mmu.mmu_unit(0)
