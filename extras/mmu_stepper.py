@@ -616,7 +616,13 @@ class MmuStepper(ExtruderStepper):
         self.trapq = self.manual_trapq
 
         # Create manual/cartesian kinematics
-        self.rail.setup_itersolve('cartesian_stepper_alloc', b'x')
+        try:
+            self.rail.setup_itersolve('cartesian_stepper_alloc', b'x')
+        except TypeError as exc:
+            # Klipper f7e0207 replaced the axis byte with XYZ coefficients.
+            if 'expects 3 arguments, got 1' not in str(exc):
+                raise
+            self.rail.setup_itersolve('cartesian_stepper_alloc', 1., 0., 0.)
         self.rail.set_trapq(self.trapq)
         self.sk_manual = self.stepper.get_stepper_kinematics()
 
