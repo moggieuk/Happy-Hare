@@ -661,6 +661,15 @@ for _gate in [""] + ["_%d" % _n for _n in range(12)]:
             "PIN_NFC_READER_%s%s" % (_line, _gate)
 del _gate, _line
 
+# Bool symbols replaced by a choice: old name -> (member_when_y, member_when_n).
+# Preserves both explicit y and explicit n from saved .mmu_config files.
+HH_BOOL_TO_CHOICE = {
+    "OPTION_QIDI_BOX_BUFFER": (
+        "CHOICE_QIDI_BOX_HUB_BUFFER",
+        "CHOICE_QIDI_BOX_HUB_MOTION_SENSOR",
+    ),
+}
+
 # v4.1 - hardware i2c buses are offered by the board files. A bus
 # the environment sensor used to list itself becomes its custom bus name, so a
 # saved selection renders the same (old member -> (prefix, bus name)).
@@ -1531,6 +1540,26 @@ class Kconfig(object):
         """
         for (old_name, raw), was_default in zip(self.missing_syms,
                                                 self._missing_sym_defaults):
+            bool_choice = HH_BOOL_TO_CHOICE.get(old_name)
+            if bool_choice:
+                if was_default and filter_defaults:
+                    continue
+                target_name = bool_choice[0] if raw in ("y", "1") else bool_choice[1]
+                target_sym = self.syms.get(target_name)
+                if (
+                    not target_sym
+                    or not target_sym.nodes
+                    or target_sym.choice is None
+                    or target_sym.choice._was_set
+                ):
+                    continue
+                if target_sym.set_value(2):
+                    target_sym._was_set = True
+                    target_sym._was_default = False
+                    target_sym.choice._was_set = True
+                    target_sym.choice._was_default = False
+                continue
+
             new_name = HH_RENAMED_SYMBOLS.get(old_name)
             if not new_name:
                 continue
