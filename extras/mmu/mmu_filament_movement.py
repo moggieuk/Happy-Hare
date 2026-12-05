@@ -4001,6 +4001,19 @@ class MmuFilamentMovement:
         elif gs and u.p.gate_parking_distance >= 0:
             self.set_filament_pos_state(FILAMENT_POS_UNLOADED, silent=silent)
 
+        # Left by a preload that parks forward of the gate sensor. The sensor alone can't tell that from
+        # filament further along, so this needs the last known state and every other sensor to agree
+        elif (
+            gs and not strict and self.filament_pos == FILAMENT_POS_UNLOADED
+            and (u.p.gate_preload_endstop or u.p.gate_homing_endstop) == u.p.gate_homing_endstop
+            and u.p.gate_preload_parking_distance >= 0
+            and not any(
+                state for name, state in self.sensor_manager.get_all_sensors_for_gate(self.gate_selected).items()
+                if name != u.p.gate_homing_endstop
+            )
+        ):
+            self.set_filament_pos_state(FILAMENT_POS_UNLOADED, silent=silent)
+
         # Somewhere in bowden
         elif gs or filament_detected:
             self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN, silent=silent) # Prevents fast bowden unload move
