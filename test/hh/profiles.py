@@ -660,7 +660,7 @@ QIDI = Profile(
     })
 
 # QIDI Box on a QIDI Plus4, with the Plus4 toolhead preset left at its defaults: the
-# extruder-entry sensor is the hall-effect filament width sensor on the printer's main MCU
+# extruder-entry sensor is the hall-effect filament width sensor on the toolhead MCU
 # (MmuHallEndstop over two ADC pins, driven by the harness from filament position), the
 # cutter blade sits before the extruder gears, and the Plus4 hub's filament motion sensor
 # on PB0 is the encoder (no buffer).

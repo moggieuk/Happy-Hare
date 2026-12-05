@@ -5,9 +5,10 @@ config TOOLHEAD_TYPE_QIDI_PLUS4
   imply MMU_HAS_TOOLHEAD_CUTTER
 
 # The Plus4 has no extruder switch: its extruder sensor is a hall-effect filament
-# width sensor on two ADC pins of the main MCU (QIDI's stock printer.cfg reads it as
-# [hall_filament_width_sensor] adc1: PA2, adc2: PA3). Its cutter blade sits before
-# the extruder gears.
+# width sensor on two ADC pins of the toolhead MCU (QIDI's stock printer.cfg reads it
+# as [hall_filament_width_sensor] adc1: PA2, adc2: PA3, with the toolhead as the
+# default [mcu] and the mainboard as [mcu U_1]). Its cutter blade sits before the
+# extruder gears.
 #
 # Sources: the cutter motion is QIDI's stock box_macros.cfg (BOX_MOVE_TO_CUTTER,
 # BOX_DO_CUT). The extruder-to-nozzle and blade distances come from the community toolhead
@@ -32,6 +33,8 @@ if TOOLHEAD_TYPE_QIDI_PLUS4
   config PARAM_TOOLHEAD_RESIDUAL_FILAMENT
     default 2
 
+  # Stock QIDI pin names
+  # On FreeDi set these to Toolhead:PA2 / Toolhead:PA3
   config PIN_HALL_ADC1
     default "PA2"
   config PIN_HALL_ADC2
