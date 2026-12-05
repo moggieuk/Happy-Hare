@@ -721,6 +721,12 @@ class TestReadonlyGetFilaments(MoonrakerTestCase):
         self.assertEqual(attrs['vendor'], 'Polymaker')
         self.assertEqual(attrs['temp'], 240)
 
+    def test_unknown_spool_is_reported_not_sent_as_a_map(self):
+        self.hh.call_remote('spoolman_get_filaments', gate_ids=[(0, 99)], silent=True,
+                            refresh=True)
+        self.assertIsNone(self.last_gcode(), 'a spool Spoolman does not have has no map entry')
+        self.assertIn('SpoolId 99 not found', self.last_gcode('MMU_LOG'))
+
 
 class TestSpoolWeight(MoonrakerTestCase):
     """
