@@ -3193,7 +3193,7 @@ class TestTd1Simulation(unittest.TestCase):
         self.assertEqual(console.hh.errors, [])
 
     def test_a_gate_with_no_scanner_of_its_own_says_so(self):
-        console = self._console('--profile', 'td1_per_gate')
+        console = self._console('--profile', 'td1_advanced')
         self.assertIn('no TD-1 scanner serves gate 2', self._meta(console, '/td1 1.5 ffffff 2'))
 
 
