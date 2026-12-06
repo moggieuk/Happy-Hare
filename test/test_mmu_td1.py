@@ -417,6 +417,14 @@ class TestTd1Command(Td1Case):
         self.assertIn("scanned at 2026-09-19T00:00:00+00:00", message)
         self.assertNotIn("{", message)
 
+    def test_read_reports_what_the_scanner_has_in_front_of_it(self):
+        """A manual scanner records nothing on the gate, so READ=1 has to say what it read."""
+        with patch.object(self.mmu, "log_always") as report:
+            self.hh.run_gcode("MMU_TD1 GATE=0 READ=1")
+        message = "\n".join(c.args[0] for c in report.call_args_list)
+        self.assertIn("mode=manual, td=None, td-color=None", message)
+        self.assertIn("Read SERIAL_A: td=4.00, td-color=123456", message)
+
     def test_a_row_quotes_its_own_gate_not_the_device(self):
         """
         Four gates behind one bowden scanner must not all print the scanner's latest
@@ -676,8 +684,8 @@ class TestTd1CommandSelection(Td1Case):
                 ("GATES=99", r"Invalid gate\(s\)"),
                 ("REGISTER=1", "exactly one explicit GATE"),
                 ("GATES=0,1 REGISTER=1", "exactly one explicit GATE"),
-                ("GATE=0 SERIAL=A", "only one of SHARED"),
-                ("SHARED=1 GATE=0", "only one of SHARED"),
+                ("GATE=0 SERIAL=A", "only one of OFFPATH"),
+                ("OFFPATH=1 GATE=0", "only one of OFFPATH"),
                 ("REGISTER=1 INIT=1", "only one operation"),
                 ("SERIAL=UNKNOWN", "Unknown TD-1 device"),
                 ("ENABLE=0", "Select a gate or device")):
@@ -1539,7 +1547,10 @@ class TestTd1OffPathStaging(Td1OffPathCase):
         self.present()
         self.assertEqual(self.mmu.gate_td, [None] * 4)
         self.assertEqual(self.mmu.pending_measurement["td"], 4.)
-        self.assertEqual(self.mmu.get_status(0)["pending_td"], 4.)
+        status = self.mmu.get_status(0)
+        self.assertEqual(status["pending_td1"], {k: self.mmu.pending_measurement[k] for k in ("td", "color", "scan_time")})
+        self.assertEqual(status["pending_td1"]["color"], "123456")
+        self.assertNotIn("pending_td", status)
 
     def test_preload_applies_it_together_with_the_spool(self):
         # Assigning identity clears measurements, so both must land in one call
@@ -1691,31 +1702,31 @@ class TestTd1CommandAlignment(Td1OffPathCase):
     MMU_TD1 addresses scanners the way MMU_NFC addresses readers.
 
     Same verbs for the same jobs, so what you learn on one command carries to the
-    other: SHARED/GATE/GATES/UNIT to address, ENABLE to switch off, READ to go and
+    other: OFFPATH (where MMU_NFC has SHARED)/GATE/GATES/UNIT to address, ENABLE to switch off, READ to go and
     look now, INIT / INIT_ALL to reset, DETAILS to say more.
     """
 
-    def test_shared_addresses_the_off_path_scanner(self):
+    def test_offpath_addresses_the_off_path_scanner(self):
         with patch.object(self.mmu, "log_always") as report:
-            self.hh.run_gcode("MMU_TD1 SHARED=1")
+            self.hh.run_gcode("MMU_TD1 OFFPATH=1")
         text = "\n".join(c.args[0] for c in report.call_args_list)
         self.assertIn("serial=BENCH", text)
         # It serves no gate on purpose, so it must read as the bench scanner it is
         # rather than as a gate reader that lost its gate
-        self.assertIn("shared:", text)
+        self.assertIn("offpath:", text)
         self.assertNotIn("gate ", text)
         self.assertNotIn("Not assigned to any gate", text)
 
-    def test_shared_enable_needs_no_serial(self):
-        self.hh.run_gcode("MMU_TD1 SHARED=1 ENABLE=0 QUIET=1")
+    def test_offpath_enable_needs_no_serial(self):
+        self.hh.run_gcode("MMU_TD1 OFFPATH=1 ENABLE=0 QUIET=1")
         self.assertEqual(self.hh.errors, [])
         self.assertFalse(self.bridge.devices["BENCH"].enabled)
 
-    def test_shared_on_a_unit_without_one_says_so(self):
+    def test_offpath_on_a_unit_without_one_says_so(self):
         with session(PROFILE) as hh:   # in-path scanners only
             hh.boot(calibrate=True)
             with self.assertRaisesRegex(Exception, "No off-path TD-1 scanner"):
-                hh.run_gcode("MMU_TD1 SHARED=1")
+                hh.run_gcode("MMU_TD1 OFFPATH=1")
 
     def test_read_polls_instead_of_using_the_cache(self):
         with patch.object(self.bridge, "refresh") as refresh:
@@ -2303,3 +2314,24 @@ class TestSimulatedScanner(unittest.TestCase):
         self.assertIsNotNone(hh.mmu.gate_td[0])
         self.assertRegex(hh.mmu.gate_td1_color[0], '^[0-9a-f]{6}$')
 
+    def test_a_manual_scanner_reads_the_loaded_filament_within_tolerance(self):
+        hh = session(profiles.get('td1_shared'))
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True, selected_gate=0)
+        hh.attach_moonraker()
+        hh.moonraker.td1.lens = hh.td1_lens
+        hh.place_filament(0)
+        hh.mmu.gate_maps.set_gate_status(0, 1)
+        hh.run_gcode('MMU_GATE_MAP GATE=0 COLOR=4080c0 QUIET=1')
+        hh.heat_extruder()
+        hh.run_gcode('MMU_LOAD')
+        hh.run_gcode('MMU_TD1 GATE=0 READ=1')
+        self.assertEqual(hh.errors, [])
+        device = hh.mmu.td1.devices[hh.mmu.mmu_unit(0).td1_manager.serial_for(0)]
+        measured = [int(device.color[i:i + 2], 16) for i in (0, 2, 4)]
+        self.assertNotEqual(measured, [0x40, 0x80, 0xc0])
+        for got, true in zip(measured, (0x40, 0x80, 0xc0)):
+            self.assertAlmostEqual(got, true, delta=true * 0.05 + 0.5)
+        self.assertIsNone(hh.mmu.gate_td[0])   # Manual: read, not recorded
+        hh.run_gcode('MMU_TD1 GATE=0 READ=1')
+        self.assertEqual([int(device.color[i:i + 2], 16) for i in (0, 2, 4)], measured)

@@ -885,7 +885,7 @@ class MmuController(MmuFilamentMovement):
             'pending_spool_id': self.pending_spool_id,
             'pending_spool_id_timeout': self.pending_spool_id_timeout, # When (reactor time) the pending is discarded, else None
             'pending_nfc_tag': self.pending_nfc_tag_status(),
-            'pending_td': self.pending_measurement['td'] if self.pending_measurement else None,
+            'pending_td1': self.pending_td1_status(),
             'tool_extrusion_multipliers': self.tool_extrusion_multipliers,
             'tool_speed_multipliers': self.tool_speed_multipliers,
             'action': self._get_action_string(),
@@ -2317,6 +2317,14 @@ class MmuController(MmuFilamentMovement):
             return None
         unit, deep_read = self.pending_tag_source
         return dict(uid=self.pending_tag[0], unit=unit, deep_read=deep_read)
+
+
+    def pending_td1_status(self):
+        """The reading an off-path TD-1 has staged, as status subscribers see it, else None."""
+        staged = self.pending_measurement
+        if staged is None:
+            return None
+        return dict(td=staged['td'], color=staged['color'], scan_time=staged['scan_time'])
 
 
     def _arm_pending_timer(self, armed=True):

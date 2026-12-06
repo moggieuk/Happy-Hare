@@ -1284,7 +1284,7 @@ class Session:
         Happy Hare has no position for a scanner, so the model picks one: a scanner
         several gates share is at the shared exit, a gate's own at its exit sensor.
         The color is the gate's own where that is a hex value, and the TD follows from
-        how light it is, so the same filament always measures the same.
+        how light it is. This is the truth; the scanner adds its own measurement error.
         """
         model = self.printer.harness_filament
         for manager in self.mmu.td1.managers():

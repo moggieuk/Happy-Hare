@@ -3175,7 +3175,7 @@ class TestTd1Simulation(unittest.TestCase):
         self.assertIn('MMU NFC readers:', message)
         self.assertIn('MMU TD-1 readers:', message)
         for head in ('shared:   enabled=1, active=1, alive=1,',
-                     'shared:   enabled=1, connected=1, mode=',
+                     'offpath:  enabled=1, connected=1, mode=',
                      'gate 12:  enabled=1, active=1, alive=1,',
                      'gate 12:  enabled=1, connected=1, mode='):
             self.assertIn(head, message)

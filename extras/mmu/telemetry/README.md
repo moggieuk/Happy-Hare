@@ -249,7 +249,7 @@ The bypass is gate and tool `-2`; its loads and unloads are extruder-only moves 
 - `printer.mmu.gate_td1_color`: the color last measured for each gate (`rrggbb`), blank when there is none.
   `printer.mmu.gate_td` is the TD measured with it.
 - `printer.mmu.td1`: Happy Hare's use of each gate's scanner: `enabled`, `auto`, `disabled`, or blank with no scanner.
-- `printer.mmu.pending_td`: the TD an off-path scanner measured, held for the gate loaded next, else `null`.
+- `printer.mmu.pending_td1`: the reading an off-path scanner took, held for the gate loaded next: `td`, `color` (`rrggbb`) and `scan_time`, else `null`.
 
 ### Shared NFC reader
 
