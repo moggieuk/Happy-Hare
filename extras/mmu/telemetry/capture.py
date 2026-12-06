@@ -235,7 +235,7 @@ class ReplayState:
                      pending_spool_id=mmu.pending_spool_id, pending_spool_id_timeout=mmu.pending_spool_id_timeout,
                      pending_nfc_tag=mmu.pending_nfc_tag_status(), bypass_filament=plain(dict(mmu.bypass_filament)),
                      td1=mmu.td1.get_status()['td1'],
-                     pending_td=plain(mmu.pending_measurement['td']) if mmu.pending_measurement else None,
+                     pending_td1=plain(mmu.pending_td1_status()),
                      sync_mode=drive.get_sync_mode(), gate_status=list(mmu.gate_status), gate_color=[c[:6] for c in colors],
                      gate_color_alpha=[c[6:8] for c in colors],
                      **{name: plain(getattr(mmu, name)) for name in self.GATE_FLOAT_ATTRIBUTES},

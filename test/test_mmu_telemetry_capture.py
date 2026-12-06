@@ -337,7 +337,7 @@ class TestTelemetryCapture(unittest.TestCase):
         self.assertEqual({name: (unit['td1_device'], unit['td1_devices']) for name, unit in state['mmu_machine']['units'].items()},
                          {unit.name: (unit.td1_device or None, unit.td1_devices or None) for unit in mmu.mmu_machine.units})
         self.assertEqual(state['mmu']['td1'], mmu.td1.get_status()['td1'])
-        self.assertIsNone(state['mmu']['pending_td'])
+        self.assertIsNone(state['mmu']['pending_td1'])
         mmu.mmu_unit(0).td1_manager.apply(0, dict(td=4., color='123456', scan_time='2026-09-19T00:00:00Z'))
         delta = capture.read()['records'][1]
         self.assertEqual(delta['event'], 'state_delta')
