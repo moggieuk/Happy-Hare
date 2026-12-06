@@ -116,6 +116,15 @@ class TestConsoleHosting(unittest.TestCase):
         for gate in held:
             self.assertEqual(db.spools[mmu.gate_spool_id[gate]]['filament']['color_hex'].lower(), mmu.gate_color[gate])
 
+    def test_the_library_always_has_the_white_and_black_spools(self):
+        for profile in ('boxturtle', 'encoder'):
+            with contextlib.redirect_stdout(self.out), mock.patch.object(self.console, 'clear_log'):
+                self.bridge.rpc_sim_console_restart(None, {'profile': profile})
+            db = self.console.hh.moonraker.db
+            self.assertEqual([db.spools[sid]['filament']['color_hex'] for sid in range(1, 5)],
+                             ['FFFFFF', 'FFFFFF20', '000000', '00000080'], profile)
+            self.assertFalse(any(db.spools[sid].get('archived') for sid in range(1, 5)))
+
     def test_setup_survives_a_gate_losing_its_spool(self):
         with contextlib.redirect_stdout(self.out):
             self.bridge.rpc_sim_console_restart(None, {'profile': 'boxturtle2_ercf'})
