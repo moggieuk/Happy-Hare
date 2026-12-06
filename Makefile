@@ -447,7 +447,7 @@ $(KLIPPER_CONFIG_HOME)/$(PRINTER_CONFIG_FILE): $(OUT)/$$(@F) | $(HH_BACKUP_DIR)/
 endif
 
 # Install Happy-Hare *.cfg files
-$(KLIPPER_CONFIG_HOME)/mmu/%.cfg: $(OUT)/mmu/%.cfg | $(HH_BACKUP_DIR)/mmu$(backup_ext) 
+$(KLIPPER_CONFIG_HOME)/mmu/%.cfg: $(OUT)/mmu/%.cfg | $(HH_BACKUP_DIR)/mmu$(backup_ext)
 	$(Q)$(call install,$<,$@)
 	$(Q)$(eval restart_klipper = 1)
 

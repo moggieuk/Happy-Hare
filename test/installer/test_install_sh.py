@@ -102,6 +102,63 @@ class TestInstallSh(unittest.TestCase):
         for name in extra_names:
             self.write(directory / name, name + "\n")
 
+    def make_multi_unit_backup(self, path):
+        files = {
+            '.mmu_config': 'CONFIG_MULTI_UNIT=y\nCONFIG_MMU_UNITS="alpha,beta"\n',
+            '.mmu_config_alpha': 'CONFIG_UNIT_NAME="alpha"\n',
+            '.mmu_config_beta': 'CONFIG_UNIT_NAME="beta"\n',
+            'base/mmu_hardware_alpha.cfg': '[mcu alpha]\n',
+            'base/mmu_hardware_beta.cfg': '[mcu beta]\n',
+            'base/mmu_parameters_alpha.cfg': 'alpha parameters\n',
+            'base/mmu_parameters_beta.cfg': 'beta parameters\n',
+            'mmu_vars.cfg': 'persistent variables\n',
+        }
+        for name, content in files.items():
+            self.write(path / name, content)
+        return files
+
+    def recover_config(self, home, option, stdin=''):
+        repo = self.root / 'recovered-repo'
+        repo.mkdir(exist_ok=True)
+        result = self.run_shell('CONFIG_KLIPPER_CONFIG_HOME={}\nSCRIPT_DIR={}\nTESTDIR=\n{}'.format(
+            shlex.quote(str(home)), shlex.quote(str(repo)), option), stdin=stdin)
+        return repo, result
+
+    def test_multi_unit_restore_both_options_and_locations(self):
+        for location in ('legacy', 'new'):
+            for option in ('recover_last_config', 'recover_previous_config'):
+                with self.subTest(location=location, option=option):
+                    home = self.root / (location + option)
+                    base = home if location == 'legacy' else home / 'HH-backups'
+                    backup = base / 'mmu.old-20260101-010203'
+                    files = self.make_multi_unit_backup(backup)
+                    repo, _ = self.recover_config(home, option, '1\n')
+                    for name, content in files.items():
+                        self.assertEqual((home / 'mmu' / name).read_text(), content)
+                        self.assertEqual((backup / name).read_text(), content)
+                        if name.startswith('.mmu_config'):
+                            self.assertEqual((repo / name).read_text(), content)
+
+    def test_multi_unit_backup_and_restore_preserves_replaced_config(self):
+        home = self.root / 'config'
+        files = self.make_multi_unit_backup(home / 'mmu')
+        recipe = self.write(self.root / 'backup.mk',
+            'include {}\nprobe:\n\t$(call backup,$(KLIPPER_CONFIG_HOME)/mmu)\n'.format(MAKEFILE))
+        subprocess.run(['make', '-f', str(recipe), 'probe',
+            'KCONFIG_CONFIG=' + str(self.root / 'missing'),
+            'CONFIG_KLIPPER_CONFIG_HOME=' + str(home)], cwd=REPO_ROOT,
+            text=True, capture_output=True, check=True)
+        backup, = (home / 'HH-backups').glob('mmu.old-*')
+        for name, content in files.items():
+            self.assertEqual((backup / name).read_text(), content)
+        self.write(home / 'mmu' / 'base/mmu_parameters_beta.cfg', 'edited beta')
+        self.recover_config(home, 'recover_previous_config', '2\n')
+        for name, content in files.items():
+            self.assertEqual((home / 'mmu' / name).read_text(), content)
+        preserved = [p for p in (home / 'HH-backups').glob('mmu.old-*') if p != backup]
+        self.assertEqual(len(preserved), 1)
+        self.assertEqual((preserved[0] / 'base/mmu_parameters_beta.cfg').read_text(), 'edited beta')
+
     def test_last_recovers_current_kconfig_without_moving_current(self):
         config_home = self.root / "printer_data" / "config"
         current = config_home / "mmu"
