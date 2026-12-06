@@ -122,7 +122,7 @@ class TestConsoleHosting(unittest.TestCase):
                 self.bridge.rpc_sim_console_restart(None, {'profile': profile})
             db = self.console.hh.moonraker.db
             self.assertEqual([db.spools[sid]['filament']['color_hex'] for sid in range(1, 5)],
-                             ['FFFFFF', 'FFFFFF20', '000000', '00000040'], profile)
+                             ['FFFFFF', 'FFFFFF20', '000000', '00000080'], profile)
             self.assertFalse(any(db.spools[sid].get('archived') for sid in range(1, 5)))
 
     def test_setup_survives_a_gate_losing_its_spool(self):

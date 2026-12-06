@@ -493,7 +493,7 @@ LIBRARY_FINISHES = ['Basic', 'Matte', 'Silk', 'Galaxy', 'Pro', 'High Speed', 'Tr
 LIBRARY_PRINTERS = ['voron-24', 'trident']
 # Always there, as the first spools: the extremes of colour and translucency a page has to draw
 LIBRARY_FIXED_COLOURS = [('White', 'FFFFFF'), ('Translucent White', 'FFFFFF20'),
-                         ('Black', '000000'), ('Translucent Black', '00000040')]
+                         ('Black', '000000'), ('Translucent Black', '00000080')]
 
 
 def library_spools(rng, gate_spools=(), count=100):
