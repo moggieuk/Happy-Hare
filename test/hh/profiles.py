@@ -1221,7 +1221,8 @@ BOXTURTLE_MAX_GATES = BOXTURTLE.derive(
 # Profiles that `make console` can boot without extra fixture-only printer sections. This is
 # also the startup picker's source, so its list and the accepted profile objects stay one
 # thing. The buffered and dual-extruder ERCF variants below are registered for tests but are
-# deliberately absent: one is synthetic and the other needs EXTRA_EXTRUDER_STUB.
+# deliberately absent: one is synthetic and the other needs EXTRA_EXTRUDER_STUB. So is the
+# TD-1 profile with no scanner, which runs as a plain BoxTurtle.
 CONSOLE_PROFILES = (ERCF_VVD, ERCF_QUATTROBOX, BOXTURTLE2_ERCF, ERCF_MMU_CUTTER, BOXTURTLE, TRADRACK, TRADRACK_ENCODER, THREE_MS, CHAMELEON, HTLF, PICO_MMU, MMX, KMS, NIGHT_OWL, QIDI, QIDI_BLOBIFIER,
                     QUATTROBOX_V2, EMU, EMU_EBB, EMU_EMB_C, ENCODER,
                     NFC_SINGLE, NFC_PER_GATE, NFC_PER_GATE_SPARSE, NFC_NEIGHBOR_CHECK,
@@ -1230,11 +1231,12 @@ CONSOLE_PROFILES = (ERCF_VVD, ERCF_QUATTROBOX, BOXTURTLE2_ERCF, ERCF_MMU_CUTTER,
                     NFC_PN532_UART, NFC_PN532_UART_PER_GATE,
                     NFC_PN532_SPI, NFC_PN532_SPI_PER_GATE,
                     NFC_SPOOLMAN, NFC_SPOOLMAN_SHARED,
-                    TD1_SHARED, TD1_PER_GATE, TD1_ADVANCED, TD1_UNCONFIGURED,
+                    TD1_SHARED, TD1_PER_GATE, TD1_ADVANCED,
                     TD1_OFFPATH, TD1_BOTH)
 
 PROFILES = {p.name: p for p in CONSOLE_PROFILES +
             (BOXTURTLE_TEST, ERCF_VVD_BUFFERS, ERCF_VVD_DUAL_EXTRUDER, ENCODER_SHARED, ENCODER_ANALOG,
+             TD1_UNCONFIGURED,
              TRADRACK_MAX_GATES, BOXTURTLE_MAX_GATES)}
 
 
