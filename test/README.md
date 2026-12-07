@@ -598,9 +598,9 @@ make console ARGS='--profile boxturtle --script /tmp/job.txt'
 `make console` also serves the Happy Hare Console on the same local web API: open
 `http://127.0.0.1:7125/sim/console/`, or the address printed in the console banner.
 `--no-serve` disables both it and the web API. It is a repository of its own,
-[Happy-Hare-Console](https://github.com/moggieuk/Happy-Hare-Console), that the simulator only hosts. Clone it beside this checkout (so that
-`../Happy-Hare-Console/console` exists), or set `HH_CONSOLE_DIR` to the `console` folder of a
-checkout elsewhere; without it the address explains what to do. The telemetry it replays is
+[Happy-Hare-Console](https://github.com/moggieuk/Happy-Hare-Console), that the simulator only hosts. Clone it beside this checkout and build it
+(`make -C ../Happy-Hare-Console build`, which needs Node.js and makes `../Happy-Hare-Console/dist`), or set
+`HH_CONSOLE_DIR` to the built folder of a checkout elsewhere; without it the address explains what to do. The telemetry it replays is
 described in `extras/mmu/telemetry/README.md`. Tests: `make test UT=test_mmu_console_support.py`,
 plus the console, web API and telemetry suites.
 

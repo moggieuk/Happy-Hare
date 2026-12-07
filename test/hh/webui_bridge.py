@@ -87,16 +87,19 @@ def simulator_stream(mmu, capture):
 
 CONSOLE_REPO = 'https://github.com/moggieuk/Happy-Hare-Console.git'
 CONSOLE_MISSING = ('The Happy Hare Console was not found at %%s\n\n'
-                   'Clone it beside this checkout:\n\n    git clone %s\n\n'
-                   'or set HH_CONSOLE_DIR to the console folder of a checkout elsewhere.\n' % CONSOLE_REPO)
+                   'Clone it beside this checkout and build it:\n\n    git clone %s\n    make -C Happy-Hare-Console build\n\n'
+                   'or set HH_CONSOLE_DIR to the built folder (dist) of a checkout elsewhere.\n' % CONSOLE_REPO)
+CONSOLE_CHECKOUT = pathlib.Path(__file__).resolve().parents[3] / 'Happy-Hare-Console'
 
 
 def console_dir():
-    """The Console's web folder: HH_CONSOLE_DIR, else a Happy-Hare-Console checkout beside this one."""
+    """The Console's web folder: HH_CONSOLE_DIR, else what a Happy-Hare-Console checkout beside this one builds."""
     named = os.environ.get('HH_CONSOLE_DIR')
     if named:
         return pathlib.Path(named).expanduser()
-    return pathlib.Path(__file__).resolve().parents[3] / 'Happy-Hare-Console' / 'console'
+    # Before it had a build the site was the checkout's console folder
+    unbuilt = CONSOLE_CHECKOUT / 'console'
+    return unbuilt if (unbuilt / 'index.html').is_file() else CONSOLE_CHECKOUT / 'dist'
 
 
 class RpcError(Exception):
