@@ -2,7 +2,7 @@
 #
 # cutter_before_extruder in _MMU_CUT_TIP_VARS puts the blade before the extruder gears. The real
 # _MMU_CUT_TIP then tensions the filament with the gear, rips by extruding the fragment off the
-# blade with the gear unsynced and pushes the fragment past the gears. The pushback returns the
+# blade with the gear unsynced, releases the tension and pushes the fragment past the gears. The pushback returns the
 # filament end to the blade, so it has already left the extruder and only the bowden unload
 # remains, shortened by the distance from the blade to the gears.
 #
@@ -169,6 +169,7 @@ class TestCutBetweenGearsAndEntrySensor(BeforeExtruderCutCase):
             '_MMU_STEP_MOVE MOVE=-10.0 SPEED=25.0 MOTOR=gear',                    # Tension
             '_CUT_TIP_DO_CUT_MOTION PIN_PARK_X_LOC=19.0 PIN_PARK_Y_LOC=250.0',
             '_MMU_STEP_MOVE MOVE=1.0 SPEED=3.0 MOTOR=extruder ALLOW_BYPASS=1',    # Rip pushes the fragment
+            '_MMU_STEP_MOVE MOVE=10.0 SPEED=25.0 MOTOR=gear',                     # Release the tension
             '_MMU_STEP_MOVE MOVE=20.0 SPEED=25.0 MOTOR=gear+extruder',            # Pushback
             '_MMU_STEP_MOVE MOVE=-20.0 SPEED=25.0 MOTOR=gear+extruder',
         ])
