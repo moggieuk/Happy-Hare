@@ -1064,14 +1064,16 @@ class Console:
         """Make explicit MMU_GATE_MAP availability changes physical in the simulator."""
         after = self.hh.mmu.gate_maps.gate_status
         changed = False
+        available = (GATE_AVAILABLE, GATE_AVAILABLE_FROM_BUFFER)
         with self.hh.quiet_sensors():
             for gate, (old, new) in enumerate(zip(before, after)):
-                if old == new:
+                # Filament that was already there stays where Happy Hare left it
+                if old == new or (old in available and new in available):
                     continue
                 changed = True
                 if new == GATE_EMPTY:
                     self.fil.remove(gate)
-                elif new in (GATE_AVAILABLE, GATE_AVAILABLE_FROM_BUFFER):
+                elif new in available:
                     # An available gate has filament running back towards its source and
                     # parked through the entry switch, ready for the MMU to pick up.
                     self.fil.refill(gate, sync=False)
