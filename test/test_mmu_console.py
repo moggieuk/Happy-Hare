@@ -421,6 +421,13 @@ class TestRenderer(unittest.TestCase):
 
     NEUTRAL = NEUTRAL_SGR
 
+    def test_error_is_red_without_its_mark_in_color(self):
+        for out in (console_mod.html_to_ansi('!! boom', color=True), console_mod.error_line('boom', True)):
+            self.assertNotIn('!!', out)
+            self.assertIn('\033[1;31m', out)
+        self.assertEqual(console_mod.html_to_ansi('!! boom', color=False), '!! boom')
+        self.assertEqual(console_mod.error_line('boom', False), '!! boom')
+
     def assert_no_line_leaks(self, rendered):
         check_no_line_leaks(self, rendered)
 

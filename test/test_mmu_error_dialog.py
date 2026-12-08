@@ -475,7 +475,7 @@ class TestActionableReasons(ErrorDialogTestCase):
     def test_bare_mmu_pause_says_no_reason_was_given(self):
         self.start_print()
         self.gcode('MMU_PAUSE')
-        self.assertEqual(self.mmu.psm.reason_for_pause, 'Paused by MMU_PAUSE (no MSG reason given)')
+        self.assertEqual(self.mmu.psm.reason_for_pause, 'Paused by MMU_PAUSE (without MSG= explanation)')
 
 
 class TestKlipperErrors(ErrorDialogTestCase):
