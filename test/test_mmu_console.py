@@ -640,6 +640,21 @@ class TestBootupOutput(unittest.TestCase):
         self.assertEqual(console.failures, 0)
         self.assertEqual(console.hh.errors, [])
 
+    def test_vivid_unload_by_eject_leaves_filament_at_its_park(self):
+        """An unload by MMU_EJECT must leave the filament where Happy Hare parked it."""
+        console = console_mod.Console(console_mod.parse_args(
+            ['--profile', 'ercf_vvd', '--no-log', '--plain']))
+        self.addCleanup(console.close)
+        console.boot()
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            console.run_command('T9')
+            console.run_command('MMU_EJECT')
+
+        self.assertEqual(console.hh.mmu.gate_status[10], 2)
+        self.assertTrue(console.hh.sensor('mmu_exit_10').present)
+        self.assertEqual(console.failures, 0)
+
     def test_preload_requires_explicit_filament_placement_after_eject(self):
         """Raw gcode must preserve the missing-filament failure; /place sets the scene."""
         console = console_mod.Console(console_mod.parse_args(
