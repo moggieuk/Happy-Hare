@@ -101,6 +101,27 @@ class MaterialPurgeTestCase(unittest.TestCase):
         self.hh.run_gcode('MMU_TEST_CONFIG purge_change_min_volume=100')
         self.assertEqual(self.material_volume_during_purge('PLA', 'PLA', key='toolchange_purge_volume'), [100.0])
 
+    def test_gate_with_no_tool_still_purges(self):
+        mmu = self.hh.mmu
+        mmu.mmu_unit().extruder_wrapper.filament_remaining_material = 'ABS'
+        self.hh.run_gcode('MMU_GATE_MAP GATE=1 MATERIAL=PLA COLOR=000000')
+        self.hh.run_gcode('MMU_TTG_MAP TOOL=1 GATE=0')
+        self.hh.run_gcode('MMU_SELECT GATE=1')
+        self.assertEqual(mmu.tool_selected, -1)
+
+        seen = []
+        effects = self.hh.printer.harness_macro_effects
+        original = effects.get(mmu.p.purge_macro)
+
+        def effect(m, gcmd):
+            status = mmu.get_status(0)
+            seen.append((status['toolchange_purge_volume'] > 150., status['toolchange_material_purge_volume']))
+            if original is not None:
+                original(m, gcmd)
+        effects[mmu.p.purge_macro] = effect
+        self.hh.run_gcode('MMU_LOAD')
+        self.assertEqual(seen, [(True, 150.0)])
+
     def test_extruder_only_load_purges_as_a_full_load_does(self):
         self.hh.run_gcode('MMU_GATE_MAP GATE=0 MATERIAL=ABS COLOR=000000')
         self.hh.run_gcode('MMU_GATE_MAP GATE=1 MATERIAL=PLA COLOR=000000')

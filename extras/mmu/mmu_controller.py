@@ -3810,14 +3810,12 @@ class MmuController(MmuFilamentMovement):
                       color in previous toolhead is not the last slicer color
         """
         bypass = to_tool == TOOL_GATE_BYPASS
-        if to_tool < 0 and not bypass:
-            return 0, 0, 0
 
         fil_diameter = 1.75
         svolume = 0.
             
         slicer_purge_volumes = self.slicer_tool_map['purge_volumes']
-        if slicer_purge_volumes and not bypass:
+        if slicer_purge_volumes and to_tool >= 0: # The slicer's volumes are per tool
             if from_tool >= 0: 
                 svolume = slicer_purge_volumes[from_tool][to_tool]
             else:   
@@ -3829,9 +3827,10 @@ class MmuController(MmuFilamentMovement):
             to_unit = self.mmu_unit()
             to_material = self.bypass_filament.get('material', '')
         else:
-            to_gate = self.ttg_map[to_tool]
+            # A gate that no tool maps to still loads its own filament
+            to_gate = self.ttg_map[to_tool] if to_tool >= 0 else self.gate_selected
             to_unit = self.mmu_unit(gate=to_gate)
-            to_material = self.gate_material[to_gate]
+            to_material = self.gate_material[to_gate] if to_gate >= 0 else ''
         remaining = to_unit.extruder_wrapper.get_status(0)['extruder_filament_remaining']
 
         # Extra volume to flush out a different material
