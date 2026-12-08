@@ -281,17 +281,29 @@ def html_to_ansi(msg, color=True, mode='256'):
     msg = msg.replace(UI_SPACE, ' ')
     if not color:
         return _TAG.sub('', msg)
+    error = msg.startswith('!!')
+    msg = ERROR_MARK.sub('', msg)
     # 39m/22m rather than a blanket 0m *inside* a line, so a colour nested in a bold span
     # (or the reverse) does not reset its partner.
     msg = _SPAN_OPEN.sub(lambda m: fg(*_hex_to_rgb(m.group(1)), mode=mode), msg)
     msg = (msg.replace('</span>', '\033[39m')
               .replace('<b>', '\033[1m')
               .replace('</b>', '\033[22m'))
+    if error:
+        msg = '\033[1;31m' + msg
     return _close_open_attributes(msg) if '\033[' in msg else msg
 
 
 def paint(text, code, enabled=True):
     return '\033[%sm%s%s' % (code, text, RESET) if enabled else text
+
+
+# Klipper marks an error '!! ...'. In color the red says so; without it the mark is all there is.
+ERROR_MARK = re.compile(r'^!!\s*')
+
+
+def error_line(text, color=True):
+    return paint(text, '1;31', color) if color else '!! ' + text
 
 
 # Marks a line as coming from the SIMULATOR rather than from Happy Hare.
@@ -1023,7 +1035,7 @@ class Console:
             # The fake GCodeDispatch calls handlers bare where real Klipper catches
             # gcode.error and responds (gcode.py:220), so without this the first bad
             # parameter would end the session.
-            print(paint('!! %s' % exc, '1;31', self.color))
+            print(error_line('%s' % exc, self.color))
             if self.bridge is not None:
                 self.bridge.host_output('!! %s' % exc)
             self.failures += 1
@@ -1038,7 +1050,7 @@ class Console:
         try:
             self.hh.reactor.advance(0.)
         except Exception as exc:                    # noqa: BLE001
-            print(paint('!! reactor: %s' % exc, '1;31', self.color))
+            print(error_line('reactor: %s' % exc, self.color))
             if self.bridge is not None:
                 self.bridge.host_output('!! reactor: %s' % exc)
         self._idle_clock(active=True)
@@ -1165,7 +1177,7 @@ class Console:
         try:
             link.settle()
         except Exception as exc:                    # noqa: BLE001
-            print(paint('!! moonraker: %s' % exc, '1;31', self.color))
+            print(error_line('moonraker: %s' % exc, self.color))
 
     def _warn_unhandled(self, line, mark):
         """
@@ -1663,7 +1675,7 @@ class Console:
          'overrides that until "off"'),
         ('/header [GROUPS]', 'set header groups: %s, or "all"/"off"' % ','.join(GROUPS)),
         ('/log [N]', 'path to mmu.log and its last N lines (default 20)'),
-        ('/errors', 'every !! message this session'),
+        ('/errors', 'every error message this session'),
         ('/reset', 'rebuild the simulator in this profile\'s startup state'),
         ('/help', 'this list'),
         ('/quit', 'exit (also Ctrl-D)'),
@@ -1689,7 +1701,7 @@ class Console:
         try:
             fn(rest)
         except Exception as exc:                    # noqa: BLE001
-            print(paint('!! /%s: %s' % (name, exc), '1;31', self.color))
+            print(error_line('/%s: %s' % (name, exc), self.color))
 
     def _meta_help(self, args):
         print('Meta-commands:')
@@ -2293,7 +2305,7 @@ class Console:
                     try:
                         self.hh.gcode.run_script(line)
                     except Exception as exc:        # noqa: BLE001
-                        print(paint('!! %s' % exc, '1;31', self.color))
+                        print(error_line('%s' % exc, self.color))
                         self.failures += 1
                     finally:
                         self.hh.printer.harness_pace_toolhead = True
@@ -2314,8 +2326,8 @@ class Console:
                         if re.match(r'^T\d+$', word):
                             # Klipper would only say "Unknown command" and print on with
                             # the wrong filament: a job wanting a tool the MMU lacks fails
-                            print(paint('!! %s: no such tool, this MMU has %d gates'
-                                        % (word, self.hh.mmu.num_gates), '1;31', self.color))
+                            print(error_line('%s: no such tool, this MMU has %d gates'
+                                        % (word, self.hh.mmu.num_gates), self.color))
                             self.failures += 1
                         else:
                             job.ignored[word] += 1
@@ -2783,7 +2795,7 @@ class Console:
             # resets last_outcome on its way past
             outcome = getattr(self.hh.mmu.td1.devices.get(serial), 'last_outcome', None)
         except Exception as exc:                # noqa: BLE001 - MmuTd1Error and friends
-            print(paint('!! TD-1 %s: %s' % (serial, exc), '1;31', self.color))
+            print(error_line('TD-1 %s: %s' % (serial, exc), self.color))
         self._settle_moonraker()
         self._drain(mark)
         # Only when Happy Hare stayed silent. It announces a measurement it accepts, so
