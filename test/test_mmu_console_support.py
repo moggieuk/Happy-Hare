@@ -154,6 +154,16 @@ class TestConsoleHosting(unittest.TestCase):
                 with urllib.request.urlopen(url + name, timeout=2) as response:
                     self.assertEqual(response.read().decode(), name or 'index.html')
 
+    def test_a_checkout_beside_this_one_is_served_from_its_built_folder(self):
+        from test.hh import webui_bridge
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {'HH_CONSOLE_DIR': ''}), \
+                mock.patch.object(webui_bridge, 'CONSOLE_CHECKOUT', pathlib.Path(folder)):
+            self.assertEqual(webui_bridge.console_dir(), pathlib.Path(folder) / 'dist')
+            os.mkdir(os.path.join(folder, 'console'))
+            with open(os.path.join(folder, 'console', 'index.html'), 'w') as f:
+                f.write('the site before it had a build')
+            self.assertEqual(webui_bridge.console_dir(), pathlib.Path(folder) / 'console')
+
     def run_script(self, script):
         with contextlib.redirect_stdout(self.out):
             return self.bridge.rpc_printer_gcode_script(None, {'script': script})
