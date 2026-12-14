@@ -109,10 +109,10 @@ class TestSimulatorMacros(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 console.boot()
                 gcode_move = console.hh.printer.lookup_object('gcode_move')
-                gcode_move.absolute_extrude = True
+                gcode_move.allow_absolute_extrude = True
                 console.run_command('MMU_TEST_PURGE')
             self.assertEqual(console.hh.errors, [])
-            self.assertTrue(gcode_move.absolute_extrude)
+            self.assertTrue(gcode_move.allow_absolute_extrude)
         finally:
             console.close()
 

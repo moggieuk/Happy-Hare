@@ -90,7 +90,9 @@ class GcodeExtrusionTelemetry:
             requested_e = float(gcmd.get_command_parameters()['E']) * move.extrude_factor
         except (ValueError, TypeError):
             return self.original(gcmd)
-        if move.absolute_coord and move.absolute_extrude:
+        # Kalico and Klipper before August 2026 name it absolute_extrude
+        absolute_extrude = getattr(move, 'allow_absolute_extrude', getattr(move, 'absolute_extrude', True))
+        if move.absolute_coord and absolute_extrude:
             requested_e += move.base_position[e_index] - before[e_index]
         if not math.isfinite(requested_e) or requested_e == 0:
             return self._travel(self.original, gcmd, stack, 'G1')

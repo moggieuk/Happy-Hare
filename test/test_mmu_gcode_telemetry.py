@@ -138,6 +138,25 @@ class TestGcodeTelemetry(unittest.TestCase):
             self.run_gcode('G90\nM82\nG92 E100\nG1 E102 F300\nM83\nG1 E-1\nM221 S200\nG1 E3')
         self.assertEqual([r['actual_mm'] for r in self.outcomes()], [2, -1, 6])
 
+    def test_relative_extrusion_is_read_under_the_name_kalico_and_older_klipper_use(self):
+        move = self.hh.printer.lookup_object('gcode_move')
+        telemetry = self.hh.mmu.gcode_telemetry
+        original = telemetry.original
+        def older(gcmd):
+            # The fake's own handler reads the current name
+            move.allow_absolute_extrude = move.__dict__.pop('absolute_extrude')
+            try:
+                return original(gcmd)
+            finally:
+                move.absolute_extrude = move.__dict__.pop('allow_absolute_extrude')
+        self.run_gcode('G90\nM83\nG1 E4 F300')
+        self.records.clear()
+        move.absolute_extrude = move.__dict__.pop('allow_absolute_extrude')
+        with mock.patch.object(telemetry, 'original', older):
+            self.run_gcode('G1 E10')
+        move.allow_absolute_extrude = move.__dict__.pop('absolute_extrude')
+        self.assertEqual([r['requested_mm'] for r in self.records if r['event'] == 'movement_start'], [10])
+
     def test_unowned_greenlet_and_non_extrusion_commands_are_excluded(self):
         self.hh.mmu.psm.print_state = "printing"
         self.run_gcode('M83')
