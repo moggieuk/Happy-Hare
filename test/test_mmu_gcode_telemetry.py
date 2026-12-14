@@ -157,6 +157,15 @@ class TestGcodeTelemetry(unittest.TestCase):
         move.allow_absolute_extrude = move.__dict__.pop('absolute_extrude')
         self.assertEqual([r['requested_mm'] for r in self.records if r['event'] == 'movement_start'], [10])
 
+    def test_a_failure_while_observing_leaves_the_move_to_klipper(self):
+        stepper = self.hh.printer.lookup_object('toolhead').get_extruder().extruder_stepper.stepper
+        before = stepper.get_mcu_position()
+        # Something the observation reads is not what it expects
+        self.hh.printer.lookup_object('gcode_move').axis_map = None
+        self.run_gcode('M83\nG1 E5 F300')
+        self.assertAlmostEqual((stepper.get_mcu_position()-before)*stepper.get_step_dist(), 5, places=2)
+        self.assertEqual(self.outcomes(), [])
+
     def test_unowned_greenlet_and_non_extrusion_commands_are_excluded(self):
         self.hh.mmu.psm.print_state = "printing"
         self.run_gcode('M83')
