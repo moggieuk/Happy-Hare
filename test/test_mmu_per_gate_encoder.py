@@ -96,6 +96,11 @@ class TestMapping(PerGateTestCase):
         for g in GATES:
             self.assertIsNotNone(self.hh.sensor('%s:encoder' % NAMES[g]))
 
+    def test_the_encoder_endstop_of_an_unselected_gate_is_its_own_wheel(self):
+        self.hh.run_gcode('MMU_SELECT GATE=0')
+        name = self.mmu.sensor_manager.get_qualified_endstop_name('encoder', gate=2)
+        self.assertEqual(name, '%s:encoder' % NAMES[2])
+
 
 class TestCalibration(PerGateTestCase):
 

@@ -122,8 +122,9 @@ class MmuSensorsCommand(BaseCommand):
         sm = self.mmu.sensor_manager
         for u in self.mmu.mmu_machine.units:
             for endstop in (u.p.gate_homing_endstop, u.p.gate_preload_endstop):
-                if (endstop in SHARED_GATE_ENDSTOPS
-                        and sm.get_qualified_endstop_name(endstop, mmu_unit=u) == qualified):
+                if endstop in SHARED_GATE_ENDSTOPS and any(
+                        sm.get_qualified_endstop_name(endstop, mmu_unit=u, gate=g) == qualified
+                        for g in u.gate_range()):
                     return True
         return False
 

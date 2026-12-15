@@ -326,12 +326,13 @@ class MmuSensorManager:
         return name.split(":", 1)[-1]
 
 
-    def get_qualified_endstop_name(self, endstop_name, mmu_unit=None):
+    def get_qualified_endstop_name(self, endstop_name, mmu_unit=None, gate=None):
         """
         Convert simple endstop name into fully qualified sensor based on context
         Harmless if name is already fully qualified
+        'gate' qualifies per-gate names for that gate rather than the selected one
         """
-        mmu_unit = mmu_unit or self.mmu.mmu_unit()
+        mmu_unit = mmu_unit or self.mmu.mmu_unit(gate)
 
         # These have form: "<unitName>:genericName"
         if endstop_name in [SENSOR_SHARED_EXIT]:
@@ -345,8 +346,9 @@ class MmuSensorManager:
 
         # These have form: "<encoderName>:genericName" (encoder is optional, may not be fitted)
         if endstop_name in [SENSOR_ENCODER]:
-            if mmu_unit.encoder:
-                return self.get_prefixed_sensor_name(endstop_name, mmu_unit.encoder.name)
+            encoder = mmu_unit.encoder if gate is None else mmu_unit.encoder_for(gate)
+            if encoder:
+                return self.get_prefixed_sensor_name(endstop_name, encoder.name)
             return endstop_name
 
         # These have form: "<toolheadName>:genericName"
@@ -355,7 +357,7 @@ class MmuSensorManager:
 
         # These have form: "genericName_<gate#>"
         if endstop_name in [SENSOR_ENTRY_PREFIX, SENSOR_EXIT_PREFIX, SENSOR_GEAR_TOUCH, SENSOR_NFC_PREFIX]:
-            return self.get_gate_sensor_name(endstop_name, self.mmu.gate_selected)
+            return self.get_gate_sensor_name(endstop_name, self.mmu.gate_selected if gate is None else gate)
 
         # Doesn't map or already a qualified name
         return endstop_name
