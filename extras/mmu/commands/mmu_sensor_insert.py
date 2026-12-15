@@ -69,6 +69,11 @@ class MmuSensorInsertCommand(BaseCommand):
 
                 # Reject stale or bounced insert callbacks.
                 sensor_state = mmu.sensor_manager.check_event_sensor(raw_sensor, gate, eventtime=eventtime)
+                # An unload can hold the G-code mutex until the filament has
+                # already cleared the extruder sensor again (#1588).
+                if sensor == SENSOR_EXTRUDER_ENTRY and sensor_state is False:
+                    mmu.log_debug("Ignoring stale insert on %s (filament already cleared)" % raw_sensor)
+                    return
                 if sensor_state is not True:
                     state = "no longer detects filament" if sensor_state is False else "cannot be read"
                     mmu.log_assertion(

@@ -337,6 +337,12 @@ class TestNonGateInsertValidation(unittest.TestCase):
 
         self.hh.run_gcode('__MMU_SENSOR_INSERT SENSOR=%s' % self.sensor_name)
 
+        self.assertEqual(self.hh.errors, [])
+
+    def test_unreadable_extruder_insert_still_reports_a_fault(self):
+        self.hh.sensor(self.sensor_name).sensor.runout_helper.sensor_enabled = False
+        self.hh.run_gcode('__MMU_SENSOR_INSERT SENSOR=%s' % self.sensor_name)
+
         self.assertTrue(any('sensor malfunction' in error for error in self.hh.errors))
 
     def test_current_extruder_insert_reaches_bypass_dispatch(self):
