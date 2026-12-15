@@ -161,19 +161,24 @@ class CalibrationMixin:
                 mmu.initialize_filament_position(dwell=True)
                 overshoot = mmu._load_gate(allow_retry=False)
 
-                # Commanded forward travel is only a recovery budget: a collision
-                # may slip, so it is NOT a safe blind retraction distance. Always
-                # reverse-home from the released filament to the gate datum. This
-                # also measures the bowden without counting gate pickup/parking or
-                # the compressed filament that springs back after the collision.
+                # A collision may slip so commanded travel is not a safe retraction
+                # distance. Reverse home to the gate, which also measures the bowden
                 try:
                     mmu._load_bowden(approximate_length, start_pos=overshoot)
                     mmu.log_info("Finding extruder gear position (try #%d of %d)..." % (i+1, repeats))
                     mmu._home_to_extruder(extruder_homing_max)
+                    measured = mmu.get_encoder_distance(dwell=True) + mmu.get_encoder_dead_space()
                     spring = selector.filament_release(measure=True)
                 finally:
                     reference = abs(mmu._unload_gate(
                         extra_homing=approximate_length + extruder_homing_max + overshoot))
+
+                # Gate found well short of what the encoder saw on the way in
+                if reference < measured * 0.9:
+                    mmu.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
+                    raise MmuError(
+                        "Reverse homing found the gate after %.1fmm but the encoder measured %.1fmm when loading. "
+                        "Filament may still be in the bowden" % (reference, measured))
 
                 # When homing using collision, we expect the filament to spring back.
                 if spring > 0 and reference > 0:

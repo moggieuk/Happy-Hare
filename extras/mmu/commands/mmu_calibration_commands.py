@@ -328,7 +328,7 @@ class MmuCalibrateBowdenCommand(CalibrationMixin, BaseCommand):
         + "REPEATS       = #(count) Number of repetitions (default: 3, min: 1, max: 10)\n"
         + "SAVE          = [0|1] Save calibration (default: 1)\n"
         + "MANUAL        = [0|1] Use manual calibration method (default: 0)\n"
-        + "COLLISION     = [0|1] Force collision method (requires encoder, current control and spring-back measurement) (default: 0)\n"
+        + "COLLISION     = [0|1] Force collision method (requires encoder and spring-back measurement) (default: 0)\n"
         + "RESET         = [0|1] Clear saved bowden length (default: 0)\n"
         + "HOMING_MAX    = #(mm) Extruder homing maximum (default: 150)\n"
         + "BOWDEN_LENGTH = #(mm) Approx bowden length (slightly < actual if using COLLISION)\n"
@@ -422,7 +422,7 @@ class MmuCalibrateBowdenCommand(CalibrationMixin, BaseCommand):
             if not mmu_unit.selector.can_measure_spring:
                 raise gcmd.error("Collision calibration requires a selector that can measure spring-back. Use sensor or manual calibration instead")
             if mmu.drive(gate).tmc_obj() is None:
-                raise gcmd.error("Collision calibration requires gear current control. Use sensor or manual calibration instead")
+                mmu.log_warning("Warning: no gear current control so collision detection may be unreliable. Consider sensor or manual calibration instead")
 
         try:
             with mmu.wrap_sync_gear_to_extruder():

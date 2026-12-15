@@ -1818,10 +1818,8 @@ class MmuFilamentMovement:
             self.log_debug("Extruder entrance%s found after %.1fmm move (%d steps), encoder measured %.1fmm (delta %.1fmm)"
                     % (" not" if not homed else "", step*(i+1), i+1, measured, delta))
 
-        # The final colliding step is expected to slip, especially with a coarse
-        # encoder. Only slippage before that step indicates a grip/current issue.
-        slip_before_collision = delta - sdelta if homed else delta
-        if slip_before_collision > 5.0:
+        # The colliding step is expected to slip by up to a whole step
+        if delta > max(5.0, step):
             self.log_warning(
                 "Warning: Significant slippage was detected whilst homing to "
                 "the extruder. Consider reducing "

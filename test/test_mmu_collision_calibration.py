@@ -28,9 +28,13 @@ class TestCollisionCalibration(unittest.TestCase):
         with patch.object(self.mmu.sensor_manager, 'has_sensor', return_value=True):
             self.rejected_without_motion('COLLISION=1', 'BOWDEN_LENGTH')
 
-    def test_no_current_control_is_rejected(self):
-        with patch.object(self.mmu.drive(), 'tmc_obj', return_value=None):
-            self.rejected_without_motion('COLLISION=1 BOWDEN_LENGTH=500', 'current control')
+    def test_no_current_control_warns_and_calibrates(self):
+        with patch.object(self.mmu.drive(), 'tmc_obj', return_value=None), \
+             patch.object(self.unit.selector, 'filament_release', side_effect=self.release_spring):
+            self.hh.run_gcode('MMU_CALIBRATE_BOWDEN COLLISION=1 BOWDEN_LENGTH=600 REPEATS=1 SAVE=0')
+        self.assertEqual(self.hh.errors, [])
+        self.assertIn('no gear current control', '\n'.join(self.hh.console))
+        self.assertIn('Calibrated bowden length is 690.0mm', '\n'.join(self.hh.console))
 
     def test_selector_without_spring_measurement_is_rejected(self):
         with patch.object(self.unit.selector, 'can_measure_spring', False, create=True):
@@ -136,3 +140,19 @@ class TestCollisionCalibration(unittest.TestCase):
              patch.object(self.mmu, 'log_warning') as warning:
             self.mmu._home_to_extruder_collision_detection(150.)
         warning.assert_not_called()
+
+    def test_slip_before_collision_still_warns_on_standard_encoder(self):
+        moves = [(3., False, 1.6, 1.4), (3., False, 1.6, 1.4), (3., False, 0., 3.)]
+        with patch.object(self.mmu, 'move_filament', side_effect=moves), \
+             patch.object(self.mmu, 'log_warning') as warning:
+            self.mmu._home_to_extruder_collision_detection(150.)
+        warning.assert_called_once()
+
+    def test_short_reverse_measurement_aborts_without_save(self):
+        original = self.unit.calibrator.get_bowden_length()
+        with patch.object(self.mmu, '_unload_gate', return_value=-15.), \
+             patch.object(self.unit.selector, 'filament_release', return_value=1.):
+            self.hh.run_gcode('MMU_CALIBRATE_BOWDEN COLLISION=1 BOWDEN_LENGTH=600 REPEATS=2')
+        self.assertIn('may still be in the bowden', '\n'.join(self.hh.errors))
+        self.assertEqual(self.unit.calibrator.get_bowden_length(), original)
+        self.assertNotEqual(self.mmu.filament_pos, 0)
