@@ -1200,6 +1200,10 @@ class MmuUnit:
             unit_info['environment_sensors'] = self.environment_sensors
             unit_info['filament_heaters'] = self.filament_heaters
 
+        if len(self.encoders) > 1:
+            # Per-gate encoders, each a [mmu_encoder] object with its own status
+            unit_info['encoders'] = [encoder.name for encoder in self.encoders_by_gate]
+
         if self.fan:
             unit_info['fan'] = self.fan
         elif self.fans:
