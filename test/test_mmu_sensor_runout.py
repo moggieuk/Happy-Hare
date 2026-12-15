@@ -222,7 +222,24 @@ class TestGateMap(RunoutFilterTestCase):
 
         self.assertEqual(self.mmu.gate_maps.gate_status[2], GATE_AVAILABLE)
         self.assertEqual(self.runouts, [])
-        self.assertTrue(any('sensor malfunction' in error for error in self.hh.errors))
+        self.assertEqual(self.hh.errors, [])
+        self.assertTrue(any('changed back immediately' in line for line in self.hh.console))
+
+    def test_queued_runout_on_a_refilled_sensor_is_ignored_quietly(self):
+        self.mmu.gate_maps.set_gate_status(2, GATE_AVAILABLE)
+        self.set_sensor_state('mmu_entry_2', True)
+
+        self.deliver(self.hh.reactor.monotonic() - 5., sensor='mmu_entry_2', gate=2)
+
+        self.assertEqual(self.runouts, [])
+        self.assertEqual(self.hh.errors, [])
+        self.assertFalse(any('changed back immediately' in line for line in self.hh.console))
+
+    def test_a_change_inside_the_debounce_delay_is_not_a_queued_event(self):
+        sm, now = self.mmu.sensor_manager, self.hh.reactor.monotonic()
+        self.assertTrue(sm.event_was_queued(now - 0.3))
+        self.mmu.p.sensor_min_debounce_delay = 0.5
+        self.assertFalse(sm.event_was_queued(now - 0.3))
 
     def test_unreadable_runout_sensor_is_ignored(self):
         sensor = self.hh.sensor('mmu_entry_2').sensor
@@ -274,7 +291,7 @@ class TestInsertRemoveHandlers(RunoutFilterTestCase):
 
         self.assertEqual(self.mmu.gate_maps.gate_status[gate], GATE_EMPTY)
         self.assertEqual(self.hh.errors, [])
-        self.assertTrue(any('sensor bounced' in line for line in self.hh.console))
+        self.assertTrue(any('changed back immediately' in line for line in self.hh.console))
 
     def test_remove_marks_gate_empty(self):
         gate = 1
@@ -317,7 +334,7 @@ class TestInsertRemoveHandlers(RunoutFilterTestCase):
 
         self.assertEqual(self.mmu.gate_maps.gate_status[gate], GATE_AVAILABLE)
         self.assertEqual(self.hh.errors, [])
-        self.assertTrue(any('sensor bounced' in line for line in self.hh.console))
+        self.assertTrue(any('changed back immediately' in line for line in self.hh.console))
 
 
 class TestNonGateInsertValidation(unittest.TestCase):
@@ -340,7 +357,7 @@ class TestNonGateInsertValidation(unittest.TestCase):
         self.hh.run_gcode('__MMU_SENSOR_INSERT SENSOR=%s' % self.sensor_name)
 
         self.assertEqual(self.hh.errors, [])
-        self.assertTrue(any('sensor bounced' in line for line in self.hh.console))
+        self.assertTrue(any('changed back immediately' in line for line in self.hh.console))
 
     def test_unreadable_extruder_insert_still_reports_a_fault(self):
         self.hh.sensor(self.sensor_name).sensor.runout_helper.sensor_enabled = False

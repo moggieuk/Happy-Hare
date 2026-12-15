@@ -83,14 +83,11 @@ class MmuSensorRunoutCommand(BaseCommand):
 
                 # Events may be delivered after another gate or unit was selected. Read
                 # the exact sensor named by the event, not a generic sensor in the active map.
+                queued = mmu.sensor_manager.event_was_queued(eventtime)
                 sensor_state = mmu.sensor_manager.check_event_sensor(raw_sensor, gate, eventtime=eventtime)
 
                 if sensor and sensor_state is not False:
-                    state = "still detects filament" if sensor_state is True else "cannot be read"
-                    mmu.log_assertion(
-                        "Runout handler suspects sensor malfunction on %s (%s). Ignored"
-                        % (raw_sensor, state)
-                    )
+                    mmu.sensor_manager.log_ignored_event("Runout", raw_sensor, queued, sensor_state)
 
                 else:
                     is_entry = sensor.startswith(SENSOR_ENTRY_PREFIX) and gate is not None

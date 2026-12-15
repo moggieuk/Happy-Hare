@@ -546,9 +546,32 @@ class MmuSensorManager:
         Return True if a sensor event waited behind another command before delivery.
 
         The sensor may legitimately have changed again during that wait. An event
-        delivered promptly that already disagrees with its sensor is a bounce.
+        delivered promptly that already disagrees with its sensor is a bounce, as is
+        any change inside the debounce window.
         """
-        return self.mmu.reactor.monotonic() - eventtime > self.EVENT_QUEUED_AGE
+        threshold = max(self.EVENT_QUEUED_AGE, self.mmu.p.sensor_min_debounce_delay)
+        return self.mmu.reactor.monotonic() - eventtime > threshold
+
+
+    def log_ignored_event(self, event, name, queued, sensor_state):
+        """
+        Report an event that is being ignored because its sensor, now reading
+        sensor_state, no longer agrees with it.
+        """
+        if sensor_state is None:
+            self.mmu.log_assertion(
+                "%s handler suspects sensor malfunction on %s (cannot be read). Ignored"
+                % (event, name)
+            )
+            return
+        state = "still detects filament" if sensor_state else "no longer detects filament"
+        if queued:
+            self.mmu.log_debug("Ignoring stale %s on %s (%s)" % (event.lower(), name, state))
+        else:
+            self.mmu.log_warning(
+                "%s on %s ignored because the sensor changed back immediately (%s). "
+                "Possible switch bounce or noise" % (event, name, state)
+            )
 
 
     def check_gate_sensor(self, name, gate):
