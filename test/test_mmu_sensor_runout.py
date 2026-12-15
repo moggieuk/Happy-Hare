@@ -348,6 +348,34 @@ class TestNonGateInsertValidation(unittest.TestCase):
 
         self.assertTrue(any('sensor malfunction' in error for error in self.hh.errors))
 
+    def test_bypass_unload_does_not_autoload_the_filament_it_unloaded(self):
+        mmu, extruder = self.hh.mmu, self.hh.sensor(self.sensor_name)
+        self.hh.heat_extruder(220)
+        self.hh.run_gcode('MMU_SELECT BYPASS=1')
+        self.set_sensor_state(True)
+        mmu.set_filament_pos_state(FILAMENT_POS_LOADED)
+        unload_extruder = mmu._unload_extruder
+
+        def pulse_sensor(*args, **kwargs):
+            # A cutter pushback uncovers the switch and covers it again
+            extruder.clear(settle=False)
+            extruder.set(True, settle=False)
+            return unload_extruder(*args, **kwargs)
+
+        with mock.patch.object(mmu, 'load_sequence') as load, \
+                mock.patch.object(mmu, '_unload_extruder', side_effect=pulse_sensor):
+            self.hh.run_gcode('MMU_UNLOAD')
+            self.hh.settle(2.)
+            load.assert_not_called()
+
+            # The user pulls the filament out and later feeds a new one in
+            extruder.clear()
+            self.hh.settle(2.)
+            extruder.set(True)
+            self.hh.settle(2.)
+            load.assert_called_once()
+        self.assertEqual(self.hh.errors, [])
+
     def test_current_extruder_insert_reaches_bypass_dispatch(self):
         self.set_sensor_state(True)
 

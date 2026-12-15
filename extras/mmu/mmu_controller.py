@@ -3137,6 +3137,30 @@ class MmuController(MmuFilamentMovement):
 
 
     @contextlib.contextmanager
+    def wrap_suspend_toolhead_events(self):
+        """
+        Suspend events on the extruder entry and toolhead sensors while a load or unload
+        moves filament across them. The only use of an insert there is bypass autoload,
+        which is never wanted from an edge the operation itself caused.
+
+        Gate sensors are left alone: an edge on those during the operation is the user
+        or a real runout and must still be honoured.
+        """
+        sensors = self.mmu_unit().toolhead_wrapper.sensors
+        helpers = {
+            sensors[name].runout_helper
+            for name in (SENSOR_EXTRUDER_ENTRY, SENSOR_TOOLHEAD) if name in sensors
+        }
+        for helper in helpers:
+            helper.suspend_events(True)
+        try:
+            yield self
+        finally:
+            for helper in helpers:
+                helper.suspend_events(False)
+
+
+    @contextlib.contextmanager
     def wrap_suspend_insert_events(self):
         """
         Suspend the selected gate's insert/remove events for the duration of an operation
