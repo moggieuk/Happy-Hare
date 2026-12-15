@@ -273,7 +273,7 @@ class TestInsertRemoveHandlers(RunoutFilterTestCase):
         self.run_insert(gate)
 
         self.assertEqual(self.mmu.gate_maps.gate_status[gate], GATE_EMPTY)
-        self.assertTrue(any('sensor malfunction' in error for error in self.hh.errors))
+        self.assertEqual(self.hh.errors, [])
 
     def test_remove_marks_gate_empty(self):
         gate = 1
@@ -315,7 +315,7 @@ class TestInsertRemoveHandlers(RunoutFilterTestCase):
         self.run_remove(gate)
 
         self.assertEqual(self.mmu.gate_maps.gate_status[gate], GATE_AVAILABLE)
-        self.assertTrue(any('sensor malfunction' in error for error in self.hh.errors))
+        self.assertEqual(self.hh.errors, [])
 
 
 class TestNonGateInsertValidation(unittest.TestCase):
