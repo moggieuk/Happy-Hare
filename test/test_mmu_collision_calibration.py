@@ -161,3 +161,22 @@ class TestCollisionCalibration(unittest.TestCase):
         self.assertIn('may still be in the bowden', '\n'.join(self.hh.errors))
         self.assertEqual(self.unit.calibrator.get_bowden_length(), original)
         self.assertNotEqual(self.mmu.filament_pos, 0)
+
+    def test_recovery_budget_covers_configured_extruder_homing_max(self):
+        self.unit.p.extruder_homing_max = 300
+        with patch.object(self.unit.selector, 'filament_release', side_effect=self.release_spring):
+            self.hh.run_gcode('MMU_CALIBRATE_BOWDEN COLLISION=1 BOWDEN_LENGTH=400 HOMING_MAX=150 REPEATS=1 SAVE=0')
+        self.assertEqual(self.hh.errors, [])
+        self.assertIn('Calibrated bowden length is 690.0mm', '\n'.join(self.hh.console))
+
+    def test_encoder_upstream_of_gate_endstop_is_not_rejected(self):
+        fil = self.hh.filament()
+        fil.layout['mmu_encoder'] = fil.position('mmu_shared_exit') - 110.
+        self.unit.p.gate_endstop_to_encoder = -110.
+        self.unit.p.gate_parking_distance = -150.
+        self.unit.p.gate_homing_max = 200.
+        self.hh.place_filament(0, position=fil.position('mmu_shared_exit') - 150.)
+        with patch.object(self.unit.selector, 'filament_release', side_effect=self.release_spring):
+            self.hh.run_gcode('MMU_CALIBRATE_BOWDEN COLLISION=1 BOWDEN_LENGTH=600 REPEATS=1 SAVE=0')
+        self.assertEqual(self.hh.errors, [])
+        self.assertIn('Calibrated bowden length is 690.0mm', '\n'.join(self.hh.console))

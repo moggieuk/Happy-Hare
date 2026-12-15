@@ -160,6 +160,7 @@ class CalibrationMixin:
             for i in range(repeats):
                 mmu.initialize_filament_position(dwell=True)
                 overshoot = mmu._load_gate(allow_retry=False)
+                pickup = mmu.get_encoder_distance(dwell=True) - overshoot # Seen by an encoder before the gate endstop
 
                 # A collision may slip so commanded travel is not a safe retraction
                 # distance. Reverse home to the gate, which also measures the bowden
@@ -167,11 +168,13 @@ class CalibrationMixin:
                     mmu._load_bowden(approximate_length, start_pos=overshoot)
                     mmu.log_info("Finding extruder gear position (try #%d of %d)..." % (i+1, repeats))
                     mmu._home_to_extruder(extruder_homing_max)
-                    measured = mmu.get_encoder_distance(dwell=True) + mmu.get_encoder_dead_space()
+                    measured = mmu.get_encoder_distance(dwell=True) - pickup + mmu.get_encoder_dead_space()
                     spring = selector.filament_release(measure=True)
+                    measured -= spring
                 finally:
+                    # Budget covers everything the load was allowed to move
                     reference = abs(mmu._unload_gate(
-                        extra_homing=approximate_length + extruder_homing_max + overshoot))
+                        extra_homing=approximate_length + extruder_homing_max + mmu_unit.p.extruder_homing_max + overshoot))
 
                 # Gate found well short of what the encoder saw on the way in
                 if reference < measured * 0.9:
