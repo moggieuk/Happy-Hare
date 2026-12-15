@@ -33,6 +33,7 @@ class MmuExtruderWrapper():
 
         self.connected_units = [mmu_unit]       # mmu_unit is just the first to load, not necessarily all
 
+        self.cut_fragment_tail = None  # Verified upstream end, mm from nozzle, this session only
         self.filament_cut_fragment = 0.          # Filament left in the hotend by a tip cut (excludes calibrated residual)
         self.filament_remaining_color = ''   # Color of remaining filament, empty if unknown
         self.filament_remaining_material = ""   # Material last fully loaded and purged into the extruder
@@ -181,7 +182,8 @@ class MmuExtruderWrapper():
         self._run_current_percent = 100
 
 
-    def set_filament_cut_fragment(self, length, color=''):
+    def set_filament_cut_fragment(self, length, color='', tail=None):
+        self.cut_fragment_tail = tail
         self.filament_cut_fragment = length
         self.var_manager.set(VARS_MMU_FILAMENT_REMAINING, max(0, round(length, 1))) # TODO TEMP Legacy non-namespaced name still read by Mainsail/Fluidd UI
         self.var_manager.set(VARS_MMU_FILAMENT_CUT_FRAGMENT, max(0, round(length, 1)), self.name)

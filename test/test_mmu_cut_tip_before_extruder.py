@@ -137,6 +137,15 @@ class BeforeExtruderCutCase(unittest.TestCase):
         self.hh.run_gcode('MMU_UNLOAD')
         return self.hh.gcode.executed[start:]
 
+    def load_with_covered_sensor(self):
+        self.unload()
+        self.assert_unloaded()
+        self.moves.clear()
+        # The model has no fragment, so press the sensor as the extruder load starts
+        load_extruder = self.mmu._load_extruder
+        self.mmu._load_extruder = lambda *a, **k: (self.hh.sensor('toolhead').set(True), load_extruder(*a, **k))[1]
+        self.hh.run_gcode('MMU_LOAD')
+
     def traces(self):
         return [m[0] for m in self.moves]
 
@@ -384,17 +393,15 @@ class TestCutFragmentLeftOnToolheadSensor(BeforeExtruderCutCase):
     PUSHBACK_LENGTH = 20.0          # Fragment [20, 80] still across the toolhead sensor at 75.8
     DISABLE_SENSORS = ('extruder',)
 
-    # KNOWN ISSUE: the pushback is assumed to clear the toolhead sensor. If it doesn't, the
-    # fragment trips the "Possible toolhead sensor malfunction" check on the next load
-    @unittest.expectedFailure
     def test_next_load_with_the_fragment_on_the_toolhead_sensor(self):
-        self.unload()
+        self.load_with_covered_sensor()
         self.assertEqual(self.hh.errors, [])
-        # The model has no fragment, so press the sensor as the extruder load starts
-        load_extruder = self.mmu._load_extruder
-        self.mmu._load_extruder = lambda *a, **k: (self.hh.sensor('toolhead').set(True), load_extruder(*a, **k))[1]
-        self.hh.run_gcode('MMU_LOAD')
-        self.assertEqual(self.hh.errors, [])
+        self.assertNotIn('Homing to toolhead sensor', self.traces())
+        self.assertAlmostEqual(self.fil.tip[0] + self.fragment + 2., self.nozzle, delta=0.5)
+        self.assertIsNone(self.extruder.cut_fragment_tail)
+        self.assertAlmostEqual(self.load_length()[0], 85.1 - self.fragment - 2., places=1)
+        self.assertEqual(self.extruder.filament_cut_fragment, 0.)
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
 
 
 class TestCutClearOfToolheadSensor(BeforeExtruderCutCase):
@@ -403,6 +410,11 @@ class TestCutClearOfToolheadSensor(BeforeExtruderCutCase):
     BLADE_POS = 100.0               # Gears at 85.1, toolhead sensor at 75.8
     PUSHBACK_LENGTH = 30.0          # Fragment [10, 70] clears the toolhead sensor
     DISABLE_SENSORS = ('extruder',)
+
+    def test_fragment_clear_of_sensor_cannot_explain_a_trigger(self):
+        self.load_with_covered_sensor()
+        self.assertTrue(any('Possible toolhead sensor malfunction' in e for e in self.hh.errors))
+        self.assertEqual(self.load_length(), [])
 
     def test_toolhead_sensor_homes_the_next_load(self):
         self.unload()

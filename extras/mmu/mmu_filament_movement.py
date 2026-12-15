@@ -1869,17 +1869,26 @@ class MmuFilamentMovement:
 
             fhomed = False
 
-            if has_toolhead:
-                # With toolhead sensor for best accuracy we always first home to
-                # toolhead sensor past the extruder entrance. The remaining load
-                # distance is then relative to the toolhead sensor, not the
-                # extruder gears/entrance.
-                if self.sensor_manager.check_sensor(SENSOR_TOOLHEAD):
+            if has_toolhead and self.sensor_manager.check_sensor(SENSOR_TOOLHEAD):
+                # A verified cut can leave the fragment across the switch. There
+                # is no rising edge to home to until the fragment is displaced.
+                tail = u.extruder_wrapper.cut_fragment_tail
+                fragment = u.extruder_wrapper.filament_cut_fragment
+                sensor_pos = u.toolhead_wrapper.p.toolhead_sensor_to_nozzle
+                if not (tail is not None and fragment > 0 and
+                        tail - fragment <= sensor_pos <= tail < u.toolhead_wrapper.p.toolhead_extruder_to_nozzle):
                     raise MmuError(
                         "Possible toolhead sensor malfunction - filament detected "
                         "before it entered the extruder."
                     )
+                self.log_debug("Cut fragment covers toolhead sensor, loading from extruder gears")
+                has_toolhead = False
+                if extra_homing > 0:
+                    self.move_filament("Completing bowden move to extruder gears", extra_homing,
+                                       motor="gear", speed=u.p.gear_short_move_speed, accel=u.p.gear_short_move_accel)
+                    bowden_extra = extra_homing
 
+            if has_toolhead:
                 homing_max = extra_homing + u.p.toolhead_homing_max
 
                 self.log_debug(
@@ -3159,6 +3168,7 @@ class MmuFilamentMovement:
 
             # Perform the tip forming move and establish park_pos
             initial_encoder_position = self.get_encoder_distance()
+            pushback = self.cut_pushback_length(live=True) if before_extruder else None
             park_pos, remaining, reported = self._do_form_tip()
             measured = self.get_encoder_distance(dwell=None) - initial_encoder_position
 
@@ -3205,7 +3215,8 @@ class MmuFilamentMovement:
                 if self.gate_selected >= 0
                 else ''
             )
-            u.extruder_wrapper.set_filament_cut_fragment(remaining, color)
+            tail = park_pos - pushback if before_extruder and reported else None
+            u.extruder_wrapper.set_filament_cut_fragment(remaining, color, tail=tail)
 
             cut_fragment = remaining if reported else 0.
             self.log_trace_exit(f"form_tip_standalone() => (detected={detected}, cut_fragment={cut_fragment})")
