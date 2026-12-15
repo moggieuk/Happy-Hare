@@ -274,6 +274,7 @@ class TestInsertRemoveHandlers(RunoutFilterTestCase):
 
         self.assertEqual(self.mmu.gate_maps.gate_status[gate], GATE_EMPTY)
         self.assertEqual(self.hh.errors, [])
+        self.assertTrue(any('sensor bounced' in line for line in self.hh.console))
 
     def test_remove_marks_gate_empty(self):
         gate = 1
@@ -316,6 +317,7 @@ class TestInsertRemoveHandlers(RunoutFilterTestCase):
 
         self.assertEqual(self.mmu.gate_maps.gate_status[gate], GATE_AVAILABLE)
         self.assertEqual(self.hh.errors, [])
+        self.assertTrue(any('sensor bounced' in line for line in self.hh.console))
 
 
 class TestNonGateInsertValidation(unittest.TestCase):
@@ -338,6 +340,7 @@ class TestNonGateInsertValidation(unittest.TestCase):
         self.hh.run_gcode('__MMU_SENSOR_INSERT SENSOR=%s' % self.sensor_name)
 
         self.assertEqual(self.hh.errors, [])
+        self.assertTrue(any('sensor bounced' in line for line in self.hh.console))
 
     def test_unreadable_extruder_insert_still_reports_a_fault(self):
         self.hh.sensor(self.sensor_name).sensor.runout_helper.sensor_enabled = False

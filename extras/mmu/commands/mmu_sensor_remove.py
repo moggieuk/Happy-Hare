@@ -70,9 +70,16 @@ class MmuSensorRemoveCommand(BaseCommand):
 
                 # Removal callbacks are queued behind any running command, so the
                 # filament may be back by the time this one is delivered.
+                queued = mmu.sensor_manager.event_was_queued(eventtime)
                 sensor_state = mmu.sensor_manager.check_event_sensor(raw_sensor, gate, eventtime=eventtime)
                 if sensor_state is True:
-                    mmu.log_debug("Ignoring stale remove on %s (still detects filament)" % raw_sensor)
+                    if queued:
+                        mmu.log_debug("Ignoring stale remove on %s (still detects filament)" % raw_sensor)
+                    else:
+                        mmu.log_warning(
+                            "Remove on %s ignored because the sensor bounced (still detects filament). "
+                            "Consider increasing sensor_min_debounce_delay" % raw_sensor
+                        )
                     return
                 if sensor_state is None:
                     mmu.log_assertion(

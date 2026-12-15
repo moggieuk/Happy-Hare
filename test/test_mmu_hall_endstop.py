@@ -77,11 +77,13 @@ class TestHallAsExtruderSensor(_HallEndstopBoot):
         self.feed(1.0)
         eventtime = self.hh.reactor.monotonic()
         self.feed(0.0)
+        self.hh.reactor.advance(25.0)
         self.assertIs(mmu.sensor_manager.check_event_sensor('default:extruder'), False)
         with patch.object(mmu, 'load_sequence') as load:
             self.hh.run_gcode('__MMU_SENSOR_INSERT SENSOR=default:extruder EVENTTIME=%s' % eventtime)
         load.assert_not_called()
         self.assertEqual(self.hh.errors, [])
+        self.assertFalse(any('sensor bounced' in line for line in self.hh.console))
 
     def test_status_reports_the_hall_reading(self):
         # What Mainsail/Fluidd show for the sensor, so a user can calibrate against it
