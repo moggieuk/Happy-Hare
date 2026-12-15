@@ -165,6 +165,12 @@ class ReplayState:
         sensors = manager.get_sensor_states(all_sensors=True)
         active = {id(sensor) for _, sensor in manager.get_sensor_states().values()}
         units = {}
+
+        def encoder_state(encoder):
+            return plain(dict(name=encoder.name, distance=encoder.get_distance(), status=encoder.get_status(now),
+                parameters=self.select(encoder, ('resolution', 'desired_headroom',
+                    'average_samples', 'calibration_length', 'no_movement_samples', 'flowrate_samples'))))
+
         for unit in mmu.mmu_machine.units:
             encoder = unit.encoder
             buffer = unit.buffer
@@ -183,9 +189,10 @@ class ReplayState:
                               retracted_length=unit.extruder_wrapper.retracted_length,
                               target_temperature=mmu.printer.lookup_object(unit.extruder_wrapper.name).get_heater().target_temp,
                               **unit.extruder_wrapper.get_status(now))),
-                encoder=None if encoder is None else plain(dict(name=encoder.name, distance=encoder.get_distance(), status=encoder.get_status(now),
-                    parameters=self.select(encoder, ('resolution', 'desired_headroom',
-                        'average_samples', 'calibration_length', 'no_movement_samples', 'flowrate_samples')))),
+                encoder=None if encoder is None else encoder_state(encoder),
+                # Only with an encoder per gate: every wheel, by name
+                **({'encoders': {e.name: dict(encoder_state(e), gates=[g for g in unit.gate_range() if unit.encoder_for(g) is e])
+                                 for e in unit.encoders}} if len(unit.encoders) > 1 else {}),
                 buffer=None if buffer is None else plain(dict(
                     name=buffer.name, **self.select(buffer, ('buffer_range', 'buffer_maxrange', 'buffer_spring_state')),
                     proportional=buffer.proportional_sensor is not None,

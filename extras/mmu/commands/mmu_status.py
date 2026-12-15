@@ -86,7 +86,8 @@ class MmuStatusCommand(BaseCommand):
             lines.append(f"{UI_CASCADE} {unit.selector.get_mmu_status_config()}\n")
             if unit.has_encoder():
                 if len(unit.encoders) > 1:
-                    lines.append(f"{UI_CASCADE} Encoder per gate, {unit.encoder.name} reads {unit.encoder.get_distance():.1f}mm\n")
+                    others = ", ".join(f"{e.name} {e.get_distance():.1f}mm" for e in unit.encoders if e is not unit.encoder)
+                    lines.append(f"{UI_CASCADE} Encoder per gate, {unit.encoder.name} reads {unit.encoder.get_distance():.1f}mm ({others})\n")
                 else:
                     lines.append(f"{UI_CASCADE} Encoder reads {unit.encoder.get_distance():.1f}mm\n")
             if unit.has_buffer():

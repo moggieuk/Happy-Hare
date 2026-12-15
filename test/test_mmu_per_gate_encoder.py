@@ -181,6 +181,20 @@ class TestAddressing(PerGateTestCase):
         self.assertEqual([round(self.enc[g].get_distance()) for g in GATES], [0, 0, 50, 70])
 
 
+    def test_every_wheel_is_reported(self):
+        from extras.mmu.telemetry.capture import ReplayState
+        self.hh.run_gcode('MMU_SELECT GATE=1')
+        self.enc[3].set_distance(33.0)
+        at = len(self.hh.console)
+        self.hh.run_gcode('MMU_STATUS')
+        self.assertTrue(any('g1 reads' in l and 'g3 33.0mm' in l for l in self.hh.console[at:]),
+                        self.hh.console[at:])
+        self.assertEqual(self.unit.get_status(0)['encoders'], NAMES)
+        wheels = ReplayState(self.mmu)()['printer']['mmu_machine']['units']['unit0']['encoders']
+        self.assertEqual(wheels['g3']['distance'], 33.0)
+        self.assertEqual(wheels['g3']['gates'], [3])
+
+
 class TestSharedPath(PerGateTestCase):
 
     def test_a_wheel_per_gate_still_protects_the_occupied_merge(self):
