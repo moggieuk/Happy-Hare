@@ -1843,6 +1843,10 @@ class MmuFilamentMovement:
                 tail - fragment <= sensor_pos <= tail < u.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
 
 
+    def _toolhead_sensor_reads_fragment(self):
+        return bool(self.sensor_manager.check_sensor(SENSOR_TOOLHEAD)) and self._fragment_covers_toolhead_sensor()
+
+
     def _load_extruder(self, extruder_only=False, extra_homing=0.):
         """
         Advance filament from the extruder entrance region to the nozzle.
@@ -3970,7 +3974,12 @@ class MmuFilamentMovement:
         es = self.sensor_manager.check_sensor(SENSOR_EXTRUDER_ENTRY)
         gs = self.sensor_manager.check_sensor(self.sensor_manager.get_qualified_endstop_name(u.p.gate_homing_endstop))
 
-        filament_detected = self.sensor_manager.check_any_sensors_in_path()
+        # A toolhead sensor resting on the cut fragment says nothing about the filament
+        reads_fragment = self._toolhead_sensor_reads_fragment()
+        if reads_fragment:
+            ts = None
+
+        filament_detected = self.sensor_manager.check_any_sensors_in_path(exclude=SENSOR_TOOLHEAD if reads_fragment else None)
         looks_loaded = self.sensor_manager.check_all_sensors_in_path()
         if not filament_detected:
             filament_detected = self.check_filament_in_mmu() # Checks sensors including buffer and encoder tests
@@ -4071,7 +4080,8 @@ class MmuFilamentMovement:
         self.log_debug("Checking for filament in MMU...")
 
         # First check sensors in filament path
-        detected = self.sensor_manager.check_any_sensors_in_path()
+        detected = self.sensor_manager.check_any_sensors_in_path(
+            exclude=SENSOR_TOOLHEAD if self._toolhead_sensor_reads_fragment() else None)
 
         # Check resting position of sprung sync-feedback buffer for positive identification of filament
         if not detected and u.has_buffer():
@@ -4146,7 +4156,7 @@ class MmuFilamentMovement:
 
         # Now toolhead if fitted
         ts = self.sensor_manager.check_sensor(SENSOR_TOOLHEAD)
-        if ts is True:
+        if ts is True and not self._fragment_covers_toolhead_sensor():
             return True
 
         if self.sensor_manager.has_sensor(SENSOR_PROPORTIONAL):

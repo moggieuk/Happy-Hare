@@ -428,6 +428,22 @@ class TestCutFragmentLeftOnToolheadSensor(BeforeExtruderCutCase):
         self.assertEqual(restored.filament_cut_fragment, 0.)
         self.assertIsNone(restored.cut_fragment_tail)
 
+    def test_recover_leaves_the_filament_unloaded(self):
+        self.unload()
+        self.hh.run_gcode('MMU_RECOVER')
+        baseline = self.mmu.filament_pos
+        self.hh.sensor('toolhead').set(True)
+        self.hh.run_gcode('MMU_RECOVER')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, baseline)
+        self.assertNotEqual(baseline, FILAMENT_POS_LOADED)
+
+    def test_status_reports_the_fragment_position(self):
+        self.unload()
+        self.assertEqual(self.extruder.get_status(0)['filament_cut_fragment_tail'], self.BLADE_POS - self.PUSHBACK_LENGTH)
+        self.load_with_covered_sensor()
+        self.assertIsNone(self.extruder.get_status(0)['filament_cut_fragment_tail'])
+
     def test_next_load_with_the_fragment_on_the_toolhead_sensor(self):
         self.load_with_covered_sensor()
         self.assertEqual(self.hh.errors, [])

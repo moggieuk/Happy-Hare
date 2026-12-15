@@ -599,12 +599,13 @@ class MmuSensorManager:
         return all(state is not False for state in sensors.values())
 
 
-    def check_any_sensors_in_path(self):
+    def check_any_sensors_in_path(self, exclude=None):
         """
         Return True if any sensor in the active filament path is triggered.
-        Excludes mmu entry sensors. Returns None if no sensors are available.
+        Excludes mmu entry sensors and the named sensor. Returns None if no sensors are available.
         """
         sensors = self.get_all_sensors_for_gate(self.mmu.gate_selected)
+        sensors.pop(exclude, None)
         if all(state is None for state in sensors.values()): return None
         return any(state is True for state in sensors.values())
 

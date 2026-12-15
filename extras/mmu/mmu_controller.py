@@ -4826,7 +4826,7 @@ class MmuWrapperResumeCommand(BaseCommand):
                 self.mmu._mmu_unlock()
 
             # Decide if we are ready to resume and give user opportunity to fix state first
-            if self.mmu.sensor_manager.check_sensor(SENSOR_TOOLHEAD) is True:
+            if self.mmu.sensor_manager.check_sensor(SENSOR_TOOLHEAD) is True and not self.mmu._fragment_covers_toolhead_sensor():
                 self.mmu.set_filament_pos_state(FILAMENT_POS_LOADED, silent=True)
                 self.mmu.log_always("Automatically set filament state to LOADED based on toolhead sensor")
             if self.mmu.filament_pos not in [FILAMENT_POS_UNLOADED, FILAMENT_POS_LOADED]:

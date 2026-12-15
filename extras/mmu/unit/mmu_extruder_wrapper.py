@@ -239,6 +239,7 @@ class MmuExtruderWrapper():
             'extruder_name': self.name,
             'extruder_filament_remaining': round(self.filament_cut_fragment + residual, 2),
             'filament_cut_fragment': round(self.filament_cut_fragment, 2), # TODO Use this printer variable in UI's
+            'filament_cut_fragment_tail': None if self.cut_fragment_tail is None else round(self.cut_fragment_tail, 2),
             'filament_remaining_color': self.filament_remaining_color, # TODO Use this printer variable in UI's
             'filament_remaining_material': self.filament_remaining_material,
             'filament_remaining_temp': self.filament_remaining_temp,
