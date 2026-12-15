@@ -113,20 +113,15 @@ if BOARD_TYPE_EMB_C
 
   # The Multi LED Button PCB is normally open; invert its pull-up inputs.
   config PIN_EJECT_BUTTON_0
-    default "^!$(MCU_NAME):PA10" if BOOL_EMU_MULTI_LED_BUTTON_PCB
-    default "^$(MCU_NAME):PA10"
+    default "^!$(MCU_NAME):PA10"
   config PIN_EJECT_BUTTON_1
-    default "^!$(MCU_NAME):PD9" if BOOL_EMU_MULTI_LED_BUTTON_PCB
-    default "^$(MCU_NAME):PD9"
+    default "^!$(MCU_NAME):PD9"
   config PIN_EJECT_BUTTON_2
-    default "^!$(MCU_NAME):PD8" if BOOL_EMU_MULTI_LED_BUTTON_PCB
-    default "^$(MCU_NAME):PD8"
+    default "^!$(MCU_NAME):PD8"
   config PIN_EJECT_BUTTON_3
-    default "^!$(MCU_NAME):PC7" if BOOL_EMU_MULTI_LED_BUTTON_PCB
-    default "^$(MCU_NAME):PC7"
+    default "^!$(MCU_NAME):PC7"
   config PIN_EJECT_BUTTON_4
-    default "^!$(MCU_NAME):PC6" if BOOL_EMU_MULTI_LED_BUTTON_PCB
-    default "^$(MCU_NAME):PC6"
+    default "^!$(MCU_NAME):PC6"
 
   # FAN1..5 are circulation fans. Happy Hare's per-gate managed-fan
   # configuration uses the shared MCU temperature to start or stop them.

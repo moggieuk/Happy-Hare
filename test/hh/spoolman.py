@@ -491,6 +491,9 @@ LIBRARY_MATERIALS = [('PLA', 210, 60, 1.24), ('PLA+', 215, 60, 1.24), ('PETG', 2
 LIBRARY_VENDORS = ['Polymaker', 'Prusament', 'eSun', 'Bambu Lab', 'Sunlu', 'Overture', 'Fiberlogy', 'Elegoo']
 LIBRARY_FINISHES = ['Basic', 'Matte', 'Silk', 'Galaxy', 'Pro', 'High Speed', 'Translucent']
 LIBRARY_PRINTERS = ['voron-24', 'trident']
+# Always there, as the first spools: the extremes of colour and translucency a page has to draw
+LIBRARY_FIXED_COLOURS = [('White', 'FFFFFF'), ('Translucent White', 'FFFFFF20'),
+                         ('Black', '000000'), ('Translucent Black', '00000080')]
 
 
 def library_spools(rng, gate_spools=(), count=100):
@@ -498,7 +501,7 @@ def library_spools(rng, gate_spools=(), count=100):
     add_spool() kwargs for a Spoolman of `count` spools: those given for the MMU's gates,
     scattered among a repeatable mix of full, part used, empty and unweighed spools, a few
     multi-colour filaments, a few archived, a few that another printer's MMU holds, about half
-    with an RFID tag, and gaps where spools were deleted.
+    with an RFID tag, and gaps where spools were deleted. The fixed colours come first.
     """
     def colour():
         return '%02X%02X%02X' % tuple(rng.randrange(256) for _ in range(3))
@@ -507,8 +510,10 @@ def library_spools(rng, gate_spools=(), count=100):
         """About a fifth of filament is translucent: its colour carries an alpha"""
         return colour() + ('%02X' % rng.randrange(0x50, 0xB1) if rng.random() < 0.2 else '')
 
+    fixed = [dict(name='PLA %s' % name, material='PLA', vendor=LIBRARY_VENDORS[0], color_hex=hex_colour,
+                  extruder_temp=210, bed_temp=60, density=1.24) for name, hex_colour in LIBRARY_FIXED_COLOURS]
     spools = []
-    for _ in range(max(0, count - len(gate_spools))):
+    for _ in range(max(0, count - len(gate_spools) - len(fixed))):
         material, extruder, bed, density = rng.choice(LIBRARY_MATERIALS)
         spool = dict(name='%s %s' % (material, rng.choice(LIBRARY_FINISHES)), material=material,
                      vendor=rng.choice(LIBRARY_VENDORS), color_hex=filament_colour(), extruder_temp=extruder,
@@ -533,4 +538,4 @@ def library_spools(rng, gate_spools=(), count=100):
     for spool in others:
         if rng.random() < 0.5:
             spool['uid'] = '04%012X' % rng.getrandbits(48)
-    return spools
+    return fixed + spools

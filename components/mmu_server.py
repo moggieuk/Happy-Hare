@@ -1493,15 +1493,16 @@ class MmuServer:
             if not gate_ids:
                 return True
 
-            gate_dict = {
-                gate: (
-                    {'spool_id': -1} if spool_id < 0 else
-                    self.spool_location.get(spool_id)[2].copy()
-                    if self.spool_location.get(spool_id)
-                    else logging.error(f"Spool id {spool_id} requested but not found in spoolman")
-                )
-                for gate, spool_id in gate_ids
-            }
+            gate_dict = {}
+            for gate, spool_id in gate_ids:
+                if spool_id < 0:
+                    gate_dict[gate] = {'spool_id': -1}
+                elif self.spool_location.get(spool_id):
+                    gate_dict[gate] = self.spool_location.get(spool_id)[2].copy()
+                else:
+                    await self._log_n_send(f"SpoolId {spool_id} not found in Spoolman", error=True, silent=False)
+            if not gate_dict:
+                return True
             try:
                 await self.klippy_apis.run_gcode(f"MMU_GATE_MAP MAP=\"{gate_dict}\" {'REPLACE=1' if replace else ''} FROM_SPOOLMAN=1 QUIET=1")
             except Exception as e:

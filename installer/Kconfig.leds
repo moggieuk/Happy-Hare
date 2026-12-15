@@ -97,8 +97,7 @@ if MMU_HAS_LEDS
         Select if each EMU lane uses the optional Multi LED Button PCB.
         It provides four exit LEDs and one box/entry LED per lane.
         The standard D2F button layout uses one exit and one entry LED.
-        This setting also selects the default eject-button polarity.
-        It changes default values only. Reset manually changed LED or eject pin
+        This setting changes LED defaults only. Reset manually changed LED
         settings to apply the selected layout.
 
 

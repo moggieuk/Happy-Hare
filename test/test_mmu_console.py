@@ -421,6 +421,13 @@ class TestRenderer(unittest.TestCase):
 
     NEUTRAL = NEUTRAL_SGR
 
+    def test_error_is_red_without_its_mark_in_color(self):
+        for out in (console_mod.html_to_ansi('!! boom', color=True), console_mod.error_line('boom', True)):
+            self.assertNotIn('!!', out)
+            self.assertIn('\033[1;31m', out)
+        self.assertEqual(console_mod.html_to_ansi('!! boom', color=False), '!! boom')
+        self.assertEqual(console_mod.error_line('boom', False), '!! boom')
+
     def assert_no_line_leaks(self, rendered):
         check_no_line_leaks(self, rendered)
 
@@ -632,6 +639,21 @@ class TestBootupOutput(unittest.TestCase):
         self.assertFalse(console.hh.sensor('unit0:mmu_shared_exit').present)
         self.assertEqual(console.failures, 0)
         self.assertEqual(console.hh.errors, [])
+
+    def test_vivid_unload_by_eject_leaves_filament_at_its_park(self):
+        """An unload by MMU_EJECT must leave the filament where Happy Hare parked it."""
+        console = console_mod.Console(console_mod.parse_args(
+            ['--profile', 'ercf_vvd', '--no-log', '--plain']))
+        self.addCleanup(console.close)
+        console.boot()
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            console.run_command('T9')
+            console.run_command('MMU_EJECT')
+
+        self.assertEqual(console.hh.mmu.gate_status[10], 2)
+        self.assertTrue(console.hh.sensor('mmu_exit_10').present)
+        self.assertEqual(console.failures, 0)
 
     def test_preload_requires_explicit_filament_placement_after_eject(self):
         """Raw gcode must preserve the missing-filament failure; /place sets the scene."""
@@ -1690,6 +1712,12 @@ class TestProfilePicker(unittest.TestCase):
         return console_mod.choose_startup_profile(
             self.profiles(), input_fn=lambda _prompt: next(answers))
 
+    def test_descriptions_fit_the_picker(self):
+        for profile in profiles.CONSOLE_PROFILES:
+            shown = profile.description + (' (default)' if profile.name == console_mod.DEFAULT_PROFILE else '')
+            with self.subTest(profile=profile.name):
+                self.assertLessEqual(len(shown), profiles.MAX_DESCRIPTION)
+
     def test_enter_chooses_the_default(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.choose(['']), 'ercf_vvd')
@@ -1955,7 +1983,7 @@ class TestConsoleScript(unittest.TestCase):
 
     def test_mmu_help_only_marks_actual_gcode_macros(self):
         rc, out = self._run(
-            ['MMU_HELP'],
+            ['MMU_HELP ALL=1 INTERNAL=1'],
             ['--header', 'off', '--profile', 'nfc_per_gate'])
         self.assertEqual(rc, 0, out[-2000:])
         self.assertIn('MMU_RFID_INIT', out)
@@ -1963,6 +1991,19 @@ class TestConsoleScript(unittest.TestCase):
         self.assertIn('MMU_RFID_READ', out)
         self.assertNotIn('MMU_RFID_READ²', out)
         self.assertIn('MMU_COLD_PULL²', out)
+
+    def test_mmu_help_keeps_directly_registered_commands_internal(self):
+        args = ['--header', 'off', '--profile', 'nfc_per_gate']
+        rc, out = self._run(['MMU_HELP'], args)
+        self.assertEqual(rc, 0, out[-2000:])
+        self.assertNotIn('MMU_RFID_INIT', out)
+        self.assertNotIn('MMU_STEPPER_STATUS', out)
+        self.assertIn('MMU_DUMP_VARS²', out)
+
+        rc, out = self._run(['MMU_HELP INTERNAL=1'], args)
+        self.assertEqual(rc, 0, out[-2000:])
+        self.assertIn('MMU_RFID_INIT', out)
+        self.assertIn('MMU_STEPPER_STATUS', out)
 
     def test_vars_reports_both_status_objects(self):
         rc, out = self._run(['/vars'], ['--header', 'off'])
@@ -2517,6 +2558,20 @@ class TestTheDefaultProfile(unittest.TestCase):
         gate_row = mmu.gate_maps.gate_map_to_string().splitlines()[gate + 2]
         self.assertIn('(%s' % square, gate_row)
         self.assertIn(grey, mmu.get_filament_position_string())
+
+    def test_residual_of_unknown_color_is_stored_empty_and_renders_the_webui_grey(self):
+        from extras.mmu.mmu_constants import UNKNOWN_FILAMENT_COLOR, VARS_MMU_FILAMENT_REMAINING_COLOR
+
+        mmu = self.console.hh.mmu
+        mmu.gate_color[mmu.gate_selected] = 'ff0000'
+        wrapper = mmu.mmu_unit().extruder_wrapper
+        wrapper.set_filament_cut_fragment(5.)
+        self.assertEqual(wrapper.filament_remaining_color, '')
+        # The legacy saved variable keeps the grey for UIs that do not yet read empty as unknown
+        saved = wrapper.var_manager.get
+        self.assertEqual(saved(VARS_MMU_FILAMENT_REMAINING_COLOR, None, wrapper.name), '')
+        self.assertEqual(saved(VARS_MMU_FILAMENT_REMAINING_COLOR, None), UNKNOWN_FILAMENT_COLOR)
+        self.assertIn('{{%s}}' % UNKNOWN_FILAMENT_COLOR.lstrip('#').lower(), mmu.get_filament_position_string())
 
     def test_the_homing_chatter_stays_out_of_the_banner(self):
         """
@@ -3142,7 +3197,7 @@ class TestTd1Simulation(unittest.TestCase):
         self.assertIn('MMU NFC readers:', message)
         self.assertIn('MMU TD-1 readers:', message)
         for head in ('shared:   enabled=1, active=1, alive=1,',
-                     'shared:   enabled=1, connected=1, mode=',
+                     'offpath:  enabled=1, connected=1, mode=',
                      'gate 12:  enabled=1, active=1, alive=1,',
                      'gate 12:  enabled=1, connected=1, mode='):
             self.assertIn(head, message)
@@ -3160,7 +3215,7 @@ class TestTd1Simulation(unittest.TestCase):
         self.assertEqual(console.hh.errors, [])
 
     def test_a_gate_with_no_scanner_of_its_own_says_so(self):
-        console = self._console('--profile', 'td1_per_gate')
+        console = self._console('--profile', 'td1_advanced')
         self.assertIn('no TD-1 scanner serves gate 2', self._meta(console, '/td1 1.5 ffffff 2'))
 
 
@@ -3241,6 +3296,19 @@ class TestSharedNfcSimulation(unittest.TestCase):
         self.assertEqual(mmu.gate_spool_rfid[0], 'BADCAFE005')
         self.assertEqual(mmu.gate_filament_name[0], 'PLA Matte')
         self.assertEqual(self.console.hh.errors, [])
+
+    def test_a_staged_tag_and_when_it_is_discarded_are_in_status(self):
+        mmu = self.console.hh.mmu
+        self._meta('/tag BADCAFE005 unit0')
+        now = mmu.reactor.monotonic()
+        status = mmu.get_status(now)
+        self.assertEqual(status['pending_nfc_tag'], dict(uid='BADCAFE005', unit=0, deep_read=False))
+        self.assertIsInstance(status['pending_spool_id_timeout'], int)
+        self.assertTrue(now < status['pending_spool_id_timeout'] <= now + mmu.p.spoolman_pending_id_timeout + 1)
+        mmu.cancel_pending()
+        status = mmu.get_status(mmu.reactor.monotonic())
+        self.assertIsNone(status['pending_nfc_tag'])
+        self.assertIsNone(status['pending_spool_id_timeout'])
 
     def test_a_gate_with_no_reader_says_so_and_names_the_unit(self):
         """

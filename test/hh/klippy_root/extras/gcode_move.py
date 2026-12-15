@@ -18,7 +18,7 @@ class GCodeMove:
     def __init__(self, config):
         self.printer = config.get_printer()
         self.absolute_coord = True
-        self.absolute_extrude = True
+        self.allow_absolute_extrude = True
         self.speed = 25.
         self.speed_factor = 1. / 60.
         self.extrude_factor = 1.
@@ -65,7 +65,7 @@ class GCodeMove:
                     absolute_coord = self.absolute_coord
                     if axis == 'E':
                         v *= self.extrude_factor
-                        if not self.absolute_extrude:
+                        if not self.allow_absolute_extrude:
                             absolute_coord = False
                     if absolute_coord:
                         self.last_position[pos] = v + self.base_position[pos]
@@ -98,10 +98,10 @@ class GCodeMove:
         self.absolute_coord = False
 
     def cmd_M82(self, gcmd):
-        self.absolute_extrude = True
+        self.allow_absolute_extrude = True
 
     def cmd_M83(self, gcmd):
-        self.absolute_extrude = False
+        self.allow_absolute_extrude = False
 
     def cmd_G92(self, gcmd):
         offsets = [gcmd.get_float(a, None) for a in 'XYZE']
@@ -128,7 +128,7 @@ class GCodeMove:
     def cmd_SAVE_GCODE_STATE(self, gcmd):
         self.saved_states[gcmd.get('NAME', 'default')] = {
             'absolute_coord': self.absolute_coord,
-            'absolute_extrude': self.absolute_extrude,
+            'absolute_extrude': self.allow_absolute_extrude,
             'base_position': list(self.base_position),
             'last_position': list(self.last_position),
             'homing_position': list(self.homing_position),
@@ -143,7 +143,7 @@ class GCodeMove:
         if state is None:
             raise gcmd.error('Unknown g-code state: %s' % (name,))
         self.absolute_coord = state['absolute_coord']
-        self.absolute_extrude = state['absolute_extrude']
+        self.allow_absolute_extrude = state['absolute_extrude']
         e_diff = self.last_position[3]-state['last_position'][3]
         self.base_position = list(state['base_position'])
         # Restore the G-code origin, not physical extrusion already performed.
@@ -182,7 +182,7 @@ class GCodeMove:
             'speed': self.speed / self.speed_factor,
             'extrude_factor': self.extrude_factor,
             'absolute_coordinates': self.absolute_coord,
-            'absolute_extrude': self.absolute_extrude,
+            'absolute_extrude': self.allow_absolute_extrude,
             'homing_origin': Coord(*self.homing_position[:4]),
             'position': Coord(*self.last_position[:4]),
             'gcode_position': Coord(*[lp - bp for lp, bp in

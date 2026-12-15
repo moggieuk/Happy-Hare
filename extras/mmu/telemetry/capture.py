@@ -41,23 +41,23 @@ def changes(previous, current, path=()):
             result.append(dict(path=list(child), remove=True))
         elif key not in previous:
             result.append(dict(path=list(child), value=current[key]))
+        elif previous[key] == current[key]:
+            continue  # Most of the state is unchanged at any one event
         elif isinstance(previous[key], dict) and isinstance(current[key], dict):
             result.extend(changes(previous[key], current[key], child))
-        elif previous[key] != current[key]:
+        else:
             result.append(dict(path=list(child), value=current[key]))
     return result
 
 
+def display_hex(color):
+    """Hex for the Happy Hare Console: six digits, then two of alpha if translucent; grey when the colour is unset"""
+    from ..mmu_utils import MmuColorUtils
+    return MmuColorUtils.color_to_rgb_hex(color, '808182')
+
+
 def display_color(color):
-    """Six-digit hex for the Happy Hare Console, grey when the colour is unset"""
-    from ..mmu_utils import MmuColorUtils
-    return MmuColorUtils.color_to_rgb_hex(color, '808182')[:6]
-
-
-def display_alpha(color):
-    """The alpha of a translucent filament colour as two hex digits, empty when it has none"""
-    from ..mmu_utils import MmuColorUtils
-    return MmuColorUtils.color_to_rgb_hex(color, '808182')[6:8]
+    return display_hex(color)[:6]
 
 
 def apply_changes(state, delta):
@@ -85,13 +85,26 @@ def merge(target, source):
 class ReplayState:
     """
     Read a small allowlist directly, avoiding the broad mmu.get_status scan.
-    Tunable parameter sets are read once by static(); runtime edits arrive as config_changed events.
+    Tunable parameter sets are read by static(): once at the start, then only when a command ends.
+    Runtime edits made through the parameter sets arrive as config_changed events.
     """
     # Gate map attributes shown for a spool, beside the status, colour and weights read above
-    GATE_MAP_ATTRIBUTES = ('gate_filament_name', 'gate_material', 'gate_vendor', 'gate_td', 'gate_temperature',
-                           'gate_spool_id', 'gate_speed_override', 'gate_spool_rfid', 'ttg_map', 'endless_spool_groups')
+    GATE_MAP_ATTRIBUTES = ('gate_filament_name', 'gate_material', 'gate_vendor', 'gate_temperature',
+                           'gate_spool_id', 'gate_speed_override', 'gate_spool_rfid', 'gate_td1_color', 'ttg_map',
+                           'endless_spool_groups')
+    GATE_FLOAT_ATTRIBUTES = ('gate_td', 'gate_initial_weight', 'gate_remaining_weight')
     MACRO_VARIABLES = ('blade_pos', 'cutter_before_extruder',
                        'cooling_tube_position', 'cooling_tube_length')
+    # Where the toolhead is sent during MMU commands, and what parking has saved
+    POSITION_VARIABLES = {
+        '_MMU_SEQUENCE_VARS': ('park_toolchange', 'park_runout', 'park_pause', 'park_cancel', 'park_complete',
+                               'pre_unload_position', 'post_form_tip_position', 'pre_load_position', 'min_toolchange_z'),
+        '_MMU_CUT_TIP_VARS': ('pin_loc_xy', 'pin_loc_compressed_xy', 'pin_park_dist', 'cutting_axis', 'safe_margin_xy'),
+        '_BLOBIFIER_VARS': ('purge_x', 'y_offset', 'tray_top', 'purge_start', 'brush_start', 'brush_width',
+                            'brush_y_offset', 'brush_clearance_x', 'brush_top', 'enable_shaker', 'shaker_pos_x',
+                            'shaker_arm_z'),
+    }
+    PARK_VARIABLES = ('saved_xyz', 'saved_pos', 'next_xy', 'next_pos', 'toolchange_z')
 
     def __init__(self, mmu):
         self.mmu = mmu
@@ -133,7 +146,7 @@ class ReplayState:
         return scopes
 
     def static(self):
-        """Tunable parameter sets, read once when capture starts."""
+        """Tunable parameter sets."""
         state = {}
         grouped = {}
         for params, path in self.parameter_sets():
@@ -162,19 +175,21 @@ class ReplayState:
                 has_per_gate_heaters=any(unit.filament_heaters),
                 filament_always_gripped=bool(unit.filament_always_gripped),
                 toolhead=dict(name=unit.toolhead_wrapper.name),
-                bowden_lengths={str(g): unit.calibrator.get_bowden_length(g) for g in unit.gate_range()},
+                nfc_reader=unit.nfc_reader or None, has_bypass=bool(unit.has_bypass()),
+                td1_device=unit.td1_device or None, td1_devices=plain(unit.td1_devices) or None,
+                bowden_lengths=plain({str(g): unit.calibrator.get_bowden_length(g) for g in unit.gate_range()}),
                 sensors=[name for name, (_, sensor) in sensors.items() if id(sensor) in unit_sensors],
-                extruder=dict(name=unit.extruder_wrapper.name,
+                extruder=plain(dict(name=unit.extruder_wrapper.name,
                               retracted_length=unit.extruder_wrapper.retracted_length,
                               target_temperature=mmu.printer.lookup_object(unit.extruder_wrapper.name).get_heater().target_temp,
-                              **unit.extruder_wrapper.get_status(now)),
-                encoder=None if encoder is None else dict(name=encoder.name, distance=encoder.get_distance(), status=encoder.get_status(now),
+                              **unit.extruder_wrapper.get_status(now))),
+                encoder=None if encoder is None else plain(dict(name=encoder.name, distance=encoder.get_distance(), status=encoder.get_status(now),
                     parameters=self.select(encoder, ('resolution', 'desired_headroom',
-                        'average_samples', 'calibration_length', 'no_movement_samples', 'flowrate_samples'))),
-                buffer=None if buffer is None else dict(
+                        'average_samples', 'calibration_length', 'no_movement_samples', 'flowrate_samples')))),
+                buffer=None if buffer is None else plain(dict(
                     name=buffer.name, **self.select(buffer, ('buffer_range', 'buffer_maxrange', 'buffer_spring_state')),
                     proportional=buffer.proportional_sensor is not None,
-                    value=None if buffer.proportional_sensor is None else buffer.proportional_sensor.get_status(now)['value']))
+                    value=None if buffer.proportional_sensor is None else buffer.proportional_sensor.get_status(now)['value'])))
         for unit in mmu.mmu_machine.units:
             spooler = unit.espooler
             if spooler is None:
@@ -195,24 +210,44 @@ class ReplayState:
             obj = mmu.printer.lookup_object('gcode_macro ' + name, None)
             if obj is not None:
                 macros[name] = {key: obj.variables[key] for key in self.MACRO_VARIABLES if key in obj.variables}
+        for name, keys in self.POSITION_VARIABLES.items():
+            obj = mmu.printer.lookup_object('gcode_macro ' + name, None)
+            if obj is not None:
+                macros.setdefault(name, {}).update({key: obj.variables[key] for key in keys if key in obj.variables})
+        # Recorded as _MMU_PARK whichever macro parks: park_macro, when it replaces _MMU_PARK, holds these
+        for name in ('_MMU_PARK', mmu._macro_name(mmu.p.park_macro)):
+            obj = mmu.printer.lookup_object('gcode_macro ' + name, None)
+            if obj is not None:
+                macros.setdefault('_MMU_PARK', {}).update(
+                    {key: obj.variables[key] for key in self.PARK_VARIABLES if key in obj.variables})
+        travel = mmu.printer.lookup_object('toolhead').get_kinematics().get_status(now)
         drive = mmu.drive()
-        return plain(dict(printer=dict(
+        colors = [display_hex(c) for c in mmu.gate_color]
+        # Built from fresh lists of numbers and names; only values read from elsewhere are copied by plain()
+        return dict(printer=dict(
+            # Klipper's own build volume, for a recording read without the printer
+            toolhead=plain(dict(axis_minimum=list(travel['axis_minimum'])[:3], axis_maximum=list(travel['axis_maximum'])[:3],
+                                homed_axes=travel['homed_axes'])),
             mmu=dict(unit=mmu.mmu_unit().name, tool=mmu.tool_selected, gate=mmu.gate_selected,
                      filament_pos=mmu.filament_pos, filament_direction=mmu.filament_direction,
-                     filament_position=round(drive.get_filament_position(), 2),
-                     selector=mmu.selector().get_status(now),
-                     sync_mode=drive.get_sync_mode(), gate_status=list(mmu.gate_status), gate_color=[display_color(c) for c in mmu.gate_color],
-                     gate_color_alpha=[display_alpha(c) for c in mmu.gate_color],
-                     gate_initial_weight=list(mmu.gate_initial_weight), gate_remaining_weight=list(mmu.gate_remaining_weight),
+                     filament_position=plain(round(drive.get_filament_position(), 2)),
+                     selector=plain(mmu.selector().get_status(now)),
+                     pending_spool_id=mmu.pending_spool_id, pending_spool_id_timeout=mmu.pending_spool_id_timeout,
+                     pending_nfc_tag=mmu.pending_nfc_tag_status(), bypass_filament=plain(dict(mmu.bypass_filament)),
+                     td1=mmu.td1.get_status()['td1'],
+                     pending_td1=plain(mmu.pending_td1_status()),
+                     sync_mode=drive.get_sync_mode(), gate_status=list(mmu.gate_status), gate_color=[c[:6] for c in colors],
+                     gate_color_alpha=[c[6:8] for c in colors],
+                     **{name: plain(getattr(mmu, name)) for name in self.GATE_FLOAT_ATTRIBUTES},
                      **{name: list(getattr(mmu, name)) for name in self.GATE_MAP_ATTRIBUTES},
                      active_sensors=[name for name, (_, sensor) in sensors.items() if id(sensor) in active],
                      sensors={name: dict(triggered=value, enabled=bool(sensor.runout_helper.sensor_enabled))
                               for name, (value, sensor) in sensors.items()},
                      drive_motors={kind: [motor.get_name() for motor in owner.get_steppers()]
                                    for kind, owner in (('gear', drive.mmu_gear_stepper), ('extruder', drive.mmu_extruder_stepper))}),
-            mmu_machine=dict(num_gates=mmu.num_gates, units=units, form_tip_macro=macro_name, mmu_cutter=self.mmu_cutter(),
+            mmu_machine=dict(num_gates=mmu.num_gates, units=units, form_tip_macro=macro_name, mmu_cutter=plain(self.mmu_cutter()),
                              purge_macro=mmu._macro_name(mmu.p.purge_macro))),
-            macros=macros))
+            macros=plain(macros))
 
 
 class TelemetryCapture:
@@ -221,7 +256,8 @@ class TelemetryCapture:
 Create only when a consumer requests capture, after Klipper is ready, and close
 when it leaves. State is read at each event, and once more when events have stopped
 (SETTLE_DELAY), so a value assigned just after an event is recorded without a polling
-timer. Changes that cancel before the next read are intentionally lost.
+timer. The end of a command is an event too, and the only read that includes the tunable
+parameter sets. Changes that cancel before the next read are intentionally lost.
 The stream folds acknowledged records into a rolling baseline, so only unacknowledged records are
 kept; the limit only bounds a consumer that stops acknowledging.
 """
@@ -240,9 +276,10 @@ kept; the limit only bounds a consumer that stops acknowledging.
         self.reactor = mmu.reactor
         self.open_moves = set()  # Started but not finished; state is not sampled in the middle of a move
         self.state = copy.deepcopy(self.state_provider())
-        # Parameter sets are read once; later edits are config_changed events routed by section name
+        # Parameter edits are config_changed events routed by section name; a command's end reads the sets again
         self.scopes = self.state_provider.scopes()
-        self.baseline = merge(copy.deepcopy(self.state), self.state_provider.static())
+        self.parameters = self.state_provider.static()
+        self.baseline = merge(copy.deepcopy(self.state), self.parameters)
         self.baseline_sequence = 0
         self.baseline_time = mmu.reactor.monotonic()
         self.settle_timer = self.reactor.register_timer(self._settle, self.reactor.NEVER)
@@ -264,8 +301,14 @@ kept; the limit only bounds a consumer that stops acknowledging.
             current, delta = self._read()
             record = None
             if source['event'] == 'config_changed':
-                delta += self._config_delta(source)
-            elif source['event'] != 'gate_map_changed':  # Only the read it prompts is recorded
+                edits = self._config_delta(source)
+                apply_changes(self.parameters, edits)
+                delta += edits
+            elif source['event'] == 'command_end':
+                parameters = self.state_provider.static()
+                delta += changes(self.parameters, parameters)
+                self.parameters = parameters
+            elif source['event'] not in ('gate_map_changed', 'state_changed'):  # Only the read it prompts is recorded
                 record = plain(source)
         except Exception:
             self.failed = True  # The source detaches a listener that raises
@@ -279,8 +322,9 @@ kept; the limit only bounds a consumer that stops acknowledging.
             self.open_moves.add(source['move_id'])
         elif source['event'] in ('movement_outcome', 'selector_movement_outcome'):
             self.open_moves.discard(source['move_id'])
-        self.reactor.update_timer(self.settle_timer, self.reactor.NEVER if self.open_moves
-                                  else self.reactor.monotonic() + SETTLE_DELAY)
+        if event != 'state_changed':  # A lone read: nothing follows it that could settle late
+            self.reactor.update_timer(self.settle_timer, self.reactor.NEVER if self.open_moves
+                                      else self.reactor.monotonic() + SETTLE_DELAY)
         if event == 'toolchange' and self.record_mode() == 'toolchange':
             self.segment = (source['toolchange_id'], self.sequence)
         elif event == 'toolchange_end' and self.segment and self.segment[0] == source['toolchange_id']:

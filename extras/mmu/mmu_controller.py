@@ -185,6 +185,8 @@ class MmuController(MmuFilamentMovement):
 
         self.pending_spool_id = -1      # For automatic assignment of spool_id if set perhaps by rfid reader
         self.pending_tag = None         # (uid, metadata) staged from a shared NFC read, applied to the next gate
+        self.pending_tag_source = None  # (unit index, deep read) of the staged tag, for status subscribers
+        self.pending_spool_id_timeout = None # When (reactor time) whatever is pending is discarded, for status subscribers
         self.pending_measurement = None # TD/color staged from an off-path TD-1 read, applied to the next gate
         self.nfc_lookup_pending = False # A shared NFC reader UID lookup is in flight (guards further shared reads)
         self._nfc_led_unit = None       # mmu_unit that initiated the current NFC read (for the fail flash)
@@ -759,6 +761,7 @@ class MmuController(MmuFilamentMovement):
             self._commands_running -= 1
             if not self._commands_running:
                 self.drive().hold_position()
+                self.movement_telemetry.command_end()
 
 
     @contextlib.contextmanager
@@ -881,7 +884,9 @@ class MmuController(MmuFilamentMovement):
             'filament_pos': self.filament_pos, # State machine position
             'filament_direction': self.filament_direction,
             'pending_spool_id': self.pending_spool_id,
-            'pending_td': self.pending_measurement['td'] if self.pending_measurement else None,
+            'pending_spool_id_timeout': self.pending_spool_id_timeout, # When (reactor time) the pending is discarded, else None
+            'pending_nfc_tag': self.pending_nfc_tag_status(),
+            'pending_td1': self.pending_td1_status(),
             'tool_extrusion_multipliers': self.tool_extrusion_multipliers,
             'tool_speed_multipliers': self.tool_speed_multipliers,
             'action': self._get_action_string(),
@@ -1032,10 +1037,8 @@ class MmuController(MmuFilamentMovement):
         )
 
         status = self.get_status(0)
-        if status['filament_cut_fragment']:
-            residual_filament_color = status['filament_remaining_color']
-        else:
-            residual_filament_color = ""
+        has_residual = bool(status['filament_cut_fragment'])
+        residual_filament_color = status['filament_remaining_color']
 
         space         = UI_DOTTED_LINE
         gate_mark     = UI_GATE_MARK
@@ -1280,7 +1283,7 @@ class MmuController(MmuFilamentMovement):
         def nozzle_segment():
             if pos >= FILAMENT_POS_LOADED:
                 return arrow + home + "Nz" + TIP_OVERRIDE
-            if residual_filament_color:
+            if has_residual:
                 return residual_line + gate_mark + "Nz"
             return space + gate_mark + "Nz"
 
@@ -1448,8 +1451,8 @@ class MmuController(MmuFilamentMovement):
         visual = visual.replace(TIP_OVERRIDE, line if bold else arrow)
 
         if color and gate >= 0:
-            if residual_filament_color:
-                rgb_hex = MmuColorUtils.color_to_rgb_hex(residual_filament_color)
+            if has_residual:
+                rgb_hex = MmuColorUtils.color_to_rgb_hex(residual_filament_color, UNKNOWN_FILAMENT_COLOR)
                 visual = _color_filament(visual, rgb_hex, residual_line)
             else:
                 visual = visual.replace(residual_line, line)
@@ -2252,7 +2255,7 @@ class MmuController(MmuFilamentMovement):
             # A resolved spool is authoritative over any staged tag metadata, but keep the uid
             # so it can still be recorded on the gate once applied
             self.pending_tag = (self.pending_tag[0], None) if self.pending_tag is not None else None
-            self.reactor.update_timer(self.pending_timer, self.reactor.monotonic() + self.p.spoolman_pending_id_timeout)
+            self._arm_pending_timer()
             self.log_info(f"Spool ID: Assignment of {next_spool_id} will timeout in {self.p.spoolman_pending_id_timeout} seconds")
             self._pending_led_sync()
         else:
@@ -2264,10 +2267,7 @@ class MmuController(MmuFilamentMovement):
             # timer to prevent reuse. Anything staged renews the window, including a bare
             # uid: too weak to light the overlay, but it must still expire on time rather
             # than stay armed until a restart.
-            if self.pending_staged:
-                self.reactor.update_timer(self.pending_timer, self.reactor.monotonic() + self.p.spoolman_pending_id_timeout)
-            else:
-                self.reactor.update_timer(self.pending_timer, self.reactor.NEVER)
+            self._arm_pending_timer(self.pending_staged)
             self._pending_led_sync()
 
 
@@ -2312,6 +2312,35 @@ class MmuController(MmuFilamentMovement):
         self.pending_timer = self.reactor.register_timer(self._pending_timer_handler, self.reactor.NEVER)
 
 
+    def pending_nfc_tag_status(self):
+        """The tag a shared reader has staged, as status subscribers see it, else None."""
+        if self.pending_tag is None or self.pending_tag_source is None:
+            return None
+        unit, deep_read = self.pending_tag_source
+        return dict(uid=self.pending_tag[0], unit=unit, deep_read=deep_read)
+
+
+    def pending_td1_status(self):
+        """The reading an off-path TD-1 has staged, as status subscribers see it, else None."""
+        staged = self.pending_measurement
+        if staged is None:
+            return None
+        return dict(td=staged['td'], color=staged['color'], scan_time=staged['scan_time'])
+
+
+    def _arm_pending_timer(self, armed=True):
+        """
+        Start the pending window afresh, or end it. The deadline is kept for status
+        subscribers and any telemetry capture reads the change now.
+        """
+        deadline = self.reactor.monotonic() + self.p.spoolman_pending_id_timeout if armed else None
+        was_armed = self.pending_spool_id_timeout is not None
+        self.pending_spool_id_timeout = None if deadline is None else round(deadline)
+        self.reactor.update_timer(self.pending_timer, self.reactor.NEVER if deadline is None else deadline)
+        if armed or was_armed:
+            self.movement_telemetry.state_changed()
+
+
     def _pending_timer_handler(self, eventtime):
         self.log_info("Spool ID: Automatic assignment of id timed out")
         self._clear_pending()
@@ -2343,6 +2372,7 @@ class MmuController(MmuFilamentMovement):
         if self.pending_tag is None:
             return False
         self.pending_tag = None
+        self.pending_tag_source = None
         self.pending_spool_id = -1
         self._settle_pending()
         return True
@@ -2371,6 +2401,7 @@ class MmuController(MmuFilamentMovement):
         """
         if self.pending_staged:
             self._pending_led_sync()
+            self.movement_telemetry.state_changed()
         else:
             self._clear_pending()
 
@@ -2396,8 +2427,9 @@ class MmuController(MmuFilamentMovement):
         """
         self.pending_spool_id = -1
         self.pending_tag = None
+        self.pending_tag_source = None
         self.pending_measurement = None
-        self.reactor.update_timer(self.pending_timer, self.reactor.NEVER)
+        self._arm_pending_timer(False)
         self._pending_led_stop() # End the base pending overlay (phase + warn timer + repaint)
 
 
@@ -2601,6 +2633,7 @@ class MmuController(MmuFilamentMovement):
         # Always replace, never mutate in place, or webhooks won't see the change
         self.bypass_filament = filament
         self.var_manager.set(VARS_MMU_BYPASS_FILAMENT, filament, write=True)
+        self.movement_telemetry.state_changed()
 
 
 # -----------------------------------------------------------------------------------------------------------
@@ -3783,14 +3816,13 @@ class MmuController(MmuFilamentMovement):
           TODO FIXME: This is no longer correct if switching between toolheads because
                       color in previous toolhead is not the last slicer color
         """
-        if to_tool < 0:
-            return 0, 0, 0
+        bypass = to_tool == TOOL_GATE_BYPASS
 
         fil_diameter = 1.75
         svolume = 0.
             
         slicer_purge_volumes = self.slicer_tool_map['purge_volumes']
-        if slicer_purge_volumes:
+        if slicer_purge_volumes and to_tool >= 0: # The slicer's volumes are per tool
             if from_tool >= 0: 
                 svolume = slicer_purge_volumes[from_tool][to_tool]
             else:   
@@ -3798,15 +3830,21 @@ class MmuController(MmuFilamentMovement):
                 svolume = max(row[to_tool] for row in slicer_purge_volumes)
                     
         # Always add volume of residual filament (cut fragment and bit always left in the hotend)
-        to_gate = self.ttg_map[to_tool]
-        to_unit = self.mmu_unit(gate=to_gate)
+        if bypass:
+            to_unit = self.mmu_unit()
+            to_material = self.bypass_filament.get('material', '')
+        else:
+            # A gate that no tool maps to still loads its own filament
+            to_gate = self.ttg_map[to_tool] if to_tool >= 0 else self.gate_selected
+            to_unit = self.mmu_unit(gate=to_gate)
+            to_material = self.gate_material[to_gate] if to_gate >= 0 else ''
         remaining = to_unit.extruder_wrapper.get_status(0)['extruder_filament_remaining']
 
         # Extra volume to flush out a different material
         if from_material is None:
             from_material = to_unit.extruder_wrapper.filament_remaining_material
         mvolume = 0.
-        if self.gate_maps.is_material_change(from_material, self.gate_material[to_gate]):
+        if self.gate_maps.is_material_change(from_material, to_material):
             mvolume = self.p.purge_material_change_volume
 
         total = svolume + mvolume + math.pi * ((fil_diameter / 2) ** 2) * remaining
@@ -4317,7 +4355,7 @@ class MmuController(MmuFilamentMovement):
         if unit is not None and self._nfc_led_enabled(unit):
             self._nfc_led_on_read(unit, deep=bool(metadata), gate=gate)
         if gate is None:
-            self._stage_pending_tag(uid, metadata)
+            self._stage_pending_tag(uid, metadata, unit)
         else:
             self._apply_tag_to_gate(gate, uid, metadata)
         # Record the UID unconditionally, regardless of Spoolman mode, AFTER
@@ -4345,8 +4383,7 @@ class MmuController(MmuFilamentMovement):
         pending phase belongs to a pending spool_id.
         """
         self.pending_measurement = record
-        self.reactor.update_timer(self.pending_timer,
-                                  self.reactor.monotonic() + self.p.spoolman_pending_id_timeout)
+        self._arm_pending_timer()
         self._pending_led_sync()
         # log_info, not log_debug - the only acknowledgment an off-path scanner produces
         self.log_info("TD-1: %s TD %.2f, color %s - staged for the next gate loaded"
@@ -4354,7 +4391,7 @@ class MmuController(MmuFilamentMovement):
                          record['td'], record['color']))
 
 
-    def _stage_pending_tag(self, uid, metadata):
+    def _stage_pending_tag(self, uid, metadata, unit=None):
         """
         Stage a tag (uid, with or without deep-read metadata) from a shared reader
         to be applied to the gate that the next load/preload targets (mirrors
@@ -4362,8 +4399,8 @@ class MmuController(MmuFilamentMovement):
         _check_pending_filament.
         """
         self.pending_tag = (uid, metadata)
-        self.reactor.update_timer(self.pending_timer,
-                                  self.reactor.monotonic() + self.p.spoolman_pending_id_timeout)
+        self.pending_tag_source = (None if unit is None else unit.unit_index, metadata is not None)
+        self._arm_pending_timer()
         self._pending_led_sync()
         # log_info, not log_debug: this is the ONLY acknowledgment a shared reader produces.
         # A per-gate read says "gate N filament set from tag ..." (_apply_tag_to_gate), so at

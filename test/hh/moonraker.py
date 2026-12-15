@@ -28,6 +28,7 @@ import types
 import asyncio
 import logging
 import datetime
+import random
 
 from . import spoolman as spoolman_mod
 
@@ -234,6 +235,13 @@ class FakeTd1Transport:
     depends on it - it waits for a reading newer than the baseline it armed with, so
     a frozen stamp reads as "filament crossed the scanner and it said nothing".
 
+    An in-path scanner can also watch the filament path: with `lens` set, a scanner
+    nothing has been presented to reports whatever lens(serial) says is in front of it
+    (td, color), re-measured on every poll like anything else. present() overrides
+    that until remove(). What it reports is within LENS_ERROR of the truth, as an
+    analogue instrument is, and holds steady while the same filament stays in front
+    of it - the error is in the insertion, so a reload measures slightly differently.
+
     Three states Happy Hare treats differently:
         present(serial, ...)  a measurement           -> staged/attributed
         remove(serial)        connected, nothing read -> "not measured anything yet"
@@ -243,6 +251,7 @@ class FakeTd1Transport:
     # The device's own clock, not the printer's. All Happy Hare asks is that it move
     # forward, so a strict counter is enough and stays reproducible
     EPOCH = '2026-01-01T00:00:00+00:00'
+    LENS_ERROR = 0.05
 
     def __init__(self):
         self.readings = {}      # serial -> {'td', 'color', 'scan_time'}, or None
@@ -251,6 +260,9 @@ class FakeTd1Transport:
         self.reboots = []       # serials rebooted, in order
         self.offline = False    # no [td1] component at all - "bridge unavailable"
         self.measurements = 0   # readings stamped, which is what drives the clock
+        self.lens = None        # serial -> (td, color) of the filament crossing it, or None
+        self.held = {}          # serial -> (what the lens saw, what the scanner made of it)
+        self.noise = random.Random(0)
 
     # -- the device table --------------------------------------------------
     def attach(self, *serials):
@@ -299,13 +311,30 @@ class FakeTd1Transport:
         base = datetime.datetime.fromisoformat(self.EPOCH)
         return (base + datetime.timedelta(seconds=self.measurements)).isoformat()
 
+    def _measure(self, serial):
+        """What the scanner makes of the filament the lens hook sees, or None."""
+        seen = self.lens(serial) if self.lens is not None else None
+        if seen is None:
+            self.held.pop(serial, None)
+            return None
+        if self.held.get(serial, (None,))[0] != seen:
+            def off(value):
+                return value * self.noise.uniform(1 - self.LENS_ERROR, 1 + self.LENS_ERROR)
+            color = str(seen[1])
+            self.held[serial] = (seen, (
+                max(0.1, round(off(float(seen[0])), 1)),
+                ''.join('%02x' % min(255, round(off(int(color[i:i + 2], 16)))) for i in (0, 2, 4))))
+        return self.held[serial][1]
+
     def _devices(self):
         devices = {}
         for serial, reading in self.readings.items():
             if serial in self.errors:
                 devices[serial] = {'error': self.errors[serial]}
             elif reading is None:
-                devices[serial] = {}
+                seen = self._measure(serial)
+                devices[serial] = {} if seen is None else {
+                    'td': float(seen[0]), 'color': str(seen[1]).lower(), 'scan_time': self._stamp()}
             else:
                 devices[serial] = dict(reading,
                                        scan_time=reading['scan_time'] or self._stamp())

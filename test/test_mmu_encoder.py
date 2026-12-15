@@ -632,6 +632,12 @@ class TestCalibrateEncoderSpeed(EncoderTestCase):
             self.assertEqual(speed, self.unit.p.gear_load_speed)
             self.assertEqual(accel, self.unit.p.gear_load_accel)
 
+    def test_autotune_compares_a_sample_with_the_configured_resolution(self):
+        self.unit.p.autotune_encoder = 1
+        self.unit.encoder.set_resolution(1.1)
+        self.unit.calibrator.note_encoder_telemetry(0, 1.05)
+        self.assertGreater(self.unit.encoder.get_resolution(), 1.1)
+
     def test_explicit_speed_still_wins(self):
         moves = self.calibration_moves('MMU_CALIBRATE_ENCODER LENGTH=100 REPEATS=1 SAVE=0 SPEED=42 ACCEL=77')
         self.assertTrue(moves, 'no calibration moves were made')

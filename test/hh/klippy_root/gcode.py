@@ -184,6 +184,9 @@ class GCodeDispatch:
         return None
 
     def register_mux_command(self, cmd, key, value, func, desc=None):
+        if cmd not in self.mux_commands:
+            # As Klipper: one registered handler dispatches on the key, so the command can be wrapped
+            self.register_command(cmd, lambda gcmd: self._cmd_mux(cmd, gcmd))
         prev = self.mux_commands.setdefault(cmd, (key, {}))
         prev_key, prev_values = prev
         if prev_key != key:
@@ -275,17 +278,19 @@ class GCodeDispatch:
             if handler is not None:
                 handler(GCodeCommand(self, command, raw, params))
                 continue
-            mux = self.mux_commands.get(command)
-            if mux is not None:
-                key, values = mux
-                keyval = params.get(key)
-                func = values.get(keyval, values.get(None))
-                if func is not None:
-                    func(GCodeCommand(self, command, raw, params))
-                    continue
-            self.unhandled.append(raw)
-            if self.strict:
-                raise self.error("Unknown command %r (strict mode)" % (raw,))
+            self._unhandled(raw)
+
+    def _unhandled(self, raw):
+        self.unhandled.append(raw)
+        if self.strict:
+            raise self.error("Unknown command %r (strict mode)" % (raw,))
+
+    def _cmd_mux(self, command, gcmd):
+        key, values = self.mux_commands[command]
+        func = values.get(gcmd.get(key, None), values.get(None))
+        if func is None:
+            return self._unhandled(gcmd.get_commandline())
+        func(gcmd)
 
     def create_gcode_command(self, command, commandline, params):
         return GCodeCommand(self, command, commandline, params)

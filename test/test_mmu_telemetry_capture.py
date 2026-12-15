@@ -75,7 +75,9 @@ class TestTelemetryCapture(unittest.TestCase):
         self.assertEqual(baseline['event'], 'session')
         self.assertEqual(baseline['version'], 1)
         state = baseline['state']
-        self.assertEqual(set(state['printer']), {'mmu', 'mmu_machine'})
+        self.assertEqual(set(state['printer']), {'mmu', 'mmu_machine', 'toolhead'})
+        self.assertEqual(state['printer']['toolhead']['axis_maximum'], [200, 200, 200])
+        self.assertEqual(state['macros']['_MMU_SEQUENCE_VARS']['park_pause'], [50, 50, 5, 0, 2])
         self.assertEqual(state['printer']['mmu']['gate'], 0)
         self.assertEqual(state['printer']['mmu']['gate_status'], self.hh.mmu.gate_status)
         self.assertEqual(state['printer']['mmu_machine']['purge_macro'],
@@ -91,6 +93,33 @@ class TestTelemetryCapture(unittest.TestCase):
             self.assertNotIn('session_id', record)
             self.assertNotIn('state', record)
         json.dumps(records, allow_nan=False)
+
+    def test_a_state_change_before_a_toolhead_move_is_recorded_ahead_of_it(self):
+        capture = self.capture()
+        self.hh.mmu.printer.lookup_object('extruder').get_heater().set_temp(220)
+        self.hh.mmu.movement_telemetry.state('toolhead_move', to=[1, 2, 3])
+        self.assertEqual([record['event'] for record in capture.read()['records'][-2:]],
+                         ['state_delta', 'toolhead_move'])
+
+    def test_an_unchanged_subtree_is_not_walked(self):
+        from extras.mmu.telemetry.capture import changes
+
+        class Unwalked(dict):
+            def keys(self):
+                raise AssertionError('walked')
+        self.assertEqual(changes(dict(same=Unwalked(a=1), other=dict(b=1)), dict(same=Unwalked(a=1), other=dict(b=2))),
+                         [dict(path=['other', 'b'], value=2)])
+
+    def test_the_state_read_is_json_safe_and_detached_from_live_state(self):
+        from extras.mmu.telemetry.capture import plain, changes
+        mmu = self.hh.mmu
+        mmu.gate_td[0] = float('nan')
+        before = self.State(mmu)()
+        self.assertEqual(before, plain(before))
+        json.dumps(before, allow_nan=False)
+        mmu.gate_material[1] = 'changed in place'
+        self.assertEqual(changes(before, self.State(mmu)()),
+                         [dict(path=['printer', 'mmu', 'gate_material'], value=list(mmu.gate_material))])
 
     def test_per_gate_heater_capability(self):
         unit = self.hh.mmu.mmu_machine.units[0]
@@ -180,10 +209,9 @@ class TestTelemetryCapture(unittest.TestCase):
         self.assertEqual({r['event'] for r in records}, {'state_delta'})
         self.assertIn(['printer', 'mmu', 'ttg_map'], [c['path'][:3] for r in records for c in r['changes']])
 
-    def test_parameter_edit_is_one_delta_and_does_not_reread_parameter_sets(self):
+    def test_parameter_edit_is_one_delta(self):
         capture = self.capture()
-        with mock.patch.object(self.State, 'parameter_sets', side_effect=AssertionError('re-read')):
-            self.hh.run_gcode('MMU_TEST_CONFIG UNIT=0 TOOLHEAD_RESIDUAL_FILAMENT=3')
+        self.hh.run_gcode('MMU_TEST_CONFIG UNIT=0 TOOLHEAD_RESIDUAL_FILAMENT=3')
         records = capture.read()['records']
         deltas = [r for r in records if r['event'] == 'state_delta']
         self.assertEqual([r['event'] for r in records].count('config_changed'), 0)
@@ -259,6 +287,14 @@ class TestTelemetryCapture(unittest.TestCase):
         self.assertEqual(state['macros']['_MMU_SERVO_CUTTER_VARS']['blade_pos'], cutter.variables['blade_pos'])
         self.assertEqual(state['printer']['mmu_machine']['mmu_cutter'], {'blade_pos': cutter.variables['blade_pos']})
 
+    def test_the_blobifier_approach_shaker_and_heights_are_with_the_macros(self):
+        blobifier = mock.Mock(variables=dict(brush_clearance_x=20, purge_start=0.2, enable_shaker=1, shaker_arm_z=2))
+        lookup = self.hh.printer.lookup_object
+        self.hh.printer.lookup_object = lambda name, *default: (
+            blobifier if name == 'gcode_macro _BLOBIFIER_VARS' else lookup(name, *default))
+        self.addCleanup(setattr, self.hh.printer, 'lookup_object', lookup)
+        self.assertEqual(self.State(self.hh.mmu)()['macros']['_BLOBIFIER_VARS'], blobifier.variables)
+
     def test_a_translucent_filament_colour_keeps_its_alpha_beside_the_six_digit_colour(self):
         mmu = self.hh.mmu
         colours = list(mmu.gate_color)
@@ -267,6 +303,46 @@ class TestTelemetryCapture(unittest.TestCase):
         recorded = self.State(mmu)()['printer']['mmu']
         self.assertEqual(recorded['gate_color'][:2], ['ff0000', 'ff0000'])
         self.assertEqual(recorded['gate_color_alpha'][:2], ['80', ''])
+
+    def test_a_tag_staged_by_a_shared_reader_and_its_discard_are_recorded_where_they_happen(self):
+        mmu = self.hh.mmu
+        self.addCleanup(mmu.cancel_pending)
+        capture = self.capture()
+        mmu._stage_pending_tag('04A1B2C3', dict(material='PLA'), mmu.mmu_unit(0))
+        mmu.cancel_pending()
+        staged, discarded = capture.read()['records'][1:3]
+        self.assertEqual([staged['event'], discarded['event']], ['state_delta', 'state_delta'])
+        self.assertIn(dict(path=['printer', 'mmu', 'pending_nfc_tag'], value=dict(uid='04A1B2C3', unit=0, deep_read=True)),
+                      staged['changes'])
+        self.assertIn(dict(path=['printer', 'mmu', 'pending_spool_id_timeout'], value=mmu.pending_spool_id_timeout or None),
+                      discarded['changes'])
+        self.assertIn(dict(path=['printer', 'mmu', 'pending_nfc_tag'], value=None), discarded['changes'])
+
+    def test_the_unit_that_shows_the_bypass_and_the_filament_in_it_are_recorded(self):
+        mmu = self.hh.mmu
+        self.addCleanup(mmu.set_bypass_filament, {})
+        capture = self.capture()
+        units = capture.read()['records'][0]['state']['printer']['mmu_machine']['units']
+        self.assertEqual({name: unit['has_bypass'] for name, unit in units.items()},
+                         {unit.name: bool(unit.has_bypass()) for unit in mmu.mmu_machine.units})
+        mmu.set_bypass_filament(dict(color='ff0000', material='PLA'))
+        delta = capture.read()['records'][1]
+        self.assertEqual(delta['event'], 'state_delta')
+        self.assertIn(dict(path=['printer', 'mmu', 'bypass_filament', 'color'], value='ff0000'), delta['changes'])
+
+    def test_the_td1_scanners_and_a_reading_stored_for_a_gate_are_recorded(self):
+        mmu = self.hh.mmu
+        capture = self.capture()
+        state = capture.read()['records'][0]['state']['printer']
+        self.assertEqual({name: (unit['td1_device'], unit['td1_devices']) for name, unit in state['mmu_machine']['units'].items()},
+                         {unit.name: (unit.td1_device or None, unit.td1_devices or None) for unit in mmu.mmu_machine.units})
+        self.assertEqual(state['mmu']['td1'], mmu.td1.get_status()['td1'])
+        self.assertIsNone(state['mmu']['pending_td1'])
+        mmu.mmu_unit(0).td1_manager.apply(0, dict(td=4., color='123456', scan_time='2026-09-19T00:00:00Z'))
+        delta = capture.read()['records'][1]
+        self.assertEqual(delta['event'], 'state_delta')
+        self.assertIn(dict(path=['printer', 'mmu', 'gate_td1_color'], value=list(mmu.gate_td1_color)), delta['changes'])
+        self.assertEqual(mmu.gate_td1_color[0], '123456')
 
     def test_sensor_enablement_and_macro_dimensions_are_recorded(self):
         mmu = self.hh.mmu
@@ -282,6 +358,107 @@ class TestTelemetryCapture(unittest.TestCase):
         paths = [change['path'] for change in delta['changes']]
         self.assertIn(['printer', 'mmu', 'sensors', name, 'enabled'], paths)
         self.assertIn(['macros', '_MMU_CUT_TIP_VARS', 'blade_pos'], paths)
+
+    def command_changes(self, capture, command):
+        """Paths and values recorded by a command, which must add nothing but state deltas"""
+        before = capture.sequence
+        self.hh.run_gcode(command)
+        self.assertFalse(capture.failed)
+        records = capture.read(after=before)['records']
+        self.assertEqual({r['event'] for r in records} - {'state_delta'}, set(), command)
+        return {tuple(c['path']): c.get('value') for r in records for c in r['changes']}
+
+    def test_a_macro_variable_set_from_gcode_is_recorded_at_once(self):
+        capture = self.capture()
+        with mock.patch.object(self.State, 'static', side_effect=AssertionError('parameters re-read')):
+            changed = self.command_changes(
+                capture, "SET_GCODE_VARIABLE MACRO=_MMU_SEQUENCE_VARS VARIABLE=park_pause VALUE='(200, 100, 5, 0, 2)'")
+            self.assertEqual(changed, {('macros', '_MMU_SEQUENCE_VARS', 'park_pause'): [200, 100, 5, 0, 2]})
+            self.assertEqual(self.command_changes(
+                capture, 'SET_GCODE_VARIABLE MACRO=_MMU_SEQUENCE_VARS VARIABLE=restore_xy_pos VALUE="\'none\'"'), {})
+
+    def test_a_command_that_changes_nothing_adds_no_record(self):
+        capture = self.capture()
+        self.assertEqual(self.command_changes(capture, 'MMU_STATUS QUIET=1'), {})
+
+    def test_a_bowden_length_reset_is_recorded_when_the_command_ends(self):
+        capture = self.capture()
+        changed = self.command_changes(capture, 'MMU_CALIBRATE_BOWDEN RESET=1')
+        self.assertIn(('printer', 'mmu_machine', 'units', 'unit0', 'bowden_lengths', '0'), changed)
+
+    def test_a_gear_calibration_records_the_bowden_lengths_it_rescales(self):
+        self.hh.run_gcode('MMU_SELECT GATE=9')          # A unit whose gates share one rotation distance
+        capture = self.capture()
+        calibrator = self.hh.mmu.mmu_unit().calibrator
+        before = calibrator.get_bowden_length(9)
+        changed = self.command_changes(capture, 'MMU_CALIBRATE_GEAR LENGTH=100 MEASURED=90')
+        path = ('printer', 'mmu_machine', 'units', 'unit1', 'bowden_lengths', '9')
+        self.assertNotEqual(calibrator.get_bowden_length(9), before)
+        self.assertEqual(changed.get(path), calibrator.get_bowden_length(9))
+
+    def test_a_calibrated_value_edit_is_recorded_when_the_command_ends(self):
+        capture = self.capture()
+        changed = self.command_changes(capture, 'MMU_TEST_CONFIG CALIBRATED_BOWDEN_LENGTH=432')
+        self.assertEqual(changed.get(('printer', 'mmu_machine', 'units', 'unit0', 'bowden_lengths', '0')), 432)
+
+    def test_a_parameter_a_command_assigns_directly_is_recorded_when_it_ends(self):
+        capture = self.capture()
+        parameters = ('printer', 'mmu_machine', 'units', 'unit0', 'parameters')
+        self.assertTrue(self.hh.mmu.mmu_unit().sync_feedback.p.sync_feedback_enabled)
+        changed = self.command_changes(capture, 'MMU_SYNC_FEEDBACK ENABLE=0')
+        self.assertEqual(changed.get(parameters + ('sync_feedback_enabled',)), 0)
+        self.assertTrue(self.hh.mmu.mmu_unit().p.flowguard_enabled)
+        changed = self.command_changes(capture, 'MMU_FLOWGUARD UNIT=0 ENABLE=0')
+        self.assertEqual(changed.get(parameters + ('flowguard_enabled',)), False)
+        self.assertEqual(self.command_changes(capture, 'MMU_FLOWGUARD UNIT=0 ENABLE=0'), {})
+        state = capture.read(history='current')['records'][0]['state']['printer']['mmu_machine']['units']['unit0']
+        self.assertEqual(state['parameters']['sync_feedback_enabled'], 0)
+
+    def test_a_parameter_put_back_within_a_command_is_not_recorded(self):
+        capture = self.capture()
+        mmu = self.hh.mmu
+        with mock.patch.object(mmu.movement_telemetry, 'command_end', wraps=mmu.movement_telemetry.command_end) as end:
+            with mmu.wrap_command(), mmu.wrap_suppress_visual_log():
+                self.assertEqual(mmu.p.log_visual, 0)
+        self.assertEqual(end.call_count, 1)
+        self.assertEqual(capture.read(after=0)['records'], [])
+
+    def test_a_sensor_disabled_or_enabled_is_recorded_at_once(self):
+        capture = self.capture()
+        path = ('printer', 'mmu', 'sensors', 'mmu_entry_0', 'enabled')
+        self.assertIn(path[3], capture.state['printer']['mmu']['sensors'])
+        self.assertEqual(self.command_changes(capture, 'MMU_SENSORS SENSOR=mmu_entry_0 ENABLE=0').get(path), False)
+        self.assertEqual(self.command_changes(capture, 'SET_FILAMENT_SENSOR SENSOR=mmu_entry_0 ENABLE=1').get(path), True)
+
+    def test_enabling_the_mmu_records_the_gate_it_forgets(self):
+        self.hh.run_gcode('MMU ENABLE=0')
+        capture = self.capture()
+        self.assertEqual(capture.state['printer']['mmu']['gate'], 0)
+        changed = self.command_changes(capture, 'MMU ENABLE=1')
+        self.assertNotEqual(self.hh.mmu.gate_selected, 0)
+        self.assertEqual(changed.get(('printer', 'mmu', 'gate')), self.hh.mmu.gate_selected)
+
+    def test_a_purge_macro_refused_for_a_missing_blobifier_is_recorded_as_blank(self):
+        capture = self.capture()
+        self.assertIsNone(self.hh.printer.lookup_object('gcode_macro _BLOBIFIER_VARS', None))
+        self.hh.run_gcode('MMU_TEST_CONFIG PURGE_MACRO=BLOBIFIER')
+        self.assertEqual(self.hh.mmu.p.purge_macro, '')
+        values = [c['value'] for r in capture.read(after=0)['records'] for c in r['changes']
+                  if c['path'] == ['printer', 'mmu_machine', 'parameters', 'purge_macro']]
+        self.assertEqual(values, [''])
+        self.assertNotIn('BLOBIFIER', str(self.hh.mmu.config_changes))
+
+    def test_the_parking_variables_follow_the_park_macro_in_use(self):
+        mmu = self.hh.mmu
+        park = self.hh.printer.lookup_object('gcode_macro _MMU_PARK')
+        custom = mock.Mock(variables=dict(park.variables, next_xy=[7, 8], next_pos=True))
+        lookup = self.hh.printer.lookup_object
+        mmu.p.park_macro = 'MY_PARK'
+        with mock.patch.object(self.hh.printer, 'lookup_object',
+                               side_effect=lambda name, *default: custom if name == 'gcode_macro MY_PARK' else lookup(name, *default)):
+            state = self.State(mmu)()
+        self.assertEqual(state['macros']['_MMU_PARK']['next_xy'], [7, 8])
+        self.assertNotIn('MY_PARK', state['macros'])
 
     def test_idle_change_waits_for_the_next_event(self):
         capture = self.capture()

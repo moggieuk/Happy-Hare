@@ -307,5 +307,19 @@ class TestEncoderProbes(DevTestCase):
                 self.run_option(args)
 
 
+class TestTd1Read(unittest.TestCase):
+    """TD1_READ fakes a measurement the way NFC_READ fakes a tag."""
+
+    def test_an_offpath_read_is_staged_as_pending(self):
+        hh = session('td1_offpath')
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True)
+        hh.run_gcode('_MMU_TEST TD1_READ=1 TD=3.1 COLOR=112233')
+        self.assertEqual(hh.errors, [])
+        status = hh.mmu.get_status(hh.mmu.reactor.monotonic())
+        self.assertEqual((status['pending_td1']['td'], status['pending_td1']['color']), (3.1, '112233'))
+        self.assertIsNotNone(status['pending_spool_id_timeout'])
+
+
 if __name__ == '__main__':
     unittest.main()

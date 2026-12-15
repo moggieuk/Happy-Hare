@@ -193,6 +193,9 @@ class MmuHelpCommand(BaseCommand):
                 return CATEGORY_INTERNAL
 
             if cu.startswith("MMU"):
+                # Low-level commands that a subsystem registers directly with Klipper
+                if cu not in macro_commands:
+                    return CATEGORY_INTERNAL
                 return CATEGORY_OTHER
 
             return None

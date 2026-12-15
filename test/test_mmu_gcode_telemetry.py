@@ -11,6 +11,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 #
+import math
 import unittest
 from unittest import mock
 import greenlet
@@ -136,6 +137,34 @@ class TestGcodeTelemetry(unittest.TestCase):
         with self.scope('MMU_TEST'):
             self.run_gcode('G90\nM82\nG92 E100\nG1 E102 F300\nM83\nG1 E-1\nM221 S200\nG1 E3')
         self.assertEqual([r['actual_mm'] for r in self.outcomes()], [2, -1, 6])
+
+    def test_relative_extrusion_is_read_under_the_name_kalico_and_older_klipper_use(self):
+        move = self.hh.printer.lookup_object('gcode_move')
+        telemetry = self.hh.mmu.gcode_telemetry
+        original = telemetry.original
+        def older(gcmd):
+            # The fake's own handler reads the current name
+            move.allow_absolute_extrude = move.__dict__.pop('absolute_extrude')
+            try:
+                return original(gcmd)
+            finally:
+                move.absolute_extrude = move.__dict__.pop('allow_absolute_extrude')
+        self.run_gcode('G90\nM83\nG1 E4 F300')
+        self.records.clear()
+        move.absolute_extrude = move.__dict__.pop('allow_absolute_extrude')
+        with mock.patch.object(telemetry, 'original', older):
+            self.run_gcode('G1 E10')
+        move.allow_absolute_extrude = move.__dict__.pop('absolute_extrude')
+        self.assertEqual([r['requested_mm'] for r in self.records if r['event'] == 'movement_start'], [10])
+
+    def test_a_failure_while_observing_leaves_the_move_to_klipper(self):
+        stepper = self.hh.printer.lookup_object('toolhead').get_extruder().extruder_stepper.stepper
+        before = stepper.get_mcu_position()
+        # Something the observation reads is not what it expects
+        self.hh.printer.lookup_object('gcode_move').axis_map = None
+        self.run_gcode('M83\nG1 E5 F300')
+        self.assertAlmostEqual((stepper.get_mcu_position()-before)*stepper.get_step_dist(), 5, places=2)
+        self.assertEqual(self.outcomes(), [])
 
     def test_unowned_greenlet_and_non_extrusion_commands_are_excluded(self):
         self.hh.mmu.psm.print_state = "printing"
@@ -288,6 +317,57 @@ class TestGcodeTelemetry(unittest.TestCase):
         self.assertEqual([r['actual_mm'] for r in self.outcomes()], [2, 2, 2, 2])
         starts = [r for r in self.records if r['event'] == 'movement_start']
         self.assertTrue(all(r['context'] == [] for r in starts))
+
+    def moves(self):
+        return [r for r in self.records if r['event'] == 'toolhead_move']
+
+    def test_scoped_travel_is_recorded_as_a_toolhead_move(self):
+        with self.scope('MMU_TEST'):
+            self.run_gcode('G90\nG1 X10 Y20 Z5 F6000\nG0 X30\nG1 X30')
+        moves = self.moves()
+        self.assertEqual([m['command'] for m in moves], ['G1', 'G0'])
+        self.assertEqual([m['to'] for m in moves], [[10, 20, 5], [30, 20, 5]])
+        self.assertEqual(moves[1]['from'], [10, 20, 5])
+        self.assertEqual(moves[0]['context'], ['MMU_TEST'])
+        self.assertEqual(moves[0]['speed_mm_s'], 100)
+
+    def test_a_toolhead_move_is_timed_from_rest_to_rest_at_the_toolhead_acceleration(self):
+        toolhead = self.hh.printer.lookup_object('toolhead')
+        with self.scope('MMU_TEST'), mock.patch.object(toolhead, 'max_accel', 1000.):
+            self.run_gcode('G90\nG1 X20 F6000\nG1 X21')
+        long, short = self.moves()
+        self.assertEqual(long['acceleration_mm_s2'], 1000)
+        self.assertAlmostEqual(long['estimated_duration_s'], 20/100+100/1000)
+        self.assertAlmostEqual(short['estimated_duration_s'], 2*math.sqrt(1/1000))  # Never reaches its speed
+
+    def test_a_move_in_z_is_held_to_the_z_limits(self):
+        kinematics = self.hh.printer.lookup_object('toolhead').get_kinematics()
+        with self.scope('MMU_TEST'), mock.patch.object(kinematics, 'max_z_velocity', 5., create=True), \
+                mock.patch.object(kinematics, 'max_z_accel', 50., create=True):
+            self.run_gcode('G90\nG1 Z2 F6000')
+        move = self.moves()[0]
+        self.assertEqual((move['speed_mm_s'], move['acceleration_mm_s2']), (5, 50))
+
+    def test_a_move_that_also_extrudes_is_one_movement_carrying_its_toolhead_path(self):
+        with self.scope('MMU_TEST'):
+            self.run_gcode('G91\nM83\nG1 X3 Y4 E10 F300')
+        self.assertEqual(self.moves(), [])
+        path = self.outcomes()[0]['toolhead']
+        self.assertEqual((path['from'], path['to'], path['speed_mm_s']), ([0, 0, 0], [3, 4, 0], 5))
+
+    def test_toolhead_move_is_in_gcode_coordinates_with_their_origin(self):
+        with self.scope('MMU_TEST'):
+            self.run_gcode('G90\nG1 X10 Y10\nSET_GCODE_OFFSET Z=2\nG1 Z5')
+        move = self.moves()[-1]
+        self.assertEqual((move['to'], move['origin']), ([10, 10, 5], [0, 0, 2]))
+
+    def test_print_travel_outside_a_command_is_passed_straight_through(self):
+        self.hh.mmu.psm.print_state = "printing"
+        printer = self.hh.printer
+        with mock.patch.object(printer, 'lookup_object', wraps=printer.lookup_object) as lookup:
+            self.run_gcode('G90\nG1 X10 Y20\nG0 X30')
+        self.assertNotIn(mock.call('gcode_move'), lookup.call_args_list)
+        self.assertEqual(self.moves(), [])
 
     def test_unscoped_non_extrusion_commands_are_not_captured(self):
         self.run_gcode('M83\nG0 E1\nG1 X1\nG1 E0')

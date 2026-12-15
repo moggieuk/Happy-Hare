@@ -441,6 +441,14 @@ class MmuNfcManager:
         return self._read_reader(reader, deep=deep)
 
 
+    def get_rx_gain(self, shared=False, gate=None):
+        """Query an addressed reader's live gain without initializing or scanning."""
+        reader = self._reader_for(shared=shared, gate=gate)
+        if reader is None:
+            raise RuntimeError('No NFC reader configured')
+        return reader.get_rx_gain()
+
+
     def probe_gate_field(self, gate, reads=None):
         """
         Is anything in this gate's reader field right now? Returns the first UID seen

@@ -54,6 +54,14 @@ class SlicerToolMapTestCase(unittest.TestCase):
                         self.hh.console)
         self.assertEqual(self.hh.mmu.gate_maps.slicer_tool_map['tools']['2']['material'], 'PLA')
 
+    def test_a_whole_map_follows_through_as_a_single_remap_does(self):
+        mmu, maps = self.hh.mmu, self.hh.mmu.gate_maps
+        maps.slicer_tool_map['tools']['1'] = dict(color='ff0000')
+        self.assertEqual((mmu.gate_selected, mmu.tool_selected), (0, 0))
+        self.hh.run_gcode('MMU_TTG_MAP MAP=1,0,2,3 QUIET=1')
+        # The slicer's color for T1 is on the gate T1 now feeds, and the selected tool is the one mapped to the gate
+        self.assertEqual(maps.slicer_color_rgb[0], (1., 0., 0.))
+        self.assertEqual(mmu.tool_selected, 1)
 
 class ColorAutomapTestCase(unittest.TestCase):
 

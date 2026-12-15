@@ -12,11 +12,13 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 #
 import random, logging, math, ast
+from datetime import datetime, timezone
 
 # Happy Hare imports
 from ...mmu_stepper     import MmuGenericRail
 from ..mmu_constants    import *
 from ..mmu_utils        import MmuError, PurgeVolCalculator, DebugStepperMovement
+from ..mmu_td1          import measurement
 from .mmu_base_command  import *
 
 
@@ -71,6 +73,7 @@ class MmuTestCommand(BaseCommand):
         + "DUMP_ACTIVE_SENSORS=1 Dump raw active sensors map\n"
         + "UPDATE_STATUS={dict} Force override (update) of mmu get_status() with supplied dict. 'OFF' to remove\n"
         + "NFC_READ=1 Simulate an NFC tag read. Params: UID={hex} DEEP=[0|1] GATE={n}(per-gate, else shared) UNIT={n} MATERIAL= BRAND= COLOR= DETAIL= MIN_TEMP= MAX_TEMP=\n"
+        + "TD1_READ=1 Simulate a TD-1 measurement. Params: TD={float} COLOR={rrggbb} GATE={n}(in-path, else off-path) UNIT={n}\n"
         + "NFC_FIELD=1 Classify a tag UID against the gate map (no reader, no motion). Params: GATE={n} UID={hex}\n"
     )
     HELP_SUPPLEMENT = (
@@ -891,6 +894,63 @@ class MmuTestCommand(BaseCommand):
 
                 log("NFC_READ: injecting %s tag UID=%s%s" % (kind, uid, " (deep)" if deep else ""))
                 target_unit.nfc_manager._dispatch_lookup(uid, gate=tag_gate, metadata=metadata)
+                return
+
+            td1_read = gcmd.get_int('TD1_READ', None, minval=0, maxval=1)
+            if td1_read is not None:
+                have_run_test = True
+                # Simulate a TD-1 measurement with no scanner or Moonraker attached. An off-path
+                # reading is staged as pending, as a shared NFC read is; GATE names an in-path
+                # scanner, whose reading is written to that gate without a load to arm it
+                gate = gcmd.get_int('GATE', -1, minval=-1, maxval=mmu.num_gates - 1)
+                unit_index = gcmd.get_int('UNIT', -1, minval=-1, maxval=mmu_machine.num_units - 1)
+                if gate >= 0 and unit_index >= 0:
+                    raise gcmd.error("TD1_READ: GATE and UNIT cannot be combined")
+                record = {'td': gcmd.get_float('TD', 2.0, above=0.),
+                          'color': gcmd.get('COLOR', 'ffffff').lstrip('#'),
+                          'scan_time': datetime.now(timezone.utc).isoformat()}
+                try:
+                    valid = measurement(record)
+                except (ValueError, TypeError) as e:
+                    raise gcmd.error("TD1_READ: %s" % e)
+
+                if gate < 0:
+                    units = [mmu_machine.get_mmu_unit_by_index(i) for i in range(mmu_machine.num_units)]
+                    if unit_index >= 0:
+                        candidates = [units[unit_index]]
+                    else:
+                        candidates = [units[mmu.unit_selected or 0]] + units
+                    target_unit = next((u for u in candidates if u.td1_manager.has_shared_td1()), None)
+                    if target_unit is None and unit_index < 0 and mmu.gate_selected >= 0:
+                        gate = mmu.gate_selected
+                    elif target_unit is None:
+                        log("TD1_READ: no off-path TD-1 scanner is configured%s"
+                            % (" on unit %d" % unit_index if unit_index >= 0 else " (name one in the path with GATE=)"))
+                        return
+
+                if gate >= 0:
+                    manager = mmu.mmu_unit(gate).td1_manager
+                    device = manager.device_for(gate)
+                    if device is None:
+                        log("TD1_READ: gate %d has no TD-1 scanner in its filament path" % gate)
+                        return
+                    log("TD1_READ: applying TD=%.2f color=%s from scanner %s to gate %d"
+                        % (valid['td'], valid['color'], device.serial, gate))
+                    device.cache(valid)
+                    manager.apply(gate, valid)
+                    return
+
+                manager = target_unit.td1_manager
+                device = manager.shared_device
+                if not device.enabled:
+                    log("TD1_READ: off-path scanner %s is disabled - nothing staged" % device.serial)
+                    return
+                log("TD1_READ: staging TD=%.2f color=%s from off-path scanner %s (unit %d)"
+                    % (valid['td'], valid['color'], device.serial, target_unit.unit_index))
+                previous = device.scan_time
+                device.cache(valid)
+                manager._staged = None # As filament taken out and presented again, so a repeat stages
+                manager.stage(device, valid, previous)
                 return
 
             nfc_field = gcmd.get_int('NFC_FIELD', None, minval=0, maxval=1)

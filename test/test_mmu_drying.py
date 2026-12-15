@@ -1,8 +1,8 @@
 # Happy Hare filament drying cycle tests.
 #
 # Klipper's I2C environment drivers expose humidity on their own chip object
-# ("aht10 <name>", "htu21d <name>", ...), not on the temperature_sensor, and the
-# harness has no such drivers, so each test registers a small stand-in.
+# ("aht10 <name>", "htu21d <name>", ...), not on the temperature_sensor. The harness
+# reports a steady 40% there, so each test swaps in a stand-in it can fail and zero.
 
 import sys
 import unittest
@@ -37,7 +37,7 @@ class TestDryingHumidity(unittest.TestCase):
 
     def _add_chip(self, temperature, humidity):
         chip = _FakeHumidityChip(temperature, humidity)
-        self.hh.printer.add_object('aht10 %s' % self.sensor_name, chip)
+        self.hh.printer.objects['aht10 %s' % self.sensor_name] = chip
         return chip
 
     def _dry(self, humidity=20):
@@ -75,6 +75,7 @@ class TestDryingHumidity(unittest.TestCase):
         self.assertIn('humidity goal 20.0% reached', '\n'.join(self.hh.console[at:]))
 
     def test_humidity_goal_without_a_humidity_reading_is_warned(self):
+        del self.hh.printer.objects['aht10 %s' % self.sensor_name]
         output = self._dry()
         self.assertTrue(self.manager.is_drying())
         self.assertIn('reports no humidity reading', output)
@@ -709,7 +710,7 @@ class TestDryingStatus(unittest.TestCase):
         self.hh.boot()
         self.unit = self.hh.mmu.mmu_unit(0)
         sensor_name = self.unit.environment_sensor.split()[-1]
-        self.hh.printer.add_object('aht10 %s' % sensor_name, _FakeHumidityChip(25., 60))
+        self.hh.printer.objects['aht10 %s' % sensor_name] = _FakeHumidityChip(25., 60)
 
     def _drying(self):
         return self.hh.mmu.get_status(self.hh.reactor.monotonic())['drying']
@@ -745,7 +746,7 @@ class TestDryingStatusCycle(unittest.TestCase):
         self.addCleanup(hh.close)
         hh.boot()
         sensor_name = hh.mmu.mmu_unit(0).environment_sensor.split()[-1]
-        hh.printer.add_object('aht10 %s' % sensor_name, _FakeHumidityChip(25., 60))
+        hh.printer.objects['aht10 %s' % sensor_name] = _FakeHumidityChip(25., 60)
         manager = hh.mmu.mmu_unit(0).environment_manager
         hh.run_gcode('MMU_HEATER DRY=1 TEMP=60 TIMER=60')
         hh.settle()

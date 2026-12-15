@@ -20,6 +20,7 @@ Web app:   replay -> animated steps (live)   |   load a saved JSONL (offline)
 - filament moves, as start and outcome pairs
 - selector stepper and servo moves
 - G1 extrusion inside MMU commands and macros
+- toolhead moves (G1 and G0 with X, Y or Z) inside MMU commands and macros
 - state events: filament position, gate change, espooler start and stop, cut and release marks from the macros, configuration changes
 - `toolchange` and `toolchange_end`, which bracket the load, unload and change-tool commands
 
@@ -27,6 +28,8 @@ Web app:   replay -> animated steps (live)   |   load a saved JSONL (offline)
 - It holds a baseline of the full replay state plus ordered records.
 - At every event it reads the state, diffs it against the last read, and writes a `state_delta` before the event record.
 - It reads once more 0.25 s after the last event (never in the middle of a move). This catches values that settle late, such as the selector grip.
+- It reads after every `SET_GCODE_VARIABLE`, so a macro variable it holds is recorded where it changes.
+- It reads when the outermost MMU command ends, so a command that changes state without an event (a saved calibration, a sensor switched off, the MMU enabled) is recorded as it finishes. This read also compares the tunable parameters, which no other read does.
 - It keeps only records its consumers have not acknowledged. A 256-record cap bounds a consumer that stops acknowledging.
 
 **Delivery.**
@@ -188,7 +191,7 @@ unscoped G1 extrusion is also observed, including while paused. Each produces on
 the original G1 text. Unannotated moves use that text as their label.
 Absolute/relative extrusion, coordinate resets and flow overrides are respected.
 During active printing, only the owning MMU execution context is observed;
-ordinary print moves, `G0`, and arc-generated segments are excluded. A permanent
+ordinary print moves, `G0` extrusion, and arc-generated segments are excluded. A permanent
 G1 wrapper is installed once at Klipper readiness, retaining the previous handler.
 Unscoped printing moves and calls without subscribers immediately delegate without
 reading coordinates. Scopes never change command registration, and errors always
@@ -197,8 +200,72 @@ clear their ownership state. Unscoped console events have an empty `context`.
 These outcomes have `status=submitted`: positions describe accepted commands,
 not measured physical completion. Estimated duration excludes acceleration and
 queue planning. XYZ is used only to estimate the extrusion rate for coordinated
-moves; XYZ positions are not included in these events. Existing MMU movement
-operations suppress duplicate G1 events.
+moves. Inside an MMU command the outcome of such a move also carries its path
+as `toolhead` (below). Existing MMU movement operations suppress duplicate G1 events.
+
+### Toolhead moves
+
+Inside an MMU command or a macro invoked through `wrap_gcode_command`, each `G1`
+or `G0` that changes X, Y or Z is recorded once, with its path. This is the
+path of a park, a tip cut against its pin, a purge and a wipe.
+
+- A move that does not extrude is a `toolhead_move` record with the fields below.
+- A move that also extrudes stays one movement: its `movement_outcome` carries the
+  path fields as `toolhead`, and no `toolhead_move` is recorded.
+
+| Field | Meaning |
+|---|---|
+| `from`, `to` | `[x, y, z]` in gcode coordinates, as the macros and their position variables give them |
+| `origin` | `[x, y, z]` to add to reach Klipper's toolhead coordinates, which `axis_minimum` and `axis_maximum` are in (a `SET_GCODE_OFFSET` or `G92`) |
+| `speed_mm_s`, `acceleration_mm_s2` | The feed rate and acceleration Klipper allows the move: the commanded rate held to `max_velocity`, `max_accel` and, for a move in Z, `max_z_velocity` and `max_z_accel` |
+| `estimated_duration_s` | The time from rest to rest at that speed and acceleration. Lookahead carries speed between moves, so a run of moves takes less |
+| `command`, `commandline`, `context` | On a `toolhead_move`: `G1` or `G0`, its text, and the commands and macros it was made in |
+
+- `timestamp` is when the move was queued, not when the toolhead arrives.
+- Outside an MMU command nothing is recorded and nothing is read: a print's own
+  `G1` and `G0` are passed straight to Klipper. `G2` and `G3` are not observed.
+- The baseline has what a client needs to draw the path without the printer:
+  `printer.toolhead` (`axis_minimum`, `axis_maximum`, `homed_axes`, from Klipper's
+  kinematics) and, in `macros`, the position variables of `_MMU_SEQUENCE_VARS`,
+  `_MMU_CUT_TIP_VARS`, `_BLOBIFIER_VARS` and `_MMU_PARK` where those macros exist.
+  `_MMU_PARK` holds the parking variables of the macro named by `park_macro` when that
+  replaces it.
+
+### Bypass
+
+The bypass is gate and tool `-2`; its loads and unloads are extruder-only moves recorded with that gate.
+
+- `printer.mmu_machine.units.<unit>.has_bypass`: whether the unit shows the bypass as its own (`show_bypass`). At most
+  one unit does; the bypass can be selected whether or not any does.
+- `printer.mmu.bypass_filament`: what is known of the filament in the bypass (`filament_name`, `material`, `vendor`,
+  `color`, `td`, `spool_id`, `temperature`), empty when nothing is. Setting or clearing it is recorded as a
+  `state_delta` where it happens.
+
+### TD-1 scanner
+
+- `printer.mmu_machine.units.<unit>.td1_devices`: the scanner serial for each of the unit's gates, in the filament
+  path, else `null`. A serial that repeats is one scanner in the shared Bowden; a blank entry is a gate with none.
+- `printer.mmu_machine.units.<unit>.td1_device`: the serial of the unit's off-path scanner, else `null`.
+- `printer.mmu.gate_td1_color`: the color last measured for each gate (`rrggbb`), blank when there is none.
+  `printer.mmu.gate_td` is the TD measured with it.
+- `printer.mmu.td1`: Happy Hare's use of each gate's scanner: `enabled`, `auto`, `disabled`, or blank with no scanner.
+- `printer.mmu.pending_td1`: the reading an off-path scanner took, held for the gate loaded next: `td`, `color` (`rrggbb`) and `scan_time`, else `null`.
+
+### Shared NFC reader
+
+A tag shown to a unit's shared reader is held for the gate loaded next, until
+`spoolman_pending_id_timeout` runs out. The replay state carries it:
+
+- `printer.mmu_machine.units.<unit>.nfc_reader`: the shared reader's name, else `null`.
+- `printer.mmu.pending_nfc_tag`: `{uid, unit, deep_read}` while a tag is held, else `null`.
+  `unit` is the index of the unit that read it; `deep_read` says the tag's memory was read
+  as well as its uid.
+- `printer.mmu.pending_spool_id` and `printer.mmu.pending_spool_id_timeout`: the spool
+  Spoolman resolved it to (`-1` for none), and when the hold ends, on the clock `timestamp`
+  uses and to the nearest second. `null` when nothing is held.
+
+Staging, a Spoolman result, use by a gate and expiry are each recorded as a `state_delta`
+where they happen. The same three values are in `printer.mmu` status.
 
 The simulator records physical extruder and synced motor steps for G-code and
 MMU moves, independently of filament grip. Coordinate resets and saved-state
@@ -209,6 +276,8 @@ The stream carries no individual filament or stepper samples.
 
 Simulator macros that use simplified effects still produce modeled movement;
 individual G1 events require an executed macro body. The console executes the
+parking, position save and restore, and Blobifier bodies, so the toolhead's path is
+recorded, and the
 reference purge, `_MMU_CUT_TIP`, and `_MMU_FORM_TIP` bodies and their helpers, so
 extrusion, retraction, push-back, and cooling moves are recorded individually with
 G1 trace pills. The real cut motion helper emits `_MMU_SEND_TELEMETRY EVENT="cut"`
@@ -291,7 +360,7 @@ Status alone is approximate: it has no inactive-sensor state and reports nothing
 Telemetry carries those. In telemetry the same edits arrive as `state_delta`
 records, produced from a `config_changed` event emitted where the parameter changes,
 so recordings are replayable without a printer. The session baseline holds each full
-parameter set once; it is not re-read per event.
+parameter set once; it is not re-read per event, only when a command ends.
 
 Buffers and encoders are simulator objects whose settings are not `MMU_TEST_CONFIG` parameters,
 so they are edited from the simulator console instead of a client. `/buffer [NAME] [RANGE=mm]
@@ -370,6 +439,20 @@ the next read are omitted. State is read at every event and once more 0.25 s aft
 last one (never in the middle of an open move), so a value assigned just after an event, such as a
 selector's grip, is recorded as a trailing `state_delta` without any polling. A change that
 raises no event of its own is captured by the next read, so it is stamped with that read's time.
+The end of the outermost MMU command prompts a read too (`command_end`, and `SET_FILAMENT_SENSOR`
+on an MMU sensor does the same), so what a command changes without an event is recorded when it
+finishes, not at the next unrelated event: `MMU_CALIBRATE_BOWDEN` and `MMU_CALIBRATE_GEAR` changing
+bowden lengths, `MMU_TEST_CONFIG CALIBRATED_...`, `MMU_SENSORS ENABLE=`, and `MMU ENABLE=1` forgetting
+the gate and tool. That read is the only one after the baseline that reads the tunable parameter sets
+again: a parameter a command assigns without a `config_changed` event (`MMU_SYNC_FEEDBACK ENABLE=`,
+`MMU_FLOWGUARD ENABLE=`, `MMU_FAN`, the toolhead calibration) is recorded then, and one a command
+changes and puts back is not. A command that changes nothing adds no record.
+`SET_GCODE_VARIABLE` prompts a read as well, wherever it is sent from, so a macro variable in the
+replay state (a park position, the `_MMU_PARK` variables the sequence macros set during a toolchange)
+is a `state_delta` at that point in the stream. Its handler is chained once at Klipper readiness, as
+the `G1` one is: with no subscriber it tests for one and delegates; with one it costs a state read
+(not the parameter sets), and a variable the capture does not hold adds no record.
+Other state that changes outside any MMU command and without an event still waits for the next read.
 Saving the gate map prompts a read of its own, so an edit made with `MMU_GATE_MAP` (a colour, an
 availability) is recorded when it is made. That prompt is not a record: only the `state_delta` is stored.
 A new session or expired cursor requires a reset.

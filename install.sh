@@ -371,7 +371,8 @@ restore_mmu_config() {
     fi
 
     if [ -e "${current_config}" ]; then
-        backup_base="${config_home}/mmu.old-$(date +%Y%m%d-%H%M%S)"
+        mkdir -p "${config_home}/HH-backups"
+        backup_base="${config_home}/HH-backups/mmu.old-$(date +%Y%m%d-%H%M%S)"
         current_backup=${backup_base}
         backup_suffix=0
         while [ -e "${current_backup}" ]; do
@@ -419,7 +420,7 @@ recover_last_config() {
     fi
 
     last_backup=
-    for backup_dir in "${config_home}"/mmu*; do
+    for backup_dir in "${config_home}"/mmu* "${config_home}"/HH-backups/mmu*; do
         [ -d "${backup_dir}" ] || continue
         [ "${backup_dir}" != "${current_config}" ] || continue
         [ -f "${backup_dir}/.mmu_config" ] || continue
@@ -443,7 +444,7 @@ recover_previous_config() {
     # Build the ordered choice list in this function's positional parameters.
     # Prepending each glob match reverses the normal oldest-to-newest ordering.
     set --
-    for backup_dir in "${config_home}"/mmu*; do
+    for backup_dir in "${config_home}"/mmu* "${config_home}"/HH-backups/mmu*; do
         [ -d "${backup_dir}" ] || continue
         [ "${backup_dir}" != "${current_config}" ] || continue
         [ -f "${backup_dir}/.mmu_config" ] || continue
@@ -607,9 +608,10 @@ v3_upgrade_cleanup() {
     printer_cfg="${CONFIG_KLIPPER_CONFIG_HOME}/${CONFIG_PRINTER_CONFIG_FILE:-printer.cfg}"
     moonraker_conf="${CONFIG_KLIPPER_CONFIG_HOME}/${CONFIG_MOONRAKER_CONFIG_FILE:-moonraker.conf}"
     mmu_dir="${CONFIG_KLIPPER_CONFIG_HOME}/mmu"
-    backup_dir="${CONFIG_KLIPPER_CONFIG_HOME}/mmu.V3"
+    backup_dir="${CONFIG_KLIPPER_CONFIG_HOME}/HH-backups/mmu.V3"
 
     if [ -d "${mmu_dir}" ]; then
+        mkdir -p "${CONFIG_KLIPPER_CONFIG_HOME}/HH-backups"
         if [ -e "${backup_dir}" ]; then
             backup_dir="${backup_dir}-$(date +%Y%m%d-%H%M%S)"
         fi

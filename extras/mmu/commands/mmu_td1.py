@@ -36,14 +36,14 @@ class MmuTd1Command(BaseCommand):
     HELP_BRIEF = "Inspect TD-1 scanners or capture filament TD and measured color"
     HELP_PARAMS = (
         f"{CMD}: {HELP_BRIEF}\n"
-        + "SHARED   = [0|1] Target the unit's off-path scanner\n"
+        + "OFFPATH  = [0|1] Target the unit's off-path scanner\n"
         + "GATE     = #(int) Target the scanner serving this gate\n"
         + "GATES    = g,g,g Target several gates' scanners\n"
         + "UNIT     = #(int)/name Disambiguate when several units qualify\n"
         + "SERIAL   = # Target one scanner by USB serial\n"
         + "ENABLE   = [0|1] Turn Happy Hare's use of the scanner on/off\n"
         + "AUTO     = [0|1] Override the unit's td1_auto_update until restart\n"
-        + "READ     = [0|1] Poll Moonraker now instead of using the cache\n"
+        + "READ     = [0|1] Poll Moonraker now and report what each scanner reads\n"
         + "REGISTER = [0|1] Apply the scanner's measurement to GATE\n"
         + "SET_COLOR = [0|1] Overwrite filament_color with the measured color\n"
         + "INIT     = [0|1] Reboot the addressed scanner and await recovery\n"
@@ -57,7 +57,7 @@ class MmuTd1Command(BaseCommand):
         "Examples:\n"
         + f"{CMD}                        ...Report status of all scanners\n"
         + f"{CMD} DETAILS=1              ...As above plus scan time and attribution\n"
-        + f"{CMD} SHARED=1 ENABLE=0      ...Disable the off-path scanner\n"
+        + f"{CMD} OFFPATH=1 ENABLE=0     ...Disable the off-path scanner\n"
         + f"{CMD} CLEAR_PENDING=1        ...Discard a staged measurement, keep other pending data\n"
         + f"{CMD} GATE=3 READ=1          ...Poll the scanner serving gate 3 and report the result\n"
         + f"{CMD} GATE=2 REGISTER=1      ...Apply a measurement to gate 2 (as if auto-scanned)\n"
@@ -168,18 +168,21 @@ class MmuTd1Command(BaseCommand):
             return device.scan_time
 
 
-    def _device_report(self, bridge, serials, details):
+    def _device_report(self, bridge, serials, details, read=False):
         """
         Build the console status block, grouped by unit exactly as MMU_NFC's is.
 
         A scanner shared by several gates appears on each of their rows. This is the
         reporting surface for TD-1 - little is published in printer.mmu, since the
         live data is Moonraker's and the assignment is in printer.mmu_machine.
+
+        A gate row quotes what is recorded for the gate, so after READ=1 each in-path
+        scanner also gets a line saying what it has in front of it right now.
         """
         wanted = list(dict.fromkeys(serials))
         managers = bridge.managers()
         multi = len(managers) > 1
-        lines, shown, notes = [], set(), {}
+        lines, shown, notes, in_path = [], set(), {}, {}
 
         def row(label, manager, device, gate):
             shown.add(device.serial)
@@ -192,12 +195,13 @@ class MmuTd1Command(BaseCommand):
 
         for manager in managers:
             unit_lines = []
-            shared = manager.shared_device
-            if shared is not None and shared.serial in wanted:
-                unit_lines.append(row("shared", manager, shared, None))
+            offpath = manager.shared_device
+            if offpath is not None and offpath.serial in wanted:
+                unit_lines.append(row("offpath", manager, offpath, None))
             for local, device in enumerate(manager.gate_devices):
                 if device is not None and device.serial in wanted:
                     gate = manager.mmu_unit.first_gate + local
+                    in_path[device.serial] = device
                     unit_lines.append(row("gate %d" % gate, manager, device, gate))
             if unit_lines:
                 if multi:
@@ -214,6 +218,12 @@ class MmuTd1Command(BaseCommand):
                 lines.append(row(serial, None, bridge.devices[serial], None))
 
         lines.extend("Note %s: %s" % (serial, error) for serial, error in notes.items())
+        if read:
+            for serial, device in in_path.items():
+                if device.td is not None:
+                    lines.append("Read %s: td=%.2f, td-color=%s" % (serial, device.td, device.color))
+                elif device.connected and device.error_kind == TD1_ERR_NO_READING:
+                    lines.append("Read %s: no filament measured" % serial)
         if details:
             for serial in wanted:
                 device = bridge.devices.get(serial)
@@ -261,14 +271,14 @@ class MmuTd1Command(BaseCommand):
 
         operation = self._resolve_operation(gcmd)
         serial = gcmd.get('SERIAL', "")
-        shared = bool(gcmd.get_int('SHARED', 0, minval=0, maxval=1))
+        offpath = bool(gcmd.get_int('OFFPATH', 0, minval=0, maxval=1))
         gates = self._resolve_gates(gcmd, default=False)
 
-        if sum([shared, bool(gates), bool(serial)]) > 1:
+        if sum([offpath, bool(gates), bool(serial)]) > 1:
             raise gcmd.error(
-                "Specify only one of SHARED=1, GATE=<n>, GATES=<n,n,...> or SERIAL=<serial>")
-        if operation == 'AUTO' and not gates and not shared:
-            # An override of a unit's policy has to say whose. GATE/GATES/SHARED already
+                "Specify only one of OFFPATH=1, GATE=<n>, GATES=<n,n,...> or SERIAL=<serial>")
+        if operation == 'AUTO' and not gates and not offpath:
+            # An override of a unit's policy has to say whose. GATE/GATES/OFFPATH already
             # do; a bare SERIAL= does not. Only bites on a multi-unit machine. ENABLE is
             # about the device, not a unit's policy, so it needs none of this
             self.get_unit(gcmd, mode="required")
@@ -279,7 +289,7 @@ class MmuTd1Command(BaseCommand):
             raise gcmd.error("REGISTER=1 requires exactly one explicit GATE - "
                              "you are asserting which filament produced the reading")
 
-        if shared:
+        if offpath:
             # Belongs to a unit, not a gate - addressed as MMU_NFC does its shared reader
             unit = self.get_unit(gcmd, mode="required")
             device = unit.td1_manager.shared_device
@@ -307,7 +317,8 @@ class MmuTd1Command(BaseCommand):
         mmu = self.mmu
         manager = mmu.td1
 
-        if gcmd.get_int('READ', 0, minval=0, maxval=1) or operation == 'REGISTER':
+        read = bool(gcmd.get_int('READ', 0, minval=0, maxval=1))
+        if read or operation == 'REGISTER':
             manager.refresh()
 
         if operation == 'SET_COLOR':
@@ -390,4 +401,4 @@ class MmuTd1Command(BaseCommand):
 
         if not gcmd.get_int('QUIET', 0, minval=0, maxval=1):
             details = bool(gcmd.get_int('DETAILS', 0, minval=0, maxval=1))
-            mmu.log_always(self._device_report(manager, targets, details))
+            mmu.log_always(self._device_report(manager, targets, details, read))

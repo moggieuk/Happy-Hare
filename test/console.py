@@ -37,6 +37,7 @@ import shutil
 import sys
 import tempfile
 import time
+import types
 
 # The fakes log at debug/warning through the root logger and every test file quiets it at
 # import (e.g. test/test_mmu_bootup.py:30). A module that imports test.hh directly does
@@ -80,6 +81,8 @@ except Exception:                                   # pragma: no cover - Windows
 TIP_AT_GATE = -40.0
 DEFAULT_TEMP = 220
 DEFAULT_PROFILE = 'ercf_vvd'
+BUILD_VOLUME = ((0., 0., 0.), (350., 350., 340.))   # Simulated travel of the toolhead
+START_POSITION = (175., 175., 10.)
 PORT_ATTEMPTS = 20                              # Ports tried from the default when it is busy
 SERVE_EXAMPLE = "make console ARGS='--profile boxturtle2_ercf --serve 7131 --serve-host 0.0.0.0'"
 API_PORT = 7125                                 # Local simulator web API and Happy Hare Console
@@ -278,17 +281,29 @@ def html_to_ansi(msg, color=True, mode='256'):
     msg = msg.replace(UI_SPACE, ' ')
     if not color:
         return _TAG.sub('', msg)
+    error = msg.startswith('!!')
+    msg = ERROR_MARK.sub('', msg)
     # 39m/22m rather than a blanket 0m *inside* a line, so a colour nested in a bold span
     # (or the reverse) does not reset its partner.
     msg = _SPAN_OPEN.sub(lambda m: fg(*_hex_to_rgb(m.group(1)), mode=mode), msg)
     msg = (msg.replace('</span>', '\033[39m')
               .replace('<b>', '\033[1m')
               .replace('</b>', '\033[22m'))
+    if error:
+        msg = '\033[1;31m' + msg
     return _close_open_attributes(msg) if '\033[' in msg else msg
 
 
 def paint(text, code, enabled=True):
     return '\033[%sm%s%s' % (code, text, RESET) if enabled else text
+
+
+# Klipper marks an error '!! ...'. In color the red says so; without it the mark is all there is.
+ERROR_MARK = re.compile(r'^!!\s*')
+
+
+def error_line(text, color=True):
+    return paint(text, '1;31', color) if color else '!! ' + text
 
 
 # Marks a line as coming from the SIMULATOR rather than from Happy Hare.
@@ -565,6 +580,17 @@ class Console:
             effects[name] = self._run_macro_body
         for name in ('_CUT_TIP_DO_CUT_MOTION', '_MMU_FORM_TIP'):
             effects[name] = self._run_macro_body
+        # Parking, the moves around a toolchange and Blobifier, so the toolhead's whole path is made
+        for name in ('_MMU_SAVE_POSITION', '_MMU_PARK', '_MMU_RESTORE_POSITION', '_MMU_CLEAR_POSITION',
+                     '_MMU_PRE_UNLOAD', '_MMU_POST_FORM_TIP', '_MMU_PRE_LOAD'):
+            effects[name] = self._run_macro_body
+        for section in self.hh.fileconfig.sections():
+            name = section.removeprefix('gcode_macro ').upper()
+            if section.startswith('gcode_macro ') and 'BLOBIFIER' in name:
+                effects[name] = self._run_macro_body
+        # Blobifier reads the part fan it turns down while it purges
+        if self.hh.printer.lookup_object('fan', None) is None:
+            self.hh.printer.add_object('fan', types.SimpleNamespace(get_status=lambda eventtime=None: {'speed': 0.}))
         # These bodies are toolhead moves: paced, each takes the time its own speeds give it
         self.hh.printer.harness_pace_toolhead = True
         self.cutter_telemetry_unsubscribe = self.hh.mmu.movement_telemetry.subscribe(self._on_cutter_telemetry)
@@ -590,6 +616,11 @@ class Console:
                      gate_status=self._weathered_gate_status if a.seed is not None and not a.no_prime else None,
                      prime=not a.no_prime, seed=a.seed or 0,
                      pre_bootup=self._home_before_bootup)
+        # A build volume the shipped positions fit in, with the toolhead over the plate
+        toolhead = self.hh.printer.lookup_object('toolhead')
+        toolhead.get_kinematics().set_limits(BUILD_VOLUME[0], BUILD_VOLUME[1])
+        toolhead.set_position(list(START_POSITION) + toolhead.get_position()[3:])
+        self.hh.printer.lookup_object('gcode_move').last_position[:3] = START_POSITION
         from extras.mmu.mmu_constants import FILAMENT_POS_NAME_MAP
         from extras.mmu.telemetry.capture import display_color as hex6
         mmu = self.hh.mmu
@@ -630,6 +661,8 @@ class Console:
             if served:
                 spools = self._library_spools(spools)
             self.hh.attach_moonraker(spools=spools)
+            # In-path TD-1 scanners read the filament the model moves past them
+            self.hh.moonraker.td1.lens = self.hh.td1_lens
             if served:
                 self._assign_library_spools()
 
@@ -1002,7 +1035,7 @@ class Console:
             # The fake GCodeDispatch calls handlers bare where real Klipper catches
             # gcode.error and responds (gcode.py:220), so without this the first bad
             # parameter would end the session.
-            print(paint('!! %s' % exc, '1;31', self.color))
+            print(error_line('%s' % exc, self.color))
             if self.bridge is not None:
                 self.bridge.host_output('!! %s' % exc)
             self.failures += 1
@@ -1017,7 +1050,7 @@ class Console:
         try:
             self.hh.reactor.advance(0.)
         except Exception as exc:                    # noqa: BLE001
-            print(paint('!! reactor: %s' % exc, '1;31', self.color))
+            print(error_line('reactor: %s' % exc, self.color))
             if self.bridge is not None:
                 self.bridge.host_output('!! reactor: %s' % exc)
         self._idle_clock(active=True)
@@ -1031,14 +1064,16 @@ class Console:
         """Make explicit MMU_GATE_MAP availability changes physical in the simulator."""
         after = self.hh.mmu.gate_maps.gate_status
         changed = False
+        available = (GATE_AVAILABLE, GATE_AVAILABLE_FROM_BUFFER)
         with self.hh.quiet_sensors():
             for gate, (old, new) in enumerate(zip(before, after)):
-                if old == new:
+                # Filament that was already there stays where Happy Hare left it
+                if old == new or (old in available and new in available):
                     continue
                 changed = True
                 if new == GATE_EMPTY:
                     self.fil.remove(gate)
-                elif new in (GATE_AVAILABLE, GATE_AVAILABLE_FROM_BUFFER):
+                elif new in available:
                     # An available gate has filament running back towards its source and
                     # parked through the entry switch, ready for the MMU to pick up.
                     self.fil.refill(gate, sync=False)
@@ -1144,7 +1179,7 @@ class Console:
         try:
             link.settle()
         except Exception as exc:                    # noqa: BLE001
-            print(paint('!! moonraker: %s' % exc, '1;31', self.color))
+            print(error_line('moonraker: %s' % exc, self.color))
 
     def _warn_unhandled(self, line, mark):
         """
@@ -1637,10 +1672,12 @@ class Console:
          '"/tag BADCAFE005 unit0" resolves to a real spool'),
         ('/td1 [TD [COLOR]] [WHERE]',
          'present filament measuring TD to a TD-1 scanner, or off|unplug|plug|fail '
-         'instead. WHERE is a gate or USB serial; bare /td1 reports every scanner'),
+         'instead. WHERE is a gate or USB serial; bare /td1 reports every scanner. '
+         'An in-path scanner reads the filament loaded past it unasked; presenting '
+         'overrides that until "off"'),
         ('/header [GROUPS]', 'set header groups: %s, or "all"/"off"' % ','.join(GROUPS)),
         ('/log [N]', 'path to mmu.log and its last N lines (default 20)'),
-        ('/errors', 'every !! message this session'),
+        ('/errors', 'every error message this session'),
         ('/reset', 'rebuild the simulator in this profile\'s startup state'),
         ('/help', 'this list'),
         ('/quit', 'exit (also Ctrl-D)'),
@@ -1666,7 +1703,7 @@ class Console:
         try:
             fn(rest)
         except Exception as exc:                    # noqa: BLE001
-            print(paint('!! /%s: %s' % (name, exc), '1;31', self.color))
+            print(error_line('/%s: %s' % (name, exc), self.color))
 
     def _meta_help(self, args):
         print('Meta-commands:')
@@ -2270,7 +2307,7 @@ class Console:
                     try:
                         self.hh.gcode.run_script(line)
                     except Exception as exc:        # noqa: BLE001
-                        print(paint('!! %s' % exc, '1;31', self.color))
+                        print(error_line('%s' % exc, self.color))
                         self.failures += 1
                     finally:
                         self.hh.printer.harness_pace_toolhead = True
@@ -2291,8 +2328,8 @@ class Console:
                         if re.match(r'^T\d+$', word):
                             # Klipper would only say "Unknown command" and print on with
                             # the wrong filament: a job wanting a tool the MMU lacks fails
-                            print(paint('!! %s: no such tool, this MMU has %d gates'
-                                        % (word, self.hh.mmu.num_gates), '1;31', self.color))
+                            print(error_line('%s: no such tool, this MMU has %d gates'
+                                        % (word, self.hh.mmu.num_gates), self.color))
                             self.failures += 1
                         else:
                             job.ignored[word] += 1
@@ -2760,7 +2797,7 @@ class Console:
             # resets last_outcome on its way past
             outcome = getattr(self.hh.mmu.td1.devices.get(serial), 'last_outcome', None)
         except Exception as exc:                # noqa: BLE001 - MmuTd1Error and friends
-            print(paint('!! TD-1 %s: %s' % (serial, exc), '1;31', self.color))
+            print(error_line('TD-1 %s: %s' % (serial, exc), self.color))
         self._settle_moonraker()
         self._drain(mark)
         # Only when Happy Hare stayed silent. It announces a measurement it accepts, so

@@ -20,6 +20,8 @@
 #   mmx        4 gates,  ServoSelector         - vendor-supplied gate angles, including a
 #                                                full load/unload behavioral test
 #   kms        4 gates,  VirtualSelector       - default KMS buffer with per-gate exit sensors
+#   night_owl  2 gates,  VirtualSelector       - OwlFC-Mini with a shared NFC reader, bowden
+#                                                TD-1, heater and environment sensor
 #   qidi       4 gates,  VirtualSelector       - fixed QIDI v2 board, shared hub sensor,
 #                                                THR-hosted extruder sensor and stock dryer
 #   quattrobox_v2 4 gates, VirtualSelector     - Chameleon X5 board defaults: heater, BME280s,
@@ -70,6 +72,7 @@ BOOTABLE = {
     'pico_mmu': (4, 'ServoSelector'),
     'mmx': (4, 'ServoSelector'),
     'kms': (4, 'VirtualSelector'),
+    'night_owl': (2, 'VirtualSelector'),
     'qidi': (4, 'VirtualSelector'),
     'quattrobox_v2': (4, 'VirtualSelector'),
     'emu': (5, 'VirtualSelector'),
@@ -377,6 +380,26 @@ class TestEveryBootableProfile(unittest.TestCase):
         self.assertEqual(hh.mmu.filament_pos, FILAMENT_POS_UNLOADED)
         self.assertEqual(hh.errors, [])
 
+    def test_night_owl_recovery_leaves_a_forward_preload_park_unloaded(self):
+        hh = session('night_owl', virtual_nfc=True)
+        self.addCleanup(hh.close)
+        hh.boot()
+        hh.mmu.select_gate(0)
+
+        from extras.mmu.mmu_constants import FILAMENT_POS_IN_BOWDEN, FILAMENT_POS_UNKNOWN
+
+        # A preload parks past the exit sensor, an unload well short of it: the sensor is
+        # covered either way, so only the last known state tells a preload from a part load
+        hh.place_filament(0, position=hh.preload_park(0))
+        hh.mmu.set_filament_pos_state(FILAMENT_POS_UNLOADED, silent=True)
+        hh.mmu.recover_filament_pos(can_heat=False, silent=True)
+        self.assertEqual(hh.mmu.filament_pos, FILAMENT_POS_UNLOADED)
+
+        hh.mmu.set_filament_pos_state(FILAMENT_POS_UNKNOWN, silent=True)
+        hh.mmu.recover_filament_pos(can_heat=False, silent=True)
+        self.assertEqual(hh.mmu.filament_pos, FILAMENT_POS_IN_BOWDEN)
+        self.assertEqual(hh.errors, [])
+
     def test_no_bowden_mode_rejects_non_extruder_gate_endstop(self):
         hh = self._check('3ms')
         unit = hh.mmu.mmu_unit(0)
@@ -471,6 +494,30 @@ class TestEveryBootableProfile(unittest.TestCase):
 
         hh.run_gcode('MMU_TEST_CONFIG UNIT=0 gate_preload_endstop=none')
         self.assertEqual(unit.p.gate_preload_endstop, 'none')
+        self.assertEqual(hh.errors, [])
+
+    def test_night_owl(self):
+        """Night Owl boots with its reader, TD-1, heater and a humidity-reporting sensor."""
+        hh = session('night_owl', virtual_nfc=True)
+        self.addCleanup(hh.close)
+        with self.assertNoLogs(level='WARNING'):
+            hh.boot()
+        self.assertTrue(hh.fired('mmu:bootup'))
+        self.assertEqual(hh.errors, [])
+        self.assertEqual(hh.mmu.num_gates, 2)
+        unit = hh.mmu.mmu_unit(0)
+        self.assertEqual(type(unit.selector).__name__, 'VirtualSelector')
+        self.assertEqual(unit.p.gate_homing_endstop, 'mmu_exit')
+        self.assertEqual(unit.p.gate_preload_endstop, 'mmu_exit')
+
+        self.assertEqual(unit.filament_heater, 'heater_generic unit0_heater')
+        self.assertEqual(unit.environment_sensor, 'temperature_sensor unit0_Env')
+        self.assertEqual(unit.td1_devices, ['TD1-OWL'] * 2)
+        self.assertEqual(sorted(hh.nfc_chips), ['unit0_nfc'])
+
+        at = len(hh.console)
+        hh.run_gcode('MMU_HEATER DRY=1')
+        self.assertIn('Target humidity: 25.0% (current: 40.0%)', '\n'.join(hh.console[at:]))
         self.assertEqual(hh.errors, [])
 
     def test_qidi_toolchange_after_seeded_calibration(self):
@@ -710,19 +757,22 @@ class TestEveryBootableProfile(unittest.TestCase):
             ('slb', profiles.EMU,
              'neopixel:_unit0_gate%d_box (1)', 'neopixel:_unit0_gate%d_box (1)',
              'neopixel:_unit0_gate%d_leds (1,2,3,4)',
-             'neopixel:_unit0_gate%d_leds (1)', 4, 1, '^unit0_gate0:PB2'),
+             'neopixel:_unit0_gate%d_leds (1)', 4, 1,
+             ['^!unit0_gate%d:PB2' % gate for gate in range(5)]),
             ('ebb', profiles.EMU.derive(
                 'emu_ebb_led_defaults', syms={'BOARD_TYPE_EBB_GEN1': True}),
              'neopixel:_unit0_gate%d_leds (5)', 'neopixel:_unit0_gate%d_leds (2)',
              'neopixel:_unit0_gate%d_leds (1,2,3,4)',
-             'neopixel:_unit0_gate%d_leds (1)', 5, 2, '^unit0_gate0:PB6'),
+             'neopixel:_unit0_gate%d_leds (1)', 5, 2,
+             ['^!unit0_gate%d:PB6' % gate for gate in range(5)]),
             ('emb_c', profiles.EMU_EMB_C,
              'neopixel:_unit0_gate%d_leds (5)', 'neopixel:_unit0_gate%d_leds (2)',
              'neopixel:_unit0_gate%d_leds (1,2,3,4)',
-             'neopixel:_unit0_gate%d_leds (1)', 5, 2, '^unit0:PA10'),
+             'neopixel:_unit0_gate%d_leds (1)', 5, 2,
+             ['^!unit0:%s' % pin for pin in ('PA10', 'PD9', 'PD8', 'PC7', 'PC6')]),
         )
         for (label, profile, multi_entry, standard_entry, multi_exit, standard_exit,
-             multi_count, standard_count, standard_button) in layouts:
+             multi_count, standard_count, button_pins) in layouts:
             with self.subTest(board=label):
                 with cfg._env(cfg._SINGLE_UNIT_ENV):
                     kconfig = cfg._kconfig(profile.name, profile.syms)
@@ -738,8 +788,9 @@ class TestEveryBootableProfile(unittest.TestCase):
                     multi_exit % gate for gate in range(5)])
                 self.assertEqual(dict(default.items(
                     'neopixel _unit0_gate0_leds'))['chain_count'], str(multi_count))
-                self.assertEqual(dict(default.items(
-                    'gcode_button unit0_eject0'))['pin'], '^!' + standard_button[1:])
+                for gate, pin in enumerate(button_pins):
+                    self.assertEqual(default.get('gcode_button unit0_eject%d' % gate, 'pin'),
+                                     pin)
 
                 standard = profile.derive(
                     'emu_%s_standard_button' % label,
@@ -752,8 +803,20 @@ class TestEveryBootableProfile(unittest.TestCase):
                     standard_exit % gate for gate in range(5)])
                 self.assertEqual(dict(standard.items(
                     'neopixel _unit0_gate0_leds'))['chain_count'], str(standard_count))
-                self.assertEqual(dict(standard.items(
-                    'gcode_button unit0_eject0'))['pin'], standard_button)
+                for gate, pin in enumerate(button_pins):
+                    self.assertEqual(standard.get('gcode_button unit0_eject%d' % gate, 'pin'),
+                                     pin)
+
+                for enabled in (False, True):
+                    with self.subTest(pcb=enabled):
+                        manual_pin = button_pins[0].replace('^!', '^')
+                        custom = profile.derive(
+                            'emu_%s_custom_button_%s' % (label, enabled),
+                            syms={'BOOL_EMU_MULTI_LED_BUTTON_PCB': enabled,
+                                  'PIN_EJECT_BUTTON_0': manual_pin})
+                        custom = cfg.assemble(cfg.render(custom))
+                        self.assertEqual(custom.get('gcode_button unit0_eject0', 'pin'),
+                                         manual_pin)
 
         other = profiles.EMU.derive(
             'emu_other_led_layout', syms={'BOARD_TYPE_OTHER': True})

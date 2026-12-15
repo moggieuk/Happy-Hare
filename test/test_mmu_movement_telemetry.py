@@ -88,13 +88,15 @@ class TestMovementTelemetry(unittest.TestCase):
             self.hh.run_gcode('_MMU_SEND_TELEMETRY EVENT="release"')
         wait.assert_not_called()
         self.assertEqual(self.hh.errors, [])
-        self.assertEqual([r['event'] for r in self.records], ['cut', 'release'])
-        self.assertEqual([r['phase'] for r in self.records], ['CUT', 'RELEASE'])
+        marks = [r for r in self.records if r['event'] != 'command_end']
+        self.assertEqual([r['event'] for r in marks], ['cut', 'release'])
+        self.assertEqual([r['phase'] for r in marks], ['CUT', 'RELEASE'])
         self.assertEqual(before, (mmu.filament_pos, mmu.gate_selected, self.hh.filament().tip[:]))
 
     def test_macro_hook_names_the_cutter_at_the_mmu(self):
         self.hh.run_gcode('_MMU_SEND_TELEMETRY EVENT="cut" CUTTER=mmu')
-        self.assertEqual([(r['event'], r['cutter'], r['blade_pos']) for r in self.records], [('cut', 'mmu', None)])
+        marks = [r for r in self.records if r['event'] != 'command_end']
+        self.assertEqual([(r['event'], r['cutter'], r['blade_pos']) for r in marks], [('cut', 'mmu', None)])
 
     def test_the_servo_cutter_macro_marks_a_cut_and_a_release_around_each_close(self):
         import os
