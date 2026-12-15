@@ -270,7 +270,7 @@ class CalibrationMixin:
                 encoder.set_resolution(resolution)
                 mmu.var_manager.set(VARS_MMU_ENCODER_RESOLUTION, round(resolution, 4), namespace=encoder.name, write=True)
                 encoder.calibrated = True
-                units = getattr(encoder, 'connected_units', None) or [calibrator.mmu_unit]
+                units = encoder.connected_units
                 if len(units[0].encoders) > 1:
                     mmu.log_always("Encoder calibration has been saved for encoder %s" % encoder.name)
                 else:
