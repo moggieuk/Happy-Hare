@@ -172,6 +172,15 @@ class TestStatus(PerGateTestCase):
         self.assertEqual(status['encoder']['encoder_pos'], 12.0)
 
 
+class TestAddressing(PerGateTestCase):
+
+    def test_mmu_encoder_addresses_another_gates_wheel(self):
+        self.hh.run_gcode('MMU_SELECT GATE=0')
+        self.hh.run_gcode('MMU_ENCODER GATE=2 POS=50')
+        self.hh.run_gcode('MMU_ENCODER ENCODER=g3 POS=70')
+        self.assertEqual([round(self.enc[g].get_distance()) for g in GATES], [0, 0, 50, 70])
+
+
 class TestSharedPath(PerGateTestCase):
 
     def test_a_wheel_per_gate_still_protects_the_occupied_merge(self):
