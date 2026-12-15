@@ -43,7 +43,6 @@ class MmuEncoder:
         if analog_pin and config.get('encoder_pin', None):
             raise config.error("[%s] sets both encoder_pin and analog_pin: use one" % config.get_name())
         encoder_pin = None if analog_pin else config.get('encoder_pin')
-        self.encoder_pin = encoder_pin
 
         # For measurement/counter functionality...
         sample_time = config.getfloat('sample_time', 0.1, above=0.)  # How often Klippy receives accumulated counts
