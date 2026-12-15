@@ -393,6 +393,41 @@ class TestCutFragmentLeftOnToolheadSensor(BeforeExtruderCutCase):
     PUSHBACK_LENGTH = 20.0          # Fragment [20, 80] still across the toolhead sensor at 75.8
     DISABLE_SENSORS = ('extruder',)
 
+    def test_restart_restores_fragment_position_until_next_load(self):
+        self.unload()
+        self.assert_unloaded()
+        path = self.hh.save_variables.filename
+
+        def restart(previous):
+            previous.settle(1.)
+            hh = session(self.hh.profile)
+            self.addCleanup(hh.close)
+            hh._mmu_vars_copy = lambda: path
+            hh.boot(calibrate=True, selected_gate=0,
+                    pre_bootup=lambda: hh.sensor('toolhead').set(True) if previous is self.hh else None)
+            self.assertEqual(hh.errors, [])
+            return hh
+
+        hh = restart(self.hh)
+        self.assertEqual(hh.mmu.filament_pos, FILAMENT_POS_UNLOADED)
+        extruder = hh.mmu.mmu_unit(0).extruder_wrapper
+        self.assertAlmostEqual(extruder.filament_cut_fragment, self.fragment)
+        self.assertEqual(extruder.cut_fragment_tail, self.BLADE_POS - self.PUSHBACK_LENGTH)
+        hh.run_gcode('MMU_SENSORS SENSOR=extruder ENABLE=0')
+        hh.place_filament(0, position=self.fil.tip[0])
+        hh.heat_extruder(220)
+        load = hh.mmu._load_extruder
+        def covered(*args, **kwargs):
+            hh.sensor('toolhead').set(True)
+            return load(*args, **kwargs)
+        with mock.patch.object(hh.mmu, '_load_extruder', side_effect=covered):
+            hh.run_gcode('MMU_LOAD')
+        self.assertEqual(hh.errors, [])
+        self.assertEqual(hh.mmu.filament_pos, FILAMENT_POS_LOADED)
+        restored = restart(hh).mmu.mmu_unit(0).extruder_wrapper
+        self.assertEqual(restored.filament_cut_fragment, 0.)
+        self.assertIsNone(restored.cut_fragment_tail)
+
     def test_next_load_with_the_fragment_on_the_toolhead_sensor(self):
         self.load_with_covered_sensor()
         self.assertEqual(self.hh.errors, [])

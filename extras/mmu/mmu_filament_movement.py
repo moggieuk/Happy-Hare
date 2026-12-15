@@ -1834,6 +1834,15 @@ class MmuFilamentMovement:
 # LOAD EXTRUDER LOGIC
 # -----------------------------------------------------------------------------------------------------------
 
+    def _fragment_covers_toolhead_sensor(self):
+        u = self.mmu_unit()
+        tail = u.extruder_wrapper.cut_fragment_tail
+        fragment = u.extruder_wrapper.filament_cut_fragment
+        sensor_pos = u.toolhead_wrapper.p.toolhead_sensor_to_nozzle
+        return (tail is not None and fragment > 0 and
+                tail - fragment <= sensor_pos <= tail < u.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
+
+
     def _load_extruder(self, extruder_only=False, extra_homing=0.):
         """
         Advance filament from the extruder entrance region to the nozzle.
@@ -1872,11 +1881,7 @@ class MmuFilamentMovement:
             if has_toolhead and self.sensor_manager.check_sensor(SENSOR_TOOLHEAD):
                 # A verified cut can leave the fragment across the switch. There
                 # is no rising edge to home to until the fragment is displaced.
-                tail = u.extruder_wrapper.cut_fragment_tail
-                fragment = u.extruder_wrapper.filament_cut_fragment
-                sensor_pos = u.toolhead_wrapper.p.toolhead_sensor_to_nozzle
-                if not (tail is not None and fragment > 0 and
-                        tail - fragment <= sensor_pos <= tail < u.toolhead_wrapper.p.toolhead_extruder_to_nozzle):
+                if not self._fragment_covers_toolhead_sensor():
                     raise MmuError(
                         "Possible toolhead sensor malfunction - filament detected "
                         "before it entered the extruder."
