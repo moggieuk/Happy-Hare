@@ -118,11 +118,19 @@ class MmuTestFormTipCommand(BaseCommand):
                     before_extruder = mmu.cutter_before_extruder()
                     synced = mmu.reset_sync_gear_to_extruder(not extruder_only and (before_extruder or mmu.mmu_unit().p.sync_form_tip), force_grip=True)
                     test = not mmu.is_in_print()
-                    _,remaining,_ = mmu._do_form_tip(test=test)
+                    pushback = mmu.cut_pushback_length(live=True) if before_extruder else None
+                    park_pos, remaining, reported = mmu._do_form_tip(test=test)
+
+                    # As an unload does: only a verified cut that the gear followed leaves the fragment at a known position
+                    position = None
+                    if before_extruder and reported:
+                        mmu._verify_cut_before_extruder(park_pos, extruder_only=extruder_only)
+                        if not extruder_only:
+                            position = park_pos - pushback
 
                     # Any cut fragment stays in the toolhead for the next load to push through
                     color = mmu.gate_color[mmu.gate_selected] if mmu.gate_selected >= 0 else ''
-                    mmu.mmu_unit().extruder_wrapper.set_filament_cut_fragment(remaining, color)
+                    mmu.mmu_unit().extruder_wrapper.set_filament_cut_fragment(remaining, color, position=position)
 
                     # Eject only after the macro's movement has been measured
                     if test:

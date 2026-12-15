@@ -138,9 +138,10 @@ class BeforeExtruderCutCase(unittest.TestCase):
         self.hh.run_gcode('MMU_UNLOAD')
         return self.hh.gcode.executed[start:]
 
-    def load_with_covered_sensor(self):
-        self.unload()
-        self.assert_unloaded()
+    def load_with_covered_sensor(self, unload=True):
+        if unload:
+            self.unload()
+            self.assert_unloaded()
         self.moves.clear()
         # The model has no fragment, so press the sensor as the extruder load starts
         load_extruder = self.mmu._load_extruder
@@ -450,6 +451,21 @@ class TestCutFragmentLeftOnToolheadSensor(BeforeExtruderCutCase):
     def test_extruder_only_cut_leaves_the_fragment_position_unknown(self):
         self.hh.run_gcode('MMU_UNLOAD EXTRUDER_ONLY=1')
         self.assertTrue(any("couldn't follow the pushback" in w for w in self.warnings), self.warnings)
+        self.assertGreater(self.extruder.filament_cut_fragment, 0.)
+        self.assertIsNone(self.extruder.cut_fragment_position)
+
+    def test_load_after_test_form_tip_with_the_fragment_on_the_toolhead_sensor(self):
+        self.hh.run_gcode('MMU_TEST_FORM_TIP')
+        self.assertEqual(self.hh.errors, [])
+        self.assertIn(('Verifying cut with encoder', -15.0, 'gear'), self.moves)
+        self.assertEqual(self.extruder.cut_fragment_position, self.BLADE_POS - self.PUSHBACK_LENGTH)
+        self.hh.place_filament(0, position=-3.)
+        self.load_with_covered_sensor(unload=False)
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
+
+    def test_extruder_only_test_form_tip_leaves_the_fragment_position_unknown(self):
+        self.hh.run_gcode('MMU_TEST_FORM_TIP EXTRUDER_ONLY=1')
         self.assertGreater(self.extruder.filament_cut_fragment, 0.)
         self.assertIsNone(self.extruder.cut_fragment_position)
 
