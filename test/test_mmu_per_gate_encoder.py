@@ -245,5 +245,97 @@ class TestAnalogWheelPerGate(unittest.TestCase):
         self.assertEqual(self.unit.encoder_for(0).get_distance(), start[0])
 
 
+class TestFlowGuardEventIdentity(PerGateTestCase):
+
+    def queue_runout(self):
+        self.hh.run_gcode('MMU_SELECT GATE=0')
+        self.mmu._enable_filament_monitoring()
+        encoder = self.mmu.encoder()
+        encoder.active = True
+        queued = []
+        encoder._exec_gcode = queued.append
+        now = self.hh.reactor.monotonic()
+        encoder._runout_event_handler(now, now, encoder.get_flowguard_generation())
+        self.assertEqual(len(queued), 1)
+        self.runouts = []
+        self.mmu._runout = lambda **kwargs: self.runouts.append(self.mmu.gate_selected)
+        return queued[0]
+
+    def test_old_wheels_queued_event_is_rejected_after_gate_change(self):
+        command = self.queue_runout()
+        generation = self.enc[0].get_flowguard_generation()
+        self.hh.run_gcode('MMU_SELECT GATE=1')
+        self.enc[1].active = True
+        self.assertEqual(self.enc[1].get_flowguard_generation(), generation,
+                         'different wheels can have the same local generation')
+        self.hh.run_gcode(command)
+        self.assertEqual(self.runouts, [])
+        self.assertFalse(self.hh.printer.lookup_object('pause_resume').is_paused)
+
+    def test_current_wheels_event_still_reaches_runout_handling(self):
+        self.hh.run_gcode(self.queue_runout())
+        self.assertEqual(self.runouts, [0])
+
+    def test_event_without_encoder_identity_is_rejected(self):
+        self.queue_runout()
+        self.hh.run_gcode('__MMU_ENCODER_RUNOUT EVENTTIME=%.6f GENERATION=%d' % (
+            self.hh.reactor.monotonic(), self.enc[0].get_flowguard_generation()))
+        self.assertEqual(self.runouts, [])
+
+
+class TestEncoderAutotuneIdentity(PerGateTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.unit.p.autotune_encoder = True
+        self.cal = self.unit.calibrator
+
+    def test_summary_keeps_each_wheel_after_selection_changes(self):
+        self.cal.note_encoder_telemetry(1, 1.1)
+        self.cal.note_encoder_telemetry(2, 0.9)
+        self.hh.run_gcode('MMU_SELECT GATE=3')
+        self.assertEqual(self.cal.get_autotune_summary(), [
+            'g%d encoder: resolution 1.0000 -> %.4f' % (g, self.enc[g].get_resolution())
+            for g in (1, 2)
+        ])
+        self.assertGreater(self.enc[1].get_resolution(), 1.0)
+        self.assertLess(self.enc[2].get_resolution(), 1.0)
+        self.assertEqual(self.enc[0].get_resolution(), 1.0)
+        self.cal.reset_autotune_changes()
+        self.assertEqual(self.cal.get_autotune_summary(), [])
+
+    def test_autotune_limit_uses_configured_not_current_resolution(self):
+        self.enc[1].set_resolution(1.15)
+        self.cal.note_encoder_telemetry(1, 1.1)  # 1.265 exceeds 120% of configured 1.0
+        self.assertEqual(self.enc[1].get_resolution(), 1.15)
+        self.assertEqual(self.cal.get_autotune_summary(), [])
+
+
+class TestSharedEncoderAutotune(unittest.TestCase):
+
+    def test_two_gates_sharing_a_wheel_have_one_original_value(self):
+        hh = per_gate_session(names=['a', 'b'], pins=['unit0:PB0', 'unit0:PB1'],
+                              unit_names=['a', 'a', 'b', 'b'])
+        self.addCleanup(hh.close)
+        unit = hh.mmu.mmu_unit(0)
+        unit.p.autotune_encoder = True
+        unit.calibrator.note_encoder_telemetry(2, 1.1)
+        unit.calibrator.note_encoder_telemetry(3, 1.1)
+        hh.run_gcode('MMU_SELECT GATE=0')
+        self.assertEqual(unit.calibrator.get_autotune_summary(), [
+            'b encoder: resolution 1.0000 -> %.4f' % unit.encoder_for(2).get_resolution()
+        ])
+
+    def test_single_encoder_keeps_existing_summary_label(self):
+        hh = per_gate_session(names=['shared'], pins=['unit0:PB0'])
+        self.addCleanup(hh.close)
+        unit = hh.mmu.mmu_unit(0)
+        unit.p.autotune_encoder = True
+        unit.calibrator.note_encoder_telemetry(1, 1.1)
+        self.assertEqual(unit.calibrator.get_autotune_summary(), [
+            'unit0 encoder: resolution 1.0000 -> %.4f' % unit.encoder.get_resolution()
+        ])
+
+
 if __name__ == '__main__':
     unittest.main()

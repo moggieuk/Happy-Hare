@@ -53,6 +53,7 @@ class MmuEncoder:
         self.no_movement_samples = config.getint('no_movement_samples', 10, minval=1)   # How many no-movement samples to un-trigger sensor
         self.no_movement_count = 0
         self.sensor_triggered = False
+        self.encoder_resolution = encoder_resolution # Configured baseline for autotune limits
         self.set_resolution(encoder_resolution)
         self._last_count_time = None          # Last time counts were received from MCU
         self._counts = self._last_count = 0
@@ -437,7 +438,7 @@ class MmuEncoder:
         pause_resume.send_pause_command()
         if self.pause_delay:
             self.printer.get_reactor().pause(reactor_eventtime + self.pause_delay)
-        self._exec_gcode(f"{self.runout_gcode} EVENTTIME={eventtime:.6f} GENERATION={generation}")
+        self._exec_gcode(f"{self.runout_gcode} ENCODER={self.name} EVENTTIME={eventtime:.6f} GENERATION={generation}")
 
 
     def _insert_event_handler(self, eventtime):
