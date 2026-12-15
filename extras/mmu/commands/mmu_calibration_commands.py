@@ -328,7 +328,7 @@ class MmuCalibrateBowdenCommand(CalibrationMixin, BaseCommand):
         + "REPEATS       = #(count) Number of repetitions (default: 3, min: 1, max: 10)\n"
         + "SAVE          = [0|1] Save calibration (default: 1)\n"
         + "MANUAL        = [0|1] Use manual calibration method (default: 0)\n"
-        + "COLLISION     = [0|1] Force collision method (requires encoder) (default: 0)\n"
+        + "COLLISION     = [0|1] Force collision method (requires encoder, current control and spring-back measurement) (default: 0)\n"
         + "RESET         = [0|1] Clear saved bowden length (default: 0)\n"
         + "HOMING_MAX    = #(mm) Extruder homing maximum (default: 150)\n"
         + "BOWDEN_LENGTH = #(mm) Approx bowden length (slightly < actual if using COLLISION)\n"
@@ -401,7 +401,7 @@ class MmuCalibrateBowdenCommand(CalibrationMixin, BaseCommand):
         )
         can_auto_calibrate = mmu_unit.has_encoder() or can_use_sensor
 
-        if not can_auto_calibrate and not manual:
+        if not can_auto_calibrate and not manual and not collision:
             mmu.log_always(
                 "No encoder or extruder entry sensor available.\n"
                 "Use manual calibration method:\n"
@@ -411,9 +411,18 @@ class MmuCalibrateBowdenCommand(CalibrationMixin, BaseCommand):
             return
 
         extruder_homing_max = gcmd.get_float('HOMING_MAX', 150, above=0.)
-        approx_bowden_length = gcmd.get_float('BOWDEN_LENGTH', mmu_unit.p.bowden_homing_max if (manual or can_use_sensor) else None, above=0.)
+        use_collision = not manual and (collision or not can_use_sensor)
+        approx_bowden_length = gcmd.get_float('BOWDEN_LENGTH', None if use_collision else mmu_unit.p.bowden_homing_max, above=0.)
         if approx_bowden_length is None:
             raise gcmd.error("Must specify 'BOWDEN_LENGTH=x' where x is slightly LESS than your estimated bowden length to give room for homing")
+
+        if use_collision:
+            if not mmu_unit.has_encoder():
+                raise gcmd.error("Collision calibration requires an encoder. Use sensor or manual calibration instead")
+            if not mmu_unit.selector.can_measure_spring:
+                raise gcmd.error("Collision calibration requires a selector that can measure spring-back. Use sensor or manual calibration instead")
+            if mmu.drive(gate).tmc_obj() is None:
+                raise gcmd.error("Collision calibration requires gear current control. Use sensor or manual calibration instead")
 
         try:
             with mmu.wrap_sync_gear_to_extruder():

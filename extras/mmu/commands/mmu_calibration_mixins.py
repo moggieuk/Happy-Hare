@@ -161,35 +161,34 @@ class CalibrationMixin:
                 mmu.initialize_filament_position(dwell=True)
                 overshoot = mmu._load_gate(allow_retry=False)
 
-                # Get close to extruder homing point based on user guidance
-                mmu._load_bowden(approximate_length, start_pos=overshoot)
-
-                mmu.log_info("Finding extruder gear position (try #%d of %d)..." % (i+1, repeats))
-                mmu._home_to_extruder(extruder_homing_max)
-                actual = mmu.drive().get_filament_position() - mmu_unit.p.gate_parking_distance
-                measured = mmu.get_encoder_distance(dwell=True) + mmu.get_encoder_dead_space()
-                spring = selector.filament_release(measure=True) if mmu.has_encoder() else 0.
-                reference = actual - spring
+                # Commanded forward travel is only a recovery budget: a collision
+                # may slip, so it is NOT a safe blind retraction distance. Always
+                # reverse-home from the released filament to the gate datum. This
+                # also measures the bowden without counting gate pickup/parking or
+                # the compressed filament that springs back after the collision.
+                try:
+                    mmu._load_bowden(approximate_length, start_pos=overshoot)
+                    mmu.log_info("Finding extruder gear position (try #%d of %d)..." % (i+1, repeats))
+                    mmu._home_to_extruder(extruder_homing_max)
+                    spring = selector.filament_release(measure=True)
+                finally:
+                    reference = abs(mmu._unload_gate(
+                        extra_homing=approximate_length + extruder_homing_max + overshoot))
 
                 # When homing using collision, we expect the filament to spring back.
-                if spring != 0:
+                if spring > 0 and reference > 0:
                     msg = (
                         "-------------------------------------------------\n"
-                        f"Pass #{i + 1}: Filament homed to extruder after {actual:.1f}mm movement\n"
+                        f"Pass #{i + 1}: Bowden measured {reference:.1f}mm by reverse homing to gate\n"
                         "-------------------------------------------------\n"
                     )
-                    if mmu.has_encoder():
-                        msg += "\n(encoder measured %.1fmm, filament sprung back %.1fmm)" % (measured - mmu_unit.p.gate_parking_distance, spring)
+                    msg += "\n(filament sprung back %.1fmm)" % spring
                     mmu.log_always(msg)
                     reference_sum += reference
                     successes += 1
                 else:
                     # No spring means we haven't reliably homed
                     mmu.log_always("Failed to detect a reliable home position on this attempt")
-
-                mmu.initialize_filament_position(dwell=True)
-                mmu._unload_bowden(reference)
-                mmu._unload_gate()
 
             if successes == 0:
                 raise MmuError("All %d attempts at homing failed. MMU needs some adjustments!" % repeats)

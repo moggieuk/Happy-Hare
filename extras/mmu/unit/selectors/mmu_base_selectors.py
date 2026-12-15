@@ -44,6 +44,7 @@ class BaseSelector:
     plumbing used by selector implementations.
     """
     PARAMS_CLS = TunableParametersBase # Empty parameters in case selector doesn't have parameters (like VirtualSelector)
+    can_measure_spring = False # filament_release(measure=True) can measure encoder spring-back
 
     def __init__(self, config, mmu_unit, unit_params):
         self.config = config
