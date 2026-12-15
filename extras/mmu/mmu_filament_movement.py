@@ -1836,11 +1836,11 @@ class MmuFilamentMovement:
 
     def _fragment_covers_toolhead_sensor(self):
         u = self.mmu_unit()
-        tail = u.extruder_wrapper.cut_fragment_tail
+        position = u.extruder_wrapper.cut_fragment_position
         fragment = u.extruder_wrapper.filament_cut_fragment
         sensor_pos = u.toolhead_wrapper.p.toolhead_sensor_to_nozzle
-        return (tail is not None and fragment > 0 and
-                tail - fragment <= sensor_pos <= tail < u.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
+        return (position is not None and fragment > 0 and
+                position - fragment <= sensor_pos <= position < u.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
 
 
     def _toolhead_sensor_reads_fragment(self):
@@ -3224,8 +3224,8 @@ class MmuFilamentMovement:
                 if self.gate_selected >= 0
                 else ''
             )
-            tail = park_pos - pushback if before_extruder and reported else None
-            u.extruder_wrapper.set_filament_cut_fragment(remaining, color, tail=tail)
+            position = park_pos - pushback if before_extruder and reported else None
+            u.extruder_wrapper.set_filament_cut_fragment(remaining, color, position=position)
 
             cut_fragment = remaining if reported else 0.
             self.log_trace_exit(f"form_tip_standalone() => (detected={detected}, cut_fragment={cut_fragment})")

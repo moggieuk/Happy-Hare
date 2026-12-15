@@ -412,7 +412,7 @@ class TestCutFragmentLeftOnToolheadSensor(BeforeExtruderCutCase):
         self.assertEqual(hh.mmu.filament_pos, FILAMENT_POS_UNLOADED)
         extruder = hh.mmu.mmu_unit(0).extruder_wrapper
         self.assertAlmostEqual(extruder.filament_cut_fragment, self.fragment)
-        self.assertEqual(extruder.cut_fragment_tail, self.BLADE_POS - self.PUSHBACK_LENGTH)
+        self.assertEqual(extruder.cut_fragment_position, self.BLADE_POS - self.PUSHBACK_LENGTH)
         hh.run_gcode('MMU_SENSORS SENSOR=extruder ENABLE=0')
         hh.place_filament(0, position=self.fil.tip[0])
         hh.heat_extruder(220)
@@ -426,7 +426,7 @@ class TestCutFragmentLeftOnToolheadSensor(BeforeExtruderCutCase):
         self.assertEqual(hh.mmu.filament_pos, FILAMENT_POS_LOADED)
         restored = restart(hh).mmu.mmu_unit(0).extruder_wrapper
         self.assertEqual(restored.filament_cut_fragment, 0.)
-        self.assertIsNone(restored.cut_fragment_tail)
+        self.assertIsNone(restored.cut_fragment_position)
 
     def test_recover_leaves_the_filament_unloaded(self):
         self.unload()
@@ -440,16 +440,16 @@ class TestCutFragmentLeftOnToolheadSensor(BeforeExtruderCutCase):
 
     def test_status_reports_the_fragment_position(self):
         self.unload()
-        self.assertEqual(self.extruder.get_status(0)['filament_cut_fragment_tail'], self.BLADE_POS - self.PUSHBACK_LENGTH)
+        self.assertEqual(self.extruder.get_status(0)['filament_cut_fragment_position'], self.BLADE_POS - self.PUSHBACK_LENGTH)
         self.load_with_covered_sensor()
-        self.assertIsNone(self.extruder.get_status(0)['filament_cut_fragment_tail'])
+        self.assertIsNone(self.extruder.get_status(0)['filament_cut_fragment_position'])
 
     def test_next_load_with_the_fragment_on_the_toolhead_sensor(self):
         self.load_with_covered_sensor()
         self.assertEqual(self.hh.errors, [])
         self.assertNotIn('Homing to toolhead sensor', self.traces())
         self.assertAlmostEqual(self.fil.tip[0] + self.fragment + 2., self.nozzle, delta=0.5)
-        self.assertIsNone(self.extruder.cut_fragment_tail)
+        self.assertIsNone(self.extruder.cut_fragment_position)
         self.assertAlmostEqual(self.load_length()[0], 85.1 - self.fragment - 2., places=1)
         self.assertEqual(self.extruder.filament_cut_fragment, 0.)
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
