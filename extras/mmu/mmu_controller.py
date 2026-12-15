@@ -405,12 +405,12 @@ class MmuController(MmuFilamentMovement):
                     self._set_gate_selected(validated_gate)
 
                 # Sanity check filament pos based only on non-intrusive tests and recover if necessary
-                path = self.sensor_manager.get_all_sensors_for_gate(self.gate_selected)
-                if (self.filament_pos == FILAMENT_POS_UNLOADED and path.get(SENSOR_TOOLHEAD)
-                        and not any(state for name, state in path.items() if name != SENSOR_TOOLHEAD)
-                        and self._fragment_covers_toolhead_sensor()):
+                # A toolhead sensor resting on the cut fragment says nothing about the filament
+                reads_fragment = self._toolhead_sensor_reads_fragment()
+                if (reads_fragment and self.filament_pos == FILAMENT_POS_UNLOADED
+                        and not self.sensor_manager.check_any_sensors_in_path(exclude=SENSOR_TOOLHEAD)):
                     self.log_debug("Keeping unloaded state because the cut fragment covers the toolhead sensor")
-                elif self.sensor_manager.check_all_sensors_after(
+                elif not reads_fragment and self.sensor_manager.check_all_sensors_after(
                     FILAMENT_POS_END_BOWDEN, self.gate_selected
                 ):
                     self.set_filament_pos_state(FILAMENT_POS_LOADED, silent=True)

@@ -3224,7 +3224,8 @@ class MmuFilamentMovement:
                 if self.gate_selected >= 0
                 else ''
             )
-            position = park_pos - pushback if before_extruder and reported else None
+            # Without the gear following, the pushback may not have carried the fragment clear of the gears
+            position = park_pos - pushback if before_extruder and reported and not extruder_only else None
             u.extruder_wrapper.set_filament_cut_fragment(remaining, color, position=position)
 
             cut_fragment = remaining if reported else 0.

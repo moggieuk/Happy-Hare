@@ -35,6 +35,7 @@ from test.hh import profiles, session
 
 logging.getLogger().setLevel(logging.CRITICAL)
 
+FILAMENT_POS_UNKNOWN = -1
 FILAMENT_POS_UNLOADED = 0
 FILAMENT_POS_END_BOWDEN = 4
 FILAMENT_POS_HOMED_ENTRY = 5
@@ -427,6 +428,30 @@ class TestCutFragmentLeftOnToolheadSensor(BeforeExtruderCutCase):
         restored = restart(hh).mmu.mmu_unit(0).extruder_wrapper
         self.assertEqual(restored.filament_cut_fragment, 0.)
         self.assertIsNone(restored.cut_fragment_position)
+
+    def test_restart_after_an_interrupted_unload_is_not_loaded(self):
+        self.unload()
+        self.mmu.set_filament_pos_state(FILAMENT_POS_UNKNOWN)
+        path = self.hh.save_variables.filename
+        self.hh.settle(1.)
+        hh = session(self.hh.profile)
+        self.addCleanup(hh.close)
+        hh._mmu_vars_copy = lambda: path
+
+        def pre_bootup():
+            hh.sensor('toolhead').set(True)
+            hh.run_gcode('MMU_SENSORS SENSOR=extruder ENABLE=0')
+
+        hh.boot(calibrate=True, selected_gate=0, pre_bootup=pre_bootup)
+        self.assertEqual(hh.errors, [])
+        self.assertEqual(hh.mmu.mmu_unit(0).extruder_wrapper.cut_fragment_position, self.BLADE_POS - self.PUSHBACK_LENGTH)
+        self.assertNotEqual(hh.mmu.filament_pos, FILAMENT_POS_LOADED)
+
+    def test_extruder_only_cut_leaves_the_fragment_position_unknown(self):
+        self.hh.run_gcode('MMU_UNLOAD EXTRUDER_ONLY=1')
+        self.assertTrue(any("couldn't follow the pushback" in w for w in self.warnings), self.warnings)
+        self.assertGreater(self.extruder.filament_cut_fragment, 0.)
+        self.assertIsNone(self.extruder.cut_fragment_position)
 
     def test_recover_leaves_the_filament_unloaded(self):
         self.unload()
