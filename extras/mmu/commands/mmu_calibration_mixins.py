@@ -180,14 +180,15 @@ class CalibrationMixin:
                         "Reverse homing found the gate after %.1fmm but the encoder measured %.1fmm when loading. "
                         "Filament may still be in the bowden" % (reference, measured))
 
-                # When homing using collision, we expect the filament to spring back.
-                if spring > 0 and reference > 0:
+                # A selector that can measure it must see the filament spring back
+                if reference > 0 and (spring > 0 or not selector.can_measure_spring):
                     msg = (
                         "-------------------------------------------------\n"
                         f"Pass #{i + 1}: Bowden measured {reference:.1f}mm by reverse homing to gate\n"
                         "-------------------------------------------------\n"
                     )
-                    msg += "\n(filament sprung back %.1fmm)" % spring
+                    if selector.can_measure_spring:
+                        msg += "\n(filament sprung back %.1fmm)" % spring
                     mmu.log_always(msg)
                     reference_sum += reference
                     successes += 1

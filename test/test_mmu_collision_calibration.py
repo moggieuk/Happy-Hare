@@ -36,9 +36,13 @@ class TestCollisionCalibration(unittest.TestCase):
         self.assertIn('no gear current control', '\n'.join(self.hh.console))
         self.assertIn('Calibrated bowden length is 690.0mm', '\n'.join(self.hh.console))
 
-    def test_selector_without_spring_measurement_is_rejected(self):
-        with patch.object(self.unit.selector, 'can_measure_spring', False, create=True):
-            self.rejected_without_motion('COLLISION=1 BOWDEN_LENGTH=500', 'spring-back')
+    def test_selector_without_spring_measurement_calibrates(self):
+        with patch.object(self.unit.selector, 'can_measure_spring', False, create=True), \
+             patch.object(self.hh.filament(), 'BOWDEN_SLACK', 0.), \
+             patch.object(self.unit.selector, 'filament_release', return_value=0.):
+            self.hh.run_gcode('MMU_CALIBRATE_BOWDEN COLLISION=1 BOWDEN_LENGTH=600 REPEATS=1 SAVE=0')
+        self.assertEqual(self.hh.errors, [])
+        self.assertIn('Calibrated bowden length is 690.0mm', '\n'.join(self.hh.console))
 
     def test_no_encoder_is_rejected(self):
         self.unit.p.extruder_homing_endstop = 'extruder'
@@ -109,6 +113,7 @@ class TestCollisionCalibration(unittest.TestCase):
              patch.object(MmuCalibrateBowdenCommand, '_calibrate_bowden_length_sensor', return_value=690.) as sensor:
             self.hh.run_gcode('MMU_CALIBRATE_BOWDEN SAVE=0')
         sensor.assert_called_once_with(self.unit.p.bowden_homing_max)
+        self.assertIn("using 'bowden_homing_max'", '\n'.join(self.hh.console))
         self.assertEqual(self.hh.errors, [])
 
     def test_failed_recovery_aborts_without_retry_or_save(self):

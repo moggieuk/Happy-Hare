@@ -328,7 +328,7 @@ class MmuCalibrateBowdenCommand(CalibrationMixin, BaseCommand):
         + "REPEATS       = #(count) Number of repetitions (default: 3, min: 1, max: 10)\n"
         + "SAVE          = [0|1] Save calibration (default: 1)\n"
         + "MANUAL        = [0|1] Use manual calibration method (default: 0)\n"
-        + "COLLISION     = [0|1] Force collision method (requires encoder and spring-back measurement) (default: 0)\n"
+        + "COLLISION     = [0|1] Force collision method (requires encoder) (default: 0)\n"
         + "RESET         = [0|1] Clear saved bowden length (default: 0)\n"
         + "HOMING_MAX    = #(mm) Extruder homing maximum (default: 150)\n"
         + "BOWDEN_LENGTH = #(mm) Approx bowden length (slightly < actual if using COLLISION)\n"
@@ -419,10 +419,12 @@ class MmuCalibrateBowdenCommand(CalibrationMixin, BaseCommand):
         if use_collision:
             if not mmu_unit.has_encoder():
                 raise gcmd.error("Collision calibration requires an encoder. Use sensor or manual calibration instead")
-            if not mmu_unit.selector.can_measure_spring:
-                raise gcmd.error("Collision calibration requires a selector that can measure spring-back. Use sensor or manual calibration instead")
-            if mmu.drive(gate).tmc_obj() is None:
-                mmu.log_warning("Warning: no gear current control so collision detection may be unreliable. Consider sensor or manual calibration instead")
+            if mmu.drive(gate).tmc_obj() is None and mmu_unit.p.extruder_collision_homing_current < 100:
+                mmu.log_warning(
+                    "Warning: no gear current control so 'extruder_collision_homing_current' of %d%% cannot be applied. "
+                    "Collision detection may be less reliable" % mmu_unit.p.extruder_collision_homing_current)
+        elif gcmd.get('BOWDEN_LENGTH', None) is None:
+            mmu.log_always("BOWDEN_LENGTH not specified, using 'bowden_homing_max' of %.1fmm as the homing limit" % approx_bowden_length)
 
         try:
             with mmu.wrap_sync_gear_to_extruder():
