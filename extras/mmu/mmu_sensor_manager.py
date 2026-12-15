@@ -359,8 +359,16 @@ class MmuSensorManager:
             return self.get_prefixed_sensor_name(endstop_name, mmu_unit.toolhead_wrapper.name)
 
         # These have form: "genericName_<gate#>"
-        if endstop_name in [SENSOR_ENTRY_PREFIX, SENSOR_EXIT_PREFIX, SENSOR_GEAR_TOUCH, SENSOR_NFC_PREFIX]:
-            return self.get_gate_sensor_name(endstop_name, self.mmu.gate_selected if gate is None else gate)
+        if gate is None: gate = self.mmu.gate_selected
+        if endstop_name in [SENSOR_ENTRY_PREFIX, SENSOR_EXIT_PREFIX, SENSOR_NFC_PREFIX]:
+            return self.get_gate_sensor_name(endstop_name, gate)
+
+        # Each gear stepper has its own touch endstop, so the config normally uses the generic
+        # name. Prefer "genericName_<gate#>" if that is what the gate's gear registered
+        if endstop_name == SENSOR_GEAR_TOUCH:
+            gate_name = self.get_gate_sensor_name(endstop_name, gate)
+            if self.mmu.drive(gate).mmu_gear_stepper.rail.has_endstop(gate_name):
+                return gate_name
 
         # Doesn't map or already a qualified name
         return endstop_name
