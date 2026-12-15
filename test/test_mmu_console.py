@@ -3335,7 +3335,10 @@ class TestBufferAndEncoderCommands(unittest.TestCase):
 
     def test_encoder_edit_validates_values_and_preserves_position(self):
         encoder = self.units[0].encoder
-        self.units[1].encoder = encoder           # One shared object, reached through either unit
+        # Model one physical encoder shared by both units using the gate map.
+        self.units[1].encoders = [encoder]
+        self.units[1].encoders_by_gate = [encoder] * self.units[1].num_gates
+        encoder.add_unit(self.units[1])
         encoder.set_distance(100)
         distance = encoder.get_distance()
         self.assertNotIn('!!', self.meta('/encoder %s RESOLUTION=0.25' % encoder.name))

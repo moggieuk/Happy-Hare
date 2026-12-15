@@ -796,18 +796,7 @@ class MmuUnit:
             return None
         if len(self.encoders) == 1:
             return self.encoders[0]
-        controller = getattr(self.mmu_machine, 'mmu_controller', None)
-        gate = controller.gate_selected if controller is not None else None
-        return self.encoder_for(gate if gate is not None else -1)
-
-    @encoder.setter
-    def encoder(self, encoder):
-        """
-        Assigning one encoder makes it every gate's, as the single encoder attribute did
-        before per-gate encoders (None: no encoder).
-        """
-        self.encoders = [encoder] if encoder is not None else []
-        self.encoders_by_gate = [encoder] * self.num_gates if encoder is not None else []
+        return self.encoder_for(self.mmu_machine.mmu_controller.gate_selected)
 
 
     # The encoder as a homing endstop, which an encoder whose counts arrive late can't do well

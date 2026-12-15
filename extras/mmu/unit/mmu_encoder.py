@@ -100,8 +100,7 @@ class MmuEncoder:
         endstop_sensor_name = f"{self.name}:{SENSOR_ENCODER}"
         # With an encoder per gate the unit's encoders can't all go by the short name 'encoder'
         unit_section = 'mmu_unit %s' % mmu_unit.name
-        per_gate = (config.has_section(unit_section)
-                    and len(config.getsection(unit_section).getlist('encoder', [])) > 1)
+        per_gate = len(config.getsection(unit_section).getlist('encoder')) > 1
         self.endstop_sensor = MmuVirtualEndstopSensor(config, endstop_sensor_name, None, register=register_as_sensor,
                                                       short_name=not per_gate)
 
