@@ -26,9 +26,11 @@ class MmuEncoderCommand(BaseCommand):
     HELP_BRIEF = "Display encoder position and stats or reset position"
     HELP_PARAMS = (
         f"{CMD}: {HELP_BRIEF}\n"
-        + "POS    = #(float) Sets the encoder as close as possible to specified position (subject to resolution)\n"
-        + "VALUE  = #(float) Alias for POS=\n"
-        + "QUIET  = 1 for less verbose output\n"
+        + "POS     = #(float) Sets the encoder as close as possible to specified position (subject to resolution)\n"
+        + "VALUE   = #(float) Alias for POS=\n"
+        + "QUIET   = 1 for less verbose output\n"
+        + "GATE    = #(int) The encoder of this gate rather than the selected gate (encoder per gate)\n"
+        + "ENCODER = name of the encoder (encoder per gate)\n"
         + "(no parameters for status)\n"
     )
     HELP_SUPPLEMENT = (
@@ -58,7 +60,7 @@ class MmuEncoderCommand(BaseCommand):
 
         if self.check_if_disabled(): return
         if self.check_if_no_encoder(mmu_unit): return
-        encoder = self.mmu_unit.encoder
+        encoder = self._resolve_encoder(gcmd, mmu_unit)
 
         def show():
             status = encoder.get_status(0)
@@ -85,7 +87,28 @@ class MmuEncoderCommand(BaseCommand):
             pos = gcmd.get_float('VALUE', None, minval=0.)
 
         if pos is not None:
-            mmu.set_encoder_distance(pos)
+            if encoder is mmu.encoder():
+                mmu.set_encoder_distance(pos)
+            else:
+                mmu.movequeue_wait()
+                encoder.wait_for_counts()
+                encoder.set_distance(pos)
             quiet = True
 
         show()
+
+
+    def _resolve_encoder(self, gcmd, mmu_unit):
+        """The unit's encoder in use, or with an encoder per gate the one named by ENCODER or GATE."""
+        name = gcmd.get('ENCODER', None)
+        if name is not None:
+            for encoder in mmu_unit.encoders:
+                if encoder.name == name:
+                    return encoder
+            raise gcmd.error("Unknown encoder '%s'. Unit %s has: %s"
+                             % (name, mmu_unit.name, ", ".join(e.name for e in mmu_unit.encoders)))
+        gate = gcmd.get_int('GATE', None, minval=mmu_unit.first_gate,
+                            maxval=mmu_unit.first_gate + mmu_unit.num_gates - 1)
+        if gate is not None:
+            return mmu_unit.encoder_for(gate)
+        return mmu_unit.encoder

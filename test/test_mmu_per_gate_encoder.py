@@ -13,6 +13,7 @@
 
 import logging
 import unittest
+from unittest import mock
 
 from test.hh import session
 
@@ -170,6 +171,22 @@ class TestStatus(PerGateTestCase):
         self.enc[1].set_distance(12.0)
         status = self.mmu.get_status(self.hh.reactor.monotonic())
         self.assertEqual(status['encoder']['encoder_pos'], 12.0)
+
+
+class TestAddressing(PerGateTestCase):
+
+    def test_mmu_encoder_addresses_another_gates_wheel(self):
+        self.hh.run_gcode('MMU_SELECT GATE=0')
+        self.hh.run_gcode('MMU_ENCODER GATE=2 POS=50')
+        self.hh.run_gcode('MMU_ENCODER ENCODER=g3 POS=70')
+        self.assertEqual([round(self.enc[g].get_distance()) for g in GATES], [0, 0, 50, 70])
+
+
+    def test_setting_another_gates_wheel_waits_for_queued_moves(self):
+        self.hh.run_gcode('MMU_SELECT GATE=0')
+        with mock.patch.object(self.mmu, 'movequeue_wait') as wait:
+            self.hh.run_gcode('MMU_ENCODER GATE=2 POS=50')
+        wait.assert_called()
 
 
 class TestSharedPath(PerGateTestCase):
