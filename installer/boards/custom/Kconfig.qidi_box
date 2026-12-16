@@ -179,6 +179,8 @@ max_temp: 130\n\
   # fan pin an existing user set in menuconfig. Two fans, one heater.
   # -------------------------------------
 
+  config CUSTOM_HEATER_FAN_INCLUDED
+    def_bool y if MMU_HAS_HEATER && MMU_HAS_ENVIRONMENT_SENSOR
 mh_heater_fan_qidi_box := \
 [heater_fan $(UNIT_NAME)_heater_fan_a]\n\
 pin: $(MCU_NAME):PA4\n\

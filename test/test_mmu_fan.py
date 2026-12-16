@@ -612,17 +612,17 @@ class TestMmuFanConfiguration(unittest.TestCase):
                                  '60.0' if gate == 1 else '45.0')
 
     def test_heater_without_fixed_fan_is_warned(self):
-        base = dict(profiles.get('qidi').syms)
+        base = {'MMU_TYPE_BOX_TURTLE_1_0': True, 'MMU_HAS_HEATER': True}
         self.assertTrue(
-            self._kconfig('qidi_without_fan', base).is_enabled('W21'))
+            self._kconfig('heater_without_fan', base).is_enabled('W21'))
 
         managed = dict(base, MMU_HAS_FANS=True, PIN_FAN='unit0:PA8')
         self.assertTrue(
-            self._kconfig('qidi_managed_only', managed).is_enabled('W21'))
+            self._kconfig('heater_managed_only', managed).is_enabled('W21'))
 
         fixed = dict(base, PIN_HEATER_FAN='unit0:PA9')
         self.assertFalse(
-            self._kconfig('qidi_fixed_fan', fixed).is_enabled('W21'))
+            self._kconfig('heater_fixed_fan', fixed).is_enabled('W21'))
 
 
 class TestPerGateFanPinLists(unittest.TestCase):

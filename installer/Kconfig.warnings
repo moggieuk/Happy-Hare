@@ -181,11 +181,11 @@ config W20
 
 config W21
     def_bool y if MMU_HAS_HEATER && !MMU_HAS_PER_GATE_CONFIG && !CUSTOM_HEATER_FAN_SETUP && \
-        !MMU_HAS_HEATER_FANS
+        !CUSTOM_HEATER_FAN_INCLUDED && !MMU_HAS_HEATER_FANS
 
 config W21
     def_bool y if MMU_HAS_HEATER && MMU_HAS_HEATER_FANS && !MMU_HAS_PER_GATE_CONFIG && \
-        !CUSTOM_HEATER_FAN_SETUP && PIN_HEATER_FAN = ""
+        !CUSTOM_HEATER_FAN_SETUP && !CUSTOM_HEATER_FAN_INCLUDED && PIN_HEATER_FAN = ""
 
 @repeat var=i min=0 max=$(max_gate)@
 config W21
