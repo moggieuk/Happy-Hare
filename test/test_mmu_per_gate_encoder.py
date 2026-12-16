@@ -210,6 +210,17 @@ class TestSharedPath(PerGateTestCase):
         self.assertTrue(any('loaded in gate 2' in l for l in self.hh.console[at:]), self.hh.console[at:])
         self.assertEqual((self.mmu.gate_selected, self.mmu.filament_pos), (0, FILAMENT_POS_LOADED))
 
+    def test_a_clearance_shorter_than_the_homing_reach_blocks(self):
+        from extras.mmu.mmu_constants import SENSOR_ENCODER, FILAMENT_POS_LOADED
+        p = self.unit.p
+        reach = max(p.gate_homing_max * p.gate_load_attempts, p.gate_preload_homing_max * p.gate_preload_attempts)
+        self.hh.run_gcode('MMU_SELECT GATE=0')
+        self.mmu.filament_pos = FILAMENT_POS_LOADED
+        p.gate_post_encoder_clearance = reach - 1
+        self.assertTrue(self.mmu._shared_gate_path_occupied(SENSOR_ENCODER, 1))
+        p.gate_post_encoder_clearance = reach + max(p.nfc_gate_jog_scan_window[1], 0.)
+        self.assertFalse(self.mmu._shared_gate_path_occupied(SENSOR_ENCODER, 1))
+
     def test_gates_that_share_a_wheel_still_block_each_other(self):
         from extras.mmu.mmu_constants import SENSOR_ENCODER, FILAMENT_POS_LOADED
         hh = per_gate_session(names=['a', 'b'], pins=['unit0:PB0', 'unit0:PB1'],

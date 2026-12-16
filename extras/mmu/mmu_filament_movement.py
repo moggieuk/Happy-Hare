@@ -129,7 +129,8 @@ class MmuFilamentMovement:
         if endstop not in SHARED_GATE_ENDSTOPS:
             return False
         if endstop == SENSOR_ENCODER:
-            # A gate with its own wheel is homed regardless of the merge downstream
+            # A gate with its own wheel is homed regardless, unless gate_post_encoder_clearance
+            # says the merge downstream is within reach
             unit = self.mmu_unit(gate)
             return (self.filament_pos != FILAMENT_POS_UNLOADED
                     and self.gate_selected != gate

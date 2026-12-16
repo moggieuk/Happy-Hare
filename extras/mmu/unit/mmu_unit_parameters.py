@@ -325,6 +325,7 @@ class MmuUnitParameters(TunableParametersBase):
         ParamSpec('gate_autoload',                    'int',       1, section="GATE HOMING", limits=dict(minval=0, maxval=1)),
 
         ParamSpec('gate_endstop_to_encoder',          'float',   0.0, section="GATE HOMING",                                    guard=_guard_has_encoder),
+        ParamSpec('gate_post_encoder_clearance',      'float',   0.0, section="GATE HOMING", limits=dict(minval=0.0),           guard=_guard_has_encoder, hidden=True),
         ParamSpec('gate_final_eject_distance',        'float',   0.0, section="GATE HOMING"),
 
         # NFC / RFID reading
