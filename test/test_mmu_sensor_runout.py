@@ -222,7 +222,24 @@ class TestGateMap(RunoutFilterTestCase):
 
         self.assertEqual(self.mmu.gate_maps.gate_status[2], GATE_AVAILABLE)
         self.assertEqual(self.runouts, [])
-        self.assertTrue(any('sensor malfunction' in error for error in self.hh.errors))
+        self.assertEqual(self.hh.errors, [])
+        self.assertTrue(any('changed back immediately' in line for line in self.hh.console))
+
+    def test_queued_runout_on_a_refilled_sensor_is_ignored_quietly(self):
+        self.mmu.gate_maps.set_gate_status(2, GATE_AVAILABLE)
+        self.set_sensor_state('mmu_entry_2', True)
+
+        self.deliver(self.hh.reactor.monotonic() - 5., sensor='mmu_entry_2', gate=2)
+
+        self.assertEqual(self.runouts, [])
+        self.assertEqual(self.hh.errors, [])
+        self.assertFalse(any('changed back immediately' in line for line in self.hh.console))
+
+    def test_a_change_inside_the_debounce_delay_is_not_a_queued_event(self):
+        sm, now = self.mmu.sensor_manager, self.hh.reactor.monotonic()
+        self.assertTrue(sm.event_was_queued(now - 0.3))
+        self.mmu.p.sensor_min_debounce_delay = 0.5
+        self.assertFalse(sm.event_was_queued(now - 0.3))
 
     def test_unreadable_runout_sensor_is_ignored(self):
         sensor = self.hh.sensor('mmu_entry_2').sensor
@@ -273,7 +290,8 @@ class TestInsertRemoveHandlers(RunoutFilterTestCase):
         self.run_insert(gate)
 
         self.assertEqual(self.mmu.gate_maps.gate_status[gate], GATE_EMPTY)
-        self.assertTrue(any('sensor malfunction' in error for error in self.hh.errors))
+        self.assertEqual(self.hh.errors, [])
+        self.assertTrue(any('changed back immediately' in line for line in self.hh.console))
 
     def test_remove_marks_gate_empty(self):
         gate = 1
@@ -315,7 +333,8 @@ class TestInsertRemoveHandlers(RunoutFilterTestCase):
         self.run_remove(gate)
 
         self.assertEqual(self.mmu.gate_maps.gate_status[gate], GATE_AVAILABLE)
-        self.assertTrue(any('sensor malfunction' in error for error in self.hh.errors))
+        self.assertEqual(self.hh.errors, [])
+        self.assertTrue(any('changed back immediately' in line for line in self.hh.console))
 
 
 class TestNonGateInsertValidation(unittest.TestCase):
@@ -337,7 +356,42 @@ class TestNonGateInsertValidation(unittest.TestCase):
 
         self.hh.run_gcode('__MMU_SENSOR_INSERT SENSOR=%s' % self.sensor_name)
 
+        self.assertEqual(self.hh.errors, [])
+        self.assertTrue(any('changed back immediately' in line for line in self.hh.console))
+
+    def test_unreadable_extruder_insert_still_reports_a_fault(self):
+        self.hh.sensor(self.sensor_name).sensor.runout_helper.sensor_enabled = False
+        self.hh.run_gcode('__MMU_SENSOR_INSERT SENSOR=%s' % self.sensor_name)
+
         self.assertTrue(any('sensor malfunction' in error for error in self.hh.errors))
+
+    def test_bypass_unload_does_not_autoload_the_filament_it_unloaded(self):
+        mmu, extruder = self.hh.mmu, self.hh.sensor(self.sensor_name)
+        self.hh.heat_extruder(220)
+        self.hh.run_gcode('MMU_SELECT BYPASS=1')
+        self.set_sensor_state(True)
+        mmu.set_filament_pos_state(FILAMENT_POS_LOADED)
+        unload_extruder = mmu._unload_extruder
+
+        def pulse_sensor(*args, **kwargs):
+            # A cutter pushback uncovers the switch and covers it again
+            extruder.clear(settle=False)
+            extruder.set(True, settle=False)
+            return unload_extruder(*args, **kwargs)
+
+        with mock.patch.object(mmu, 'load_sequence') as load, \
+                mock.patch.object(mmu, '_unload_extruder', side_effect=pulse_sensor):
+            self.hh.run_gcode('MMU_UNLOAD')
+            self.hh.settle(2.)
+            load.assert_not_called()
+
+            # The user pulls the filament out and later feeds a new one in
+            extruder.clear()
+            self.hh.settle(2.)
+            extruder.set(True)
+            self.hh.settle(2.)
+            load.assert_called_once()
+        self.assertEqual(self.hh.errors, [])
 
     def test_current_extruder_insert_reaches_bypass_dispatch(self):
         self.set_sensor_state(True)

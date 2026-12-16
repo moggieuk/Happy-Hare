@@ -67,14 +67,12 @@ class MmuSensorInsertCommand(BaseCommand):
         try:
             with mmu.wrap_sync_gear_to_extruder():
 
-                # Reject stale or bounced insert callbacks.
+                # Insert callbacks are queued behind any running command, so the
+                # filament may have gone again by the time this one is delivered.
+                queued = mmu.sensor_manager.event_was_queued(eventtime)
                 sensor_state = mmu.sensor_manager.check_event_sensor(raw_sensor, gate, eventtime=eventtime)
                 if sensor_state is not True:
-                    state = "no longer detects filament" if sensor_state is False else "cannot be read"
-                    mmu.log_assertion(
-                        "Insert handler suspects sensor malfunction on %s (%s). Ignored"
-                        % (raw_sensor, state)
-                    )
+                    mmu.sensor_manager.log_ignored_event("Insert", raw_sensor, queued, sensor_state)
                     return
 
                 if sensor.startswith(SENSOR_ENTRY_PREFIX) and gate is not None:

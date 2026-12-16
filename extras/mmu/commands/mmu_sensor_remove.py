@@ -68,15 +68,12 @@ class MmuSensorRemoveCommand(BaseCommand):
         try:
             with mmu.wrap_sync_gear_to_extruder():
 
-                # Removal callbacks are queued. Resolve the exact callback source
-                # before dispatch so a bounced or now-unreadable sensor cannot mutate state.
+                # Removal callbacks are queued behind any running command, so the
+                # filament may be back by the time this one is delivered.
+                queued = mmu.sensor_manager.event_was_queued(eventtime)
                 sensor_state = mmu.sensor_manager.check_event_sensor(raw_sensor, gate, eventtime=eventtime)
                 if sensor_state is not False:
-                    state = "still detects filament" if sensor_state is True else "cannot be read"
-                    mmu.log_assertion(
-                        "Remove handler suspects sensor malfunction on %s (%s). Ignored"
-                        % (raw_sensor, state)
-                    )
+                    mmu.sensor_manager.log_ignored_event("Remove", raw_sensor, queued, sensor_state)
                     return
 
                 if sensor.startswith(SENSOR_ENTRY_PREFIX) and gate is not None:
