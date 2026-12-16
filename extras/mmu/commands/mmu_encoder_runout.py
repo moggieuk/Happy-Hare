@@ -29,6 +29,7 @@ class MmuEncoderRunoutCommand(BaseCommand):
     HELP_BRIEF = "Internal encoder filament runout handler"
     HELP_PARAMS = (
         f"{CMD}: {HELP_BRIEF}\n"
+        + "ENCODER    = encoder name\n"
         + "EVENTTIME  = #(float)\n"
         + "GENERATION = #(int)\n"
     )
@@ -58,13 +59,17 @@ class MmuEncoderRunoutCommand(BaseCommand):
 
         eventtime = gcmd.get_float('EVENTTIME', mmu.reactor.monotonic())
         generation = gcmd.get_int('GENERATION', None)
+        encoder_name = gcmd.get('ENCODER', None)
         encoder = mmu.encoder() if mmu.has_encoder() else None
 
         # Encoder runout is inferred state, so re-enabling starts a new observation
         # epoch. Never deliver an event queued against an earlier epoch after a load,
         # unload, toolchange, pause, or other monitoring suspension has reset it.
+        # Generations are local to each wheel: identity must also match after the
+        # gcode mutex is acquired, since a different wheel can have the same epoch.
         stale = (
             encoder is None
+            or encoder_name != encoder.name
             or not encoder.active
             or not encoder.is_flowguard_enabled()
             or generation is None

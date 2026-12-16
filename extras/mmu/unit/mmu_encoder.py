@@ -36,6 +36,7 @@ class MmuEncoder:
 
         self.active_mmu_unit = None
         self.extruder = None
+        self.calibrated = False                 # A saved (calibrated) resolution is in use
         self.connected_units = [mmu_unit]       # mmu_unit is just the first to load, not necessarily all
         # A digital encoder_pin counted on the MCU, or an analog_pin sampled on the host
         analog_pin = config.get('analog_pin', None)
@@ -96,7 +97,11 @@ class MmuEncoder:
 
         # Create virtual endstop (for giggles and experimental use)
         endstop_sensor_name = f"{self.name}:{SENSOR_ENCODER}"
-        self.endstop_sensor = MmuVirtualEndstopSensor(config, endstop_sensor_name, None, register=register_as_sensor)
+        # With an encoder per gate the unit's encoders can't all go by the short name 'encoder'
+        unit_section = 'mmu_unit %s' % mmu_unit.name
+        per_gate = len(config.getsection(unit_section).getlist('encoder')) > 1
+        self.endstop_sensor = MmuVirtualEndstopSensor(config, endstop_sensor_name, None, register=register_as_sensor,
+                                                      short_name=not per_gate)
 
         # Register event handlers
         self.printer.register_event_handler('klippy:connect', self.handle_connect)
@@ -175,10 +180,13 @@ class MmuEncoder:
         cal_res = self.mmu_machine.var_manager.get(VARS_MMU_ENCODER_RESOLUTION, None, namespace=self.name)
         if cal_res:
             self.set_resolution(cal_res)
+            self.calibrated = True
             self.mmu.log_debug(f"Loaded saved resolution for encoder {self.name}: {cal_res:.4f}")
 
+            # A unit with an encoder per gate is calibrated once every one of them is
             for unit in self.connected_units:
-                unit.calibrator.mark_calibrated(CALIBRATED_ENCODER)
+                if all(encoder.calibrated for encoder in unit.encoders):
+                    unit.calibrator.mark_calibrated(CALIBRATED_ENCODER)
         else:
             self.mmu.log_warning(f"Warning: Encoder resolution for {self.name} was not found in mmu_vars.cfg. Probably not calibrated")
 
@@ -428,7 +436,7 @@ class MmuEncoder:
         pause_resume.send_pause_command()
         if self.pause_delay:
             self.printer.get_reactor().pause(reactor_eventtime + self.pause_delay)
-        self._exec_gcode(f"{self.runout_gcode} EVENTTIME={eventtime:.6f} GENERATION={generation}")
+        self._exec_gcode(f"{self.runout_gcode} ENCODER={self.name} EVENTTIME={eventtime:.6f} GENERATION={generation}")
 
 
     def _insert_event_handler(self, eventtime):

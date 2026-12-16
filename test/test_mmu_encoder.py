@@ -536,8 +536,8 @@ class TestEncoderRunoutEpoch(EncoderTestCase):
         self.mmu._runout = lambda **kwargs: runouts.append(kwargs)
         self.pause_resume.send_pause_command() # What the queued encoder callback did
         self.hh.run_gcode(
-            '__MMU_ENCODER_RUNOUT EVENTTIME=%.6f GENERATION=%d'
-            % (eventtime, old_generation)
+            '__MMU_ENCODER_RUNOUT ENCODER=%s EVENTTIME=%.6f GENERATION=%d'
+            % (self.encoder.name, eventtime, old_generation)
         )
 
         self.assertEqual(runouts, [], 'stale encoder event reached runout handling')

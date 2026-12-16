@@ -48,7 +48,8 @@ class MmuSensorManager:
 
             sf_buffer = mmu_unit.buffer
             sf_buffer_name = sf_buffer.name if sf_buffer is not None else None
-            encoder = mmu_unit.encoder
+            # The unit's first encoder (not unit.encoder, which follows the selected gate)
+            encoder = mmu_unit.encoders[0] if mmu_unit.encoders else None
             encoder_name = encoder.name if encoder is not None else None
             sensor_defs = [
                 (mmu_unit.sensors.shared_exit_sensor, SENSOR_SHARED_EXIT, mmu_unit.name),
@@ -57,6 +58,10 @@ class MmuSensorManager:
                 (sf_buffer.proportional_sensor if sf_buffer else None, SENSOR_PROPORTIONAL, sf_buffer_name),
                 (encoder.endstop_sensor if encoder else None, SENSOR_ENCODER, encoder_name),
             ]
+            # The other encoders of a unit with one per gate: only under their own names, so
+            # they don't replace the unit's 'encoder'
+            other_encoders = [(e.endstop_sensor, SENSOR_ENCODER, e.name)
+                              for e in mmu_unit.encoders if e is not encoder]
 
             unit_sensors = collect_sensors([
                 (sensor, sensor_type)
@@ -65,7 +70,7 @@ class MmuSensorManager:
 
             prefixed_unit_sensors = collect_sensors([
                 (sensor, self.get_prefixed_sensor_name(sensor_type, name)) if sensor and name else (sensor, None)
-                for sensor, sensor_type, name in sensor_defs
+                for sensor, sensor_type, name in sensor_defs + other_encoders
             ])
 
             unit_toolhead_sensors = collect_sensors([
@@ -89,7 +94,7 @@ class MmuSensorManager:
                     (sf_buffer and mmu_unit.buffer.compression_sensor, SENSOR_COMPRESSION),
                     (sf_buffer and mmu_unit.buffer.tension_sensor, SENSOR_TENSION),
                     (sf_buffer and mmu_unit.buffer.proportional_sensor, SENSOR_PROPORTIONAL),
-                    (encoder and mmu_unit.encoder.endstop_sensor, SENSOR_ENCODER),
+                    (encoder and mmu_unit.encoder_for(gate).endstop_sensor, SENSOR_ENCODER),
                     (mmu_unit.sensors.shared_exit_sensor, SENSOR_SHARED_EXIT),
                 ])
                 gate_sensors.update(unit_toolhead_sensors)
@@ -324,12 +329,13 @@ class MmuSensorManager:
         return name.split(":", 1)[-1]
 
 
-    def get_qualified_endstop_name(self, endstop_name, mmu_unit=None):
+    def get_qualified_endstop_name(self, endstop_name, mmu_unit=None, gate=None):
         """
         Convert simple endstop name into fully qualified sensor based on context
         Harmless if name is already fully qualified
+        'gate' qualifies per-gate names for that gate rather than the selected one
         """
-        mmu_unit = mmu_unit or self.mmu.mmu_unit()
+        mmu_unit = mmu_unit or self.mmu.mmu_unit(gate)
 
         # These have form: "<unitName>:genericName"
         if endstop_name in [SENSOR_SHARED_EXIT]:
@@ -343,8 +349,9 @@ class MmuSensorManager:
 
         # These have form: "<encoderName>:genericName" (encoder is optional, may not be fitted)
         if endstop_name in [SENSOR_ENCODER]:
-            if mmu_unit.encoder:
-                return self.get_prefixed_sensor_name(endstop_name, mmu_unit.encoder.name)
+            encoder = mmu_unit.encoder if gate is None else mmu_unit.encoder_for(gate)
+            if encoder:
+                return self.get_prefixed_sensor_name(endstop_name, encoder.name)
             return endstop_name
 
         # These have form: "<toolheadName>:genericName"
@@ -353,7 +360,7 @@ class MmuSensorManager:
 
         # These have form: "genericName_<gate#>"
         if endstop_name in [SENSOR_ENTRY_PREFIX, SENSOR_EXIT_PREFIX, SENSOR_GEAR_TOUCH, SENSOR_NFC_PREFIX]:
-            return self.get_gate_sensor_name(endstop_name, self.mmu.gate_selected)
+            return self.get_gate_sensor_name(endstop_name, self.mmu.gate_selected if gate is None else gate)
 
         # Doesn't map or already a qualified name
         return endstop_name
@@ -383,7 +390,7 @@ class MmuSensorManager:
 
             # Encoder-based sensors (encoder is optional, may not be fitted)
             if generic in [SENSOR_ENCODER]:
-                if mmu_unit.encoder and prefix == mmu_unit.encoder.name:
+                if any(prefix == e.name for e in mmu_unit.encoders):
                     return generic
 
             # Toolhead-based sensors

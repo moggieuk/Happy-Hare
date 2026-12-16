@@ -483,8 +483,9 @@ class MmuCalibrator:
         moving average (EMA) filter to smooth adjustment of encoder resolution
         """
         if not self.mmu_unit.has_encoder(): return
+        encoder = self.mmu_unit.encoder_for(gate)
 
-        current_resolution = self.mmu_unit.encoder.get_resolution()
+        current_resolution = encoder.get_resolution()
         sampled_resolution = current_resolution * ratio
 
         msg = (
@@ -494,7 +495,7 @@ class MmuCalibrator:
         )
 
         if self.mmu_unit.p.autotune_encoder:
-            initial_resolution = self.mmu_unit.encoder.encoder_resolution
+            initial_resolution = encoder.encoder_resolution
 
             if not self.is_gear_rd_calibrated(gate):
                 self.mmu.log_info(f"Autotune: {msg}.\nIgnored because rotation distance not yet calibrated for gate")
@@ -506,8 +507,8 @@ class MmuCalibrator:
 
             new_resolution = self._ema_update(current_resolution, sampled_resolution, AUTOTUNE_ENCODER_WINDOW_LENGTH)
             self.mmu.log_info(f"Autotune: {msg} -> Updated: {new_resolution:.4f}")
-            self._note_autotune_change('encoder', None, current_resolution)
-            self.mmu_unit.encoder.set_resolution(new_resolution)
+            self._note_autotune_change('encoder', encoder.name, current_resolution)
+            encoder.set_resolution(new_resolution)
 
         else:
             pass # Currently this option is hidden from user so we hide evidence of it
@@ -609,7 +610,7 @@ class MmuCalibrator:
 
 
     def _note_autotune_change(self, setting, gate, before):
-        """Remember the original value for every gate sharing this setting."""
+        """Remember the original value per gate, or per physical encoder name."""
         shared = (setting == 'rd' and not self.mmu_unit.variable_rotation_distances
                   or setting == 'bowden' and not self.mmu_unit.variable_bowden_lengths)
         gates = self.mmu_unit.gate_range() if shared else [gate]
@@ -631,18 +632,26 @@ class MmuCalibrator:
             'encoder': lambda b, a: "resolution %.4f -> %.4f" % (b, a),
         }
         precision = {'rd': 4, 'bowden': 1, 'encoder': 4}
+        encoders = {e.name: e for e in self.mmu_unit.encoders}
         current = {
             'rd': self.get_gear_rd,
             'bowden': self.get_bowden_length,
-            'encoder': lambda gate: self.mmu_unit.encoder.get_resolution(),
+            'encoder': lambda name: encoders[name].get_resolution(),
         }
 
         by_gate = {}
+        encoder_lines = []
         for (setting, gate), before in sorted(self._autotune_changes.items(), key=lambda kv: list(fmt).index(kv[0][0])):
             after = current[setting](gate)
             if round(before, precision[setting]) == round(after, precision[setting]):
                 continue
-            by_gate.setdefault(gate, []).append(fmt[setting](before, after))
+            if setting == 'encoder':
+                # Keep one original value per wheel, even when several gates share it.
+                # Preserve the existing unit label for a single shared encoder.
+                label = self.mmu_unit.name if len(encoders) == 1 else gate
+                encoder_lines.append("%s encoder: %s" % (label, fmt[setting](before, after)))
+            else:
+                by_gate.setdefault(gate, []).append(fmt[setting](before, after))
 
         # Runs of consecutive gates sharing the same text: [first, last, text]
         runs = []
@@ -659,8 +668,7 @@ class MmuCalibrator:
                 lines.append("Gate %d: %s" % (first, text))
             else:
                 lines.append("Gates %d-%d: %s" % (first, last, text))
-        if None in by_gate:
-            lines.append("%s encoder: %s" % (self.mmu_unit.name, ", ".join(by_gate[None])))
+        lines.extend(encoder_lines)
         return lines
 
 
@@ -776,7 +784,12 @@ class MmuCalibrator:
         # Encoder ----------------------------------------------------
 
         if u.has_encoder() and should_check(CALIBRATED_ENCODER, u.p.skip_cal_encoder, u.p.autotune_encoder):
-            info = "\n- Use MMU_CALIBRATE_ENCODER (with first gate of unit selected)"
+            if len(u.encoders) > 1:
+                missing = [g for g in u.gate_range() if not u.encoder_for(g).calibrated]
+                info = ("\n- Use MMU_CALIBRATE_ENCODER with each of these gates selected "
+                        "(one encoder per gate): %s" % ",".join(map(str, missing)))
+            else:
+                info = "\n- Use MMU_CALIBRATE_ENCODER (with first gate of unit selected)"
             add_msg(info, u.p.skip_cal_encoder)
 
         # Rotation distances of gates other than first gate ----------
