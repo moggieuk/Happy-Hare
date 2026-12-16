@@ -199,7 +199,7 @@ class MmuStatusCommand(BaseCommand):
                 if self.calibrated_bowden_length > 0:
                     if mmu._must_home_to_extruder():
                         if mmu_unit.p.extruder_homing_endstop == SENSOR_EXTRUDER_ENTRY:
-                            move = self._f_calc("calibrated_bowden_length - bowden_load_homing_buffer - toolhead_entry_to_extruder")
+                            move = self._f_calc("calibrated_bowden_length - bowden_load_homing_buffer - toolhead_entry_to_extruder - toolhead_entry_gap")
                         else:
                             move = self._f_calc("calibrated_bowden_length - bowden_load_homing_buffer")
                         lines.append(f"\n- Bowden is loaded with a fast{correction} {move} move ")

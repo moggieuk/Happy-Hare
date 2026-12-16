@@ -115,14 +115,16 @@ class CalibrationMixin:
             homing_distance = mmu._home_to_extruder(extruder_homing_max)
             measured = mmu.get_encoder_distance(dwell=True) + mmu.get_encoder_dead_space()
 
-            calibrated_length = round(overshoot + homing_distance, 1)
+            # Only retract what actually moved, but record the distance to the gears.
+            travel = overshoot + homing_distance
+            calibrated_length = round(travel + mmu._bowden_entry_gap(), 1)
 
             msg = f"Filament homed to extruder after {homing_distance:.1f}mm movement"
             if mmu.has_encoder():
                 msg += f"\n(encoder measured {(measured - mmu_unit.p.gate_parking_distance):.1f}mm)"
             mmu.log_always(msg)
 
-            mmu._unload_bowden(calibrated_length) # Fast move
+            mmu._unload_bowden(round(travel, 1)) # Fast move
             mmu._unload_gate()
             return calibrated_length
 

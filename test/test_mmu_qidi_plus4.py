@@ -271,8 +271,13 @@ class TestUnload(Plus4Case):
         self.mmu.gate_speed_override[0] = 150
         self.assertGreater(self.mmu._entry_homing_margin(self.unit), normal)
 
-    def test_delayed_hall_release_with_zero_margin(self):
+    @mock.patch("extras.mmu.mmu_controller.MmuController.park_retracted_length", return_value=0.)
+    def test_delayed_hall_release_with_zero_margin(self, _retraction):
         self.unit.p.toolhead_unload_safety_margin = 0.
+        self.mmu.p.toolhead_unload_test = 2
+        self.unit.toolhead_wrapper.p.toolhead_residual_filament = 0.
+        # Start with filament at the nozzle, with no residual or retraction.
+        self.fil.tip[0] = self.fil.layout["extruder"] + 24. + 72.
         self.hall.sensor.report_time = 0.020
         # Model the switch opening late by shifting its release point upstream.
         self.fil.layout['extruder'] -= 0.25 + 3 * self.hall.sensor.report_time * self.unit.p.virtual_sensor_homing_speed

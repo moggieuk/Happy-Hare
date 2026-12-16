@@ -1393,6 +1393,15 @@ class MmuFilamentMovement:
 # LOAD BOWDEN LOGIC
 # -----------------------------------------------------------------------------------------------------------
 
+    def _bowden_entry_gap(self):
+        # Bowden calibration and autotuning use the gear position. Entry
+        # homing can leave the last few mm for the synced nozzle feed.
+        u = self.mmu_unit()
+        if u.p.extruder_homing_endstop == SENSOR_EXTRUDER_ENTRY:
+            return u.toolhead_wrapper.p.toolhead_entry_gap
+        return 0.
+
+
     def _load_bowden(self, length=None, start_pos=0.):
         """
         Perform the fast bowden load portion between the gate and the extruder area.
@@ -1435,9 +1444,9 @@ class MmuFilamentMovement:
                     extruder_homing_buffer = u.p.bowden_load_homing_buffer
 
                 if self._must_home_to_extruder() and u.p.extruder_homing_endstop == SENSOR_EXTRUDER_ENTRY:
-                    # If homing to extruder entry sensor, Further reduce to compensate for distance from sensor to extruder gear
-                    # (because the bowden length is always recorded as distance to extruder gear)
-                    extruder_homing_buffer += u.toolhead_wrapper.p.toolhead_entry_to_extruder
+                    # Reserve the full distance from the entry sensor to the gears.
+                    tw = u.toolhead_wrapper.p
+                    extruder_homing_buffer += tw.toolhead_entry_to_extruder + tw.toolhead_entry_gap
 
                 # A reserved buffer must only subtract from the remaining fast move. In
                 # particular, a large entry-to-extruder offset must not make the buffer
@@ -2288,9 +2297,10 @@ class MmuFilamentMovement:
                     fhomed = True  # Assumption
 
                 else:
+                    entry_margin = self._entry_homing_margin(u)
                     hlength = (
                         entry_pos
-                        + self._entry_homing_margin(u)
+                        + entry_margin
                         - u.toolhead_wrapper.p.toolhead_residual_filament
                         - u.toolhead_wrapper.p.toolhead_ooze_reduction
                         - self.park_retracted_length()
@@ -2330,6 +2340,7 @@ class MmuFilamentMovement:
                         abs(actual),
                         entry_pos - park_pos,
                         cut_fragment,
+                        homing_margin=entry_margin,
                         buffer_slack=u.buffer.buffer_maxrange if u.has_buffer() else 0.,
                     )
             else:
@@ -2473,7 +2484,7 @@ class MmuFilamentMovement:
             self.log_warning(f"Warning: {msg}\nWill attempt to continue...")
 
 
-    def _check_unload_homing_distance(self, sensor, actual, expected, cut_fragment, buffer_slack=0.):
+    def _check_unload_homing_distance(self, sensor, actual, expected, cut_fragment, buffer_slack=0., homing_margin=None):
         """
         Compare the distance reverse homing took to clear a toolhead sensor with the distance expected
         from the tip forming/cutting park position. Moving much further suggests the tip was not cut
@@ -2485,6 +2496,7 @@ class MmuFilamentMovement:
             expected: Distance from the filament end to the sensor based on park position (mm).
             cut_fragment: Length cut off by tip cutting, 0 if the tip was formed rather than cut (mm).
             buffer_slack: Sync-feedback buffer travel that can absorb part of the move (mm).
+            homing_margin: Effective reverse homing margin including sensor release delay (mm).
         """
         u = self.mmu_unit()
         overrun = actual - expected
@@ -2500,7 +2512,9 @@ class MmuFilamentMovement:
                 )
                 return
         else:
-            threshold = u.p.toolhead_unload_safety_margin + buffer_slack
+            if homing_margin is None:
+                homing_margin = u.p.toolhead_unload_safety_margin
+            threshold = homing_margin + buffer_slack
 
         self.log_debug(
             f"Unload homing took {actual:.1f}mm to clear {sensor} sensor (expected {expected:.1f}mm, "
@@ -2737,7 +2751,7 @@ class MmuFilamentMovement:
                             "'bowden_homing_max'"
                         )
 
-                    calibrated_bowden_length = start_overshoot + homing_movement
+                    calibrated_bowden_length = start_overshoot + homing_movement + self._bowden_entry_gap()
 
                     if not skip_extruder:
                         self._load_extruder(aligned_entry=u.p.extruder_homing_endstop == SENSOR_EXTRUDER_ENTRY)
@@ -2762,7 +2776,7 @@ class MmuFilamentMovement:
                         if must_home:
                             homing_movement = self._home_to_extruder(extruder_homing_buffer)
                             aligned_entry = u.p.extruder_homing_endstop == SENSOR_EXTRUDER_ENTRY
-                            bowden_travel += homing_movement
+                            bowden_travel += homing_movement + self._bowden_entry_gap()
                             extruder_homing_buffer = 0. # Don't reuse
 
                         elif self.sensor_manager.has_sensor(SENSOR_TOOLHEAD):
