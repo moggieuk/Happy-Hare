@@ -121,6 +121,14 @@ class TestOlddefconfigReport(unittest.TestCase):
                 handle.write(text)
         return self._refresh(write)
 
+    def test_legacy_hub_is_not_dropped(self):
+        for member, old in (("BUFFER", "CONFIG_OPTION_QIDI_BOX_BUFFER=y # Q2 hub"),
+                            ("MOTION_SENSOR", "# CONFIG_OPTION_QIDI_BOX_BUFFER is not set")):
+            sym = "CHOICE_QIDI_BOX_HUB_" + member
+            report = self._refresh_renamed(
+                {"MMU_TYPE_QIDI_BOX_1_0": True, sym: True}, {"CONFIG_" + sym + "=y\n": old + "\n"})
+            self.assertEqual(report, [])
+
     def test_migrated_choice_selection_is_not_reported(self):
         report = self._refresh_renamed(
             {'MMU_TYPE_ERCF_2_0': True, 'CHOICE_GEAR_TMC2240_UART': True},

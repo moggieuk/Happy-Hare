@@ -117,6 +117,12 @@ def _renamed_to_current(values):
     """File a value saved under a renamed symbol under its successor, as load_config migrates it."""
     renamed = {}
     for name, value in values.items():
+        members = kconfiglib.HH_BOOL_TO_CHOICE.get(name)
+        if members:
+            raw, was_default = value
+            if not any(values.get(member, ("n",))[0] == "y" for member in members):
+                renamed[members[0] if raw[:1] in ("y", "1") else members[1]] = ("y", was_default)
+            continue
         new_name = kconfiglib.HH_RENAMED_SYMBOLS.get(name)
         if new_name and new_name not in values:
             renamed[new_name] = value

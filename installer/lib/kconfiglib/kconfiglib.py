@@ -1529,6 +1529,9 @@ class Kconfig(object):
     def _migrate_renamed_symbols(self, filter_defaults):
         """Carry a saved value from a renamed symbol to its successor.
 
+        HH_BOOL_TO_CHOICE maps saved y and n to the first and second
+        choice members respectively, unless a choice was already selected.
+
         Fires only while the old name is still present in the file, so it is
         idempotent by construction: the next write_config emits the new name
         and drops the old line, and every later load is a no-op. No marker, no
@@ -1548,7 +1551,7 @@ class Kconfig(object):
             if bool_choice:
                 if was_default and filter_defaults:
                     continue
-                target_name = bool_choice[0] if raw in ("y", "1") else bool_choice[1]
+                target_name = bool_choice[0] if raw[:1] in ("y", "1") else bool_choice[1]
                 target_sym = self.syms.get(target_name)
                 if (
                     not target_sym

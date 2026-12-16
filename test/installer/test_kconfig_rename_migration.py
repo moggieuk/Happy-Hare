@@ -207,6 +207,8 @@ class TestBoolToChoiceMigration(unittest.TestCase):
     def test_both_bool_values_select_their_member(self):
         for line, member in (
             ('CONFIG_OPTION_TEST_LEGACY=y', 'CHOICE_TEST_YES'),
+            ('CONFIG_OPTION_TEST_LEGACY=y # Q2 hub', 'CHOICE_TEST_YES'),
+            ('CONFIG_OPTION_TEST_LEGACY=n # motion sensor', 'CHOICE_TEST_NO'),
             ('CONFIG_OPTION_TEST_LEGACY=n', 'CHOICE_TEST_NO'),
             ('# CONFIG_OPTION_TEST_LEGACY is not set', 'CHOICE_TEST_NO'),
         ):
