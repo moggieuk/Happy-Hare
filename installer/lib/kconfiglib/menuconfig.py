@@ -640,8 +640,16 @@ def _explicit_backgrounds():
     # Must run before curses initializes and caches the terminfo entry.
     import subprocess
 
+    try:
+        temporary_directory = tempfile.TemporaryDirectory(prefix="mmu_terminfo_")
+    except OSError:
+        print("Warning: unable to create temporary terminfo directory; "
+              "using the terminal's normal rendering.", file=sys.stderr)
+        yield
+        return
+
     previous = os.environ.get("TERMINFO")
-    with tempfile.TemporaryDirectory(prefix="mmu_terminfo_") as directory:
+    with temporary_directory as directory:
         override = False
         try:
             source = subprocess.run(
