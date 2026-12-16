@@ -34,6 +34,18 @@ set.
   and unit.owns_gate(gate_selected)`. **Must be checked before the caller's own
   `select_gate(gate)`** — it goes inert once `gate_selected` already equals
   `gate` (documented in the docstring).
+- Encoder per gate: no block when
+  `MmuUnit.encoder_path_is_private(gate, gate_selected)` (`extras/mmu/mmu_unit.py`)
+  is true. Encoder homing is a plain forward move of `homing_max`, repeated up to
+  `attempts` times, so the tip travels that far past the wheel. The two gates must
+  have different wheels, and `gate_post_encoder_clearance` must be at least
+  `gate_homing_max * gate_load_attempts` plus the forward jog window,
+  `gate_preload_homing_max * gate_preload_attempts` and, with a jog window set,
+  `2 * gate_homing_max` (a scan homes forward again from its datum to re-park;
+  an empty window adds nothing). The default of 0 (not known),
+  or anything below it, blocks. It is evaluated on every call,
+  so no `on_change` hook is needed. Gates that share a wheel still block.
+  `can_preload` in `commands/mmu_preload.py` admits the same case.
 - Switch-based case (`mmu_shared_exit`, `extruder`): resolves the sensor
   against the **target gate's** unit and reads it via
   `sensor_manager.check_event_sensor(name, gate)` — order-independent.
@@ -200,6 +212,10 @@ reintroduce the cross-gate misattribution §2 exists to prevent. The docstring o
   `test_guard_reads_the_target_units_shared_exit` builds a two-unit fixture
   with `profiles.clone_across_units()` and asserts the guard is `True` for a
   gate on the occupied unit and `False` for one on the other.
+
+`test/test_mmu_per_gate_encoder.py::TestSharedPath` covers a preload beside a
+loaded gate with an encoder per gate, a `gate_post_encoder_clearance` that is unset
+or shorter than the reach, and a wheel that gates share.
 
 Elsewhere:
 

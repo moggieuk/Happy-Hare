@@ -77,6 +77,7 @@ hidden_params = [
     "restore_position_macro",
     "clear_position_macro",
     "encoder_dwell",
+    "gate_post_encoder_clearance",
     "gear_buzz_accel",
 
     # For proportional sync-feedback sensor

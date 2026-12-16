@@ -785,6 +785,36 @@ class MmuUnit:
         return self.encoders[0]     # Bypass, unknown or another unit's gate
 
 
+    def encoder_path_is_private(self, gate, other_gate):
+        """
+        True if 'gate' can be homed into its encoder while 'other_gate' is loaded: each has its
+        own wheel, and gate_post_encoder_clearance (the path past a wheel before the gates
+        merge, 0 or less if not known) covers the furthest that a preload, an NFC neighbor
+        eviction or an NFC scan can push the filament.
+        """
+        if not (self.owns_gate(gate) and self.owns_gate(other_gate)):
+            return False
+        if self.encoder_for(gate) is self.encoder_for(other_gate):
+            return False
+        p = self.p
+        if p.gate_post_encoder_clearance <= 0:
+            return False
+        window = p.nfc_gate_jog_scan_window
+        reach = max(
+            p.gate_homing_max * p.gate_load_attempts + (max(window[1], 0.) if window else 0.),
+            p.gate_preload_homing_max * p.gate_preload_attempts,
+        )
+        if any(window):
+            # A scan homes forward again from its datum to re-park
+            reach = max(reach, 2 * p.gate_homing_max)
+        if p.gate_post_encoder_clearance < reach:
+            self.mmu.log_debug(
+                "gate_post_encoder_clearance (%.1fmm) is less than the %.1fmm that homing gate %d "
+                "can reach past its encoder" % (p.gate_post_encoder_clearance, reach, gate))
+            return False
+        return True
+
+
     @property
     def encoder(self):
         """
