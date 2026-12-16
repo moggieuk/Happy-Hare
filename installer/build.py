@@ -801,15 +801,26 @@ def same_value(a, b, literal=False):
 def menuconfig_changes(cfg_file_basename, kcfg, extra_params, rendered, hhcfg):
     """
     The (section, option)s whose rendered value changed since the baseline, so changed in
-    menuconfig this run, and the baseline render. Empty without a baseline
+    menuconfig this run, plus explicit sensor overrides and the baseline render.
     """
     has_install = any(key[1] is not None and hhcfg.has_option(*key) for key in rendered)
     base_kcfg = menuconfig_baseline(kcfg, has_install)
-    if base_kcfg is None:
-        return set(), {}
-    before = rendered_options(render_template(cfg_file_basename, base_kcfg, extra_params))
-    changed = {key for key in set(before) | set(rendered)
-               if key[1] is not None and before.get(key) != rendered.get(key)}
+    changed, before = set(), {}
+    if base_kcfg is not None:
+        before = rendered_options(render_template(cfg_file_basename, base_kcfg, extra_params))
+        changed = {key for key in set(before) | set(rendered)
+                   if key[1] is not None and before.get(key) != rendered.get(key)}
+
+    # Selecting the default Switch explicitly need not change the render.
+    # An old Hall template's blank switch pin must not undo that selection.
+    switch = "CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH"
+    if (cfg_file_basename == "config/base/mmu.cfg" and kcfg.explicitly_selected(switch)
+            and (base_kcfg is None or not base_kcfg.explicitly_selected(switch))):
+        for section, option in rendered:
+            if (option == "extruder_switch_pin" and rendered[section, option]
+                    and hhcfg.get(section, "hall_sensor_endstop") == "extruder"
+                    and not hhcfg.get(section, option)):
+                changed.add((section, option))
     return changed, before
 
 
@@ -903,17 +914,15 @@ def build_config_file(cfg_file_basename, dest_file, kcfg, input_files, extra_par
         # 7.Update the builder Config from the existing master HHConfig (existing .cfg's) so
         #   user edits are preserved, except where a setting was changed in menuconfig this run
         changed, before = menuconfig_changes(cfg_file_basename, kcfg, extra_params, rendered, hhcfg)
-        # Old Hall templates rendered a blank switch pin. Don't let it
-        # overwrite a deliberate Switch selection without a baseline.
-        if (not before and cfg_file_basename == "config/base/mmu.cfg"
-                and kcfg.explicitly_selected("CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH")):
-            for section, option in rendered:
-                if (option == "extruder_switch_pin" and rendered[section, option]
-                        and hhcfg.get(section, "hall_sensor_endstop") == "extruder"
-                        and not hhcfg.get(section, option)):
-                    changed.add((section, option))
         hhcfg.update_builder(builder, changed, origin=os.path.basename(dest_file),
                              managed_options=managed_options, optional_options=optional_options)
+        # A hand-edited alignment can supersede the distance used to derive
+        # the preset gap. Keep an installed gap if the user supplied one.
+        for section, option in rendered:
+            if option == "toolhead_entry_gap" and not hhcfg.has_option(section, option):
+                distance = "toolhead_entry_to_extruder"
+                if not same_value(builder.get(section, distance), rendered.get((section, distance))):
+                    builder.remove_option(section, option)
         report_replaced_edits(dest_file_basename, hhcfg, changed, before, rendered)
 
         # 8.Report on deprecated/unused options

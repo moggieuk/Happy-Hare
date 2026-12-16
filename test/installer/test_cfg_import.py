@@ -904,6 +904,19 @@ class _Pipeline(object):
 class TestHallDisable(_Pipeline, _Install):
     PROFILE = "qidi_plus4"
 
+    def test_gap_follows_installed_alignment_unless_set_by_hand(self):
+        path = self.path("mmu.cfg")
+        self.edit("mmu.cfg", "toolhead_entry_to_extruder", "24")
+        with open(path) as f:
+            original = f.read()
+        for gap in (None, "1"):
+            with self.subTest(gap=gap):
+                with open(path, "w") as f:
+                    f.write(re.sub(r"(?m)^toolhead_entry_gap.*$", "toolhead_entry_gap: 1" if gap else "", original))
+                result = self.build_file("config/base/mmu.cfg", "mmu.cfg", "refresh")
+                self.assertEqual(result.get("mmu_toolhead default", "toolhead_entry_to_extruder"), "24")
+                self.assertEqual(result.get("mmu_toolhead default", "toolhead_entry_gap"), gap)
+
     def test_explicit_disable_wins_over_installed_hall(self):
         self.import_pass([(self.kconfig, self.env)], apply=False)
         self.menuconfig(self.kconfig, self.env, CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH=2)
@@ -925,6 +938,25 @@ class TestDisableLegacyHall(_Pipeline, _Install):
         switch = self.build_all(targets, self.env, baseline=False)["mmu.cfg"]
         self.assertRegex(switch, r"(?m)^extruder_switch_pin\s*:\s*PA1")
         self.assertNotRegex(switch, r"(?m)^hall_")
+
+    def test_new_explicit_switch_wins_even_when_render_matches_baseline(self):
+        self.install_legacy_hall()
+        targets = [(self.kconfig, "config/base/mmu.cfg", "mmu.cfg")]
+        self.import_pass([(self.kconfig, self.env)], apply=False)
+        legacy = self.build_all(targets, self.env, baseline=True)["mmu.cfg"]
+        self.assertRegex(legacy, r"(?m)^hall_sensor_endstop\s*:\s*extruder")
+        self.menuconfig(self.kconfig, self.env, CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH=2)
+        switch = self.build_all(targets, self.env, baseline=True)["mmu.cfg"]
+        self.assertRegex(switch, r"(?m)^extruder_switch_pin\s*:\s*PA1")
+        self.assertNotRegex(switch, r"(?m)^hall_")
+
+    def test_unchanged_explicit_switch_leaves_hand_installed_hall_alone(self):
+        self.menuconfig(self.kconfig, self.env, CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH=2)
+        self.install_legacy_hall()
+        self.import_pass([(self.kconfig, self.env)], apply=False)
+        targets = [(self.kconfig, "config/base/mmu.cfg", "mmu.cfg")]
+        legacy = self.build_all(targets, self.env, baseline=True)["mmu.cfg"]
+        self.assertRegex(legacy, r"(?m)^hall_sensor_endstop\s*:\s*extruder")
 
     def test_disable_removes_hand_installed_hall(self):
         self.install_legacy_hall()
