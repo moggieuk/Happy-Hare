@@ -40,6 +40,7 @@ class MmuToolheadParameters(TunableParametersBase):
         # Configuration for extruder dimensions
         ParamSpec('toolhead_extruder_to_nozzle', 'float',  0.0, section="TOOLHEAD", limits=dict(minval=5.0)),
         ParamSpec('toolhead_sensor_to_nozzle',   'float',  0.0, section="TOOLHEAD", limits=dict(minval=1.0), guard=_guard_has_sensor(SENSOR_TOOLHEAD)),
+        ParamSpec('toolhead_entry_gap',          'float',  0.0, section="TOOLHEAD", limits=dict(minval=0.0), guard=_guard_has_sensor(SENSOR_EXTRUDER_ENTRY)),
         ParamSpec('toolhead_entry_to_extruder',  'float',  0.0, section="TOOLHEAD", limits=dict(minval=0.0), guard=_guard_has_sensor(SENSOR_EXTRUDER_ENTRY)),
         ParamSpec('toolhead_residual_filament',  'float',  0.0, section="TOOLHEAD", limits=dict(minval=0.0,  maxval=50.0)),
         ParamSpec('toolhead_ooze_reduction',     'float',  0.0, section="TOOLHEAD", limits=dict(minval=-5.0, maxval=20.0)),

@@ -1852,13 +1852,14 @@ class MmuFilamentMovement:
         return bool(self.sensor_manager.check_sensor(SENSOR_TOOLHEAD)) and self._fragment_covers_toolhead_sensor()
 
 
-    def _load_extruder(self, extruder_only=False, extra_homing=0.):
+    def _load_extruder(self, extruder_only=False, extra_homing=0., aligned_entry=False):
         """
         Advance filament from the extruder entrance region to the nozzle.
 
         Args:
             extruder_only: Whether only the extruder path should be moved without normal MMU synchronization.
             extra_homing: Additional homing distance budget.
+            aligned_entry: This load just aligned filament from the entry sensor.
 
         Returns:
             float or None: Additional bowden movement inferred from toolhead-sensor homing, or None when not applicable.
@@ -1951,6 +1952,11 @@ class MmuFilamentMovement:
                 if has_toolhead
                 else u.toolhead_wrapper.p.toolhead_extruder_to_nozzle
             )
+
+            # Only the gear-only entry alignment may leave a gap. Collision
+            # homing and extruder-only loads already start at the gears.
+            if aligned_entry and not has_toolhead:
+                d += u.toolhead_wrapper.p.toolhead_entry_gap
 
             length = max(
                 d
@@ -2714,7 +2720,7 @@ class MmuFilamentMovement:
                     calibrated_bowden_length = start_overshoot + homing_movement
 
                     if not skip_extruder:
-                        self._load_extruder()
+                        self._load_extruder(aligned_entry=u.p.extruder_homing_endstop == SENSOR_EXTRUDER_ENTRY)
 
                     # Notify calibration manager
                     u.calibrator.update_bowden_length(calibrated_bowden_length)
@@ -2725,6 +2731,7 @@ class MmuFilamentMovement:
                     bowden_travel = 0.
                     extruder_homing_buffer = 0.
                     bowden_move_ratio = None
+                    aligned_entry = False
 
                     if u.require_bowden_move and start_filament_pos < FILAMENT_POS_END_BOWDEN:
                         # Homing buffer is the shortfall in desired bowden move
@@ -2734,6 +2741,7 @@ class MmuFilamentMovement:
                     if start_filament_pos < FILAMENT_POS_HOMED_EXTRUDER:
                         if must_home:
                             homing_movement = self._home_to_extruder(extruder_homing_buffer)
+                            aligned_entry = u.p.extruder_homing_endstop == SENSOR_EXTRUDER_ENTRY
                             bowden_travel += homing_movement
                             extruder_homing_buffer = 0. # Don't reuse
 
@@ -2749,7 +2757,7 @@ class MmuFilamentMovement:
                             extruder_homing_buffer = 0. # Don't reuse
 
                     if not skip_extruder:
-                        bowden_extra = self._load_extruder(extra_homing=extruder_homing_buffer)
+                        bowden_extra = self._load_extruder(extra_homing=extruder_homing_buffer, aligned_entry=aligned_entry)
                         if bowden_extra is not None:
                             # This means we employed homing to the toolhead sensor so adjust effective bowden move
                             bowden_travel += bowden_extra

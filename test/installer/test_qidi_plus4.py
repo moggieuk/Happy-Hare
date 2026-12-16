@@ -63,6 +63,7 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
                     syms["TOOLHEAD_TYPE_QIDI_PLUS4"] = True
                 kc = cfg._kconfig("entry_choice", syms)
                 selected = "CHOICE_EXTRUDER_SENSOR_TYPE_" + choice
+                kc.syms["CHOICE_EXTRUDER_SENSOR_TYPE_HALL"].set_value(2)
                 kc.syms[selected].set_value(2)
                 if choice == "SWITCH":
                     kc.syms["PIN_EXTRUDER_SENSOR"].set_value("Toolhead:PA1")
@@ -89,13 +90,14 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
                 node = next(node for node in self.kconfig.syms[name].nodes if node.prompt)
                 self.assertIs(node.parent.item, self.kconfig.syms["MMU_HAS_SENSOR_EXTRUDER"])
 
-    def test_alignment_allowance_only_for_stock_hall_gap(self):
-        for edits, expected in (({}, -2), ({"PARAM_TOOLHEAD_ENTRY_TO_EXTRUDER": 24}, 0),
-                                ({"CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH": True}, 0),
-                                ({"PARAM_TOOLHEAD_OOZE_REDUCTION": 1}, 1)):
+    def test_alignment_does_not_change_ooze_tuning(self):
+        for edits, gap, ooze in (({}, 2, 0), ({"PARAM_TOOLHEAD_ENTRY_TO_EXTRUDER": 24}, 0, 0),
+                                 ({"CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH": True}, 0, 0),
+                                 ({"PARAM_TOOLHEAD_OOZE_REDUCTION": 1}, 2, 1)):
             with self.subTest(edits=edits):
                 kc = _parse("alignment", dict(PLUS4_ON_BOX, **edits))
-                self.assertEqual(float(kc.get("PARAM_TOOLHEAD_OOZE_REDUCTION")), expected)
+                self.assertEqual(float(kc.get("PARAM_TOOLHEAD_OOZE_REDUCTION")), ooze)
+                self.assertEqual(float(kc.get("PARAM_TOOLHEAD_ENTRY_GAP") or 0), gap)
 
     def test_the_q_series_extruder_switch_is_not_rendered(self):
         self.assertNotRegex(self.machine, r"(?m)^extruder_switch_pin\s*:")
@@ -193,7 +195,7 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
             self.assertEqual(kconfig.syms[name].visibility, 0)
         rendered = cfg.assemble(cfg.render(profiles.Profile('plus4_no_entry_sensor',
             syms=syms)))
-        for option in ('hall_sensor_endstop', 'hall_adc1', 'hall_adc2'):
+        for option in ('hall_sensor_endstop', 'hall_adc1', 'hall_adc2', 'toolhead_entry_gap'):
             self.assertFalse(rendered.has_option('mmu_toolhead default', option))
 
     def test_switch_is_the_default_for_other_toolheads(self):

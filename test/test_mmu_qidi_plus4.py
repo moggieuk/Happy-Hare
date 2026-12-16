@@ -125,6 +125,29 @@ class TestLoad(Plus4Case):
         # 24 mm to the gears, 72 mm to the nozzle, less 2 mm of residual filament.
         self.assertEqual(distances['Loading filament to nozzle'], 24 + 72 - 2 - 22)
 
+    def test_extruder_only_feed_starts_at_gears(self):
+        with mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.mmu._load_extruder(extruder_only=True)
+        feeds = [c.args[1] for c in move.call_args_list if c.args[0] == 'Loading filament to nozzle']
+        self.assertEqual(feeds, [72 - 2])
+
+    def test_collision_feed_starts_at_gears(self):
+        # The Plus4 fixture has no encoder. Stub the collision result at the gears.
+        self.unit.p.extruder_homing_endstop = 'encoder'
+        with mock.patch.object(self.mmu, '_home_to_extruder', return_value=0.) as home, \
+             mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.load()
+        home.assert_called_once()
+        feeds = [c.args[1] for c in move.call_args_list if c.args[0] == 'Loading filament to nozzle']
+        self.assertEqual(feeds, [72 - 2])
+
+    def test_explicit_ooze_tuning_still_applies_after_alignment(self):
+        self.unit.toolhead_wrapper.p.toolhead_ooze_reduction = 1.
+        with mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.load()
+        feeds = [c.args[1] for c in move.call_args_list if c.args[0] == 'Loading filament to nozzle']
+        self.assertEqual(feeds, [72 - 2 + 2 - 1])
+
     def test_scan_stays_over_entry(self):
         layout = profiles.get('qidi_plus4').filament_layout
         for name in ('mmu_pre_gate', 'mmu_entry'):
