@@ -543,7 +543,7 @@ class CalibrationMixin:
                 )
 
                 mmu.log_always(
-                    "Measured toolhead_entry_to_extruder: %.1f"
+                    "Measured entry sensor to gears: %.1f"
                     % toolhead_entry_to_extruder
                 )
 

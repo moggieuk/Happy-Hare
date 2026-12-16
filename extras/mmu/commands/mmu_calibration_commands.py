@@ -515,6 +515,18 @@ class MmuCalibrateToolheadCommand(CalibrationMixin, BaseCommand):
             per_unit=True,
         )
 
+    def _probe_alignment(self):
+        tetn, tstn, measured = self._probe_toolhead()
+        tw = self.mmu_unit.toolhead_wrapper.p
+        # The probe measures all the way to the gears. The configured
+        # gear-only move stops short by the gap left for the synced feed.
+        if not self.mmu.sensor_manager.has_sensor(SENSOR_EXTRUDER_ENTRY):
+            return tetn, tstn, tw.toolhead_entry_to_extruder
+        if tw.toolhead_entry_gap and measured <= tw.toolhead_entry_gap:
+            raise MmuError("Measured entry distance must exceed toolhead_entry_gap")
+        return tetn, tstn, measured - tw.toolhead_entry_gap
+
+
     def _run(self, gcmd, mmu_unit):
         # Note: BaseCommand wrapper already logs commandline + handles HELP=1.
         self.mmu_unit = mmu_unit
@@ -590,7 +602,7 @@ class MmuCalibrateToolheadCommand(CalibrationMixin, BaseCommand):
 
                 elif clean:
                     mmu.log_always("Measuring clean toolhead dimensions after cold pull...")
-                    tetn, tstn, tete = self._probe_toolhead()
+                    tetn, tstn, tete = self._probe_alignment()
                     msg = line
                     msg += "Calibration Results (clean nozzle):\n"
                     msg += "> toolhead_extruder_to_nozzle: %.1f (currently: %.1f)\n" % (tetn, mmu_unit.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
@@ -607,7 +619,7 @@ class MmuCalibrateToolheadCommand(CalibrationMixin, BaseCommand):
 
                 elif dirty:
                     mmu.log_always("Measuring dirty toolhead dimensions (with filament residue)...")
-                    tetn, tstn, tete = self._probe_toolhead()
+                    tetn, tstn, tete = self._probe_alignment()
                     # Ooze reduction is the difference between empty and dirty measurements for sensor to nozzle
                     tor = mmu_unit.toolhead_wrapper.p.toolhead_sensor_to_nozzle - tstn
                     msg = line

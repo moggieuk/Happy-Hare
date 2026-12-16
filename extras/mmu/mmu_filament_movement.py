@@ -1683,9 +1683,13 @@ class MmuFilamentMovement:
         if u.p.extruder_homing_endstop == SENSOR_EXTRUDER_NONE:
             return False
 
-        # Homing to extruder is not really necessary with toolhead sensor because we
-        # always home to that, however it can be forced.
+        # A verified fragment can mask the toolhead edge. Establish the
+        # entry datum before the bowden move consumes the alignment buffer.
         if self.sensor_manager.has_sensor(SENSOR_TOOLHEAD):
+            if (u.p.extruder_homing_endstop == SENSOR_EXTRUDER_ENTRY
+                    and u.toolhead_wrapper.p.toolhead_entry_gap
+                    and self._fragment_covers_toolhead_sensor()):
+                return True
             return bool(u.p.extruder_force_homing)
 
         # Without a toolhead sensor, the configured extruder endstop is the only
@@ -2199,10 +2203,11 @@ class MmuFilamentMovement:
 
     def _entry_homing_margin(self, u):
         margin = u.p.toolhead_unload_safety_margin
-        if u.toolhead_wrapper.p.toolhead_entry_gap and not margin:
-            # Reaching the nominal sensor position still covers it. Allow
-            # one gear step past the edge to observe the release.
-            return self.drive().mmu_gear_stepper.stepper.get_step_dist()
+        if u.toolhead_wrapper.p.toolhead_entry_gap:
+            sensor = u.toolhead_wrapper.sensors.get(SENSOR_EXTRUDER_ENTRY)
+            if hasattr(sensor, 'release_margin'):
+                speed, _ = self._resolve_filament_move_speed(-1., "gear", -1, None, None, virtual_endstop=True)
+                return max(margin, sensor.release_margin(speed))
         return margin
 
 

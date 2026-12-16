@@ -244,6 +244,13 @@ class MmuHallEndstop(MmuVirtualEndstopSensor):
         logging.info("MMU: Created [mmu_hall_endstop %s]" % name)
 
 
+    def release_margin(self, speed):
+        # Allow half a millimetre of position error, one ADC sample window
+        # and six reports. The 2/3 filter retains <9% of the old reading
+        # after six updates, even with only one ADC.
+        return 0.5 + speed * (self.sample_time * self.sample_count + 6 * self.report_time)
+
+
     def _calc_diameter(self):
         # Duplicate of Klipper hall_filament_width_sensor logic
         try:
