@@ -933,6 +933,36 @@ class TestInstall(Scratch):
         self.assertEqual(variables["mmu_b_encoder_resolution"], 0.6)   # not b's encoder's
         self.assertNotIn("mmu_right_encoder_resolution", variables)
 
+    def test_per_gate_encoder_vars_follow_a_unit_rename(self):
+        self.install(["a"], variables={
+            "mmu_a_encoder0_encoder_resolution": 0.5,
+            "mmu_wheel_encoder_resolution": 0.6,
+        })
+        self.unit("a", 0, lines=ENCODER_OWNER + [
+            "CONFIG_MMU_HAS_PER_GATE_ENCODERS=y", "CONFIG_PARAM_NUM_GATES=2",
+            'CONFIG_PARAM_ENCODER_0="a_encoder0" #~DEFAULT~#', 'CONFIG_PARAM_ENCODER_1="wheel"'])
+        self.edit(["a"], lambda m: m.rename(0, "left"))
+        self.run_all(um.baseline(self.kconfig, self.home))
+        variables = self.applied_vars()
+        self.assertEqual(variables["mmu_left_encoder0_encoder_resolution"], 0.5)
+        self.assertNotIn("mmu_a_encoder0_encoder_resolution", variables)
+        self.assertEqual(variables["mmu_wheel_encoder_resolution"], 0.6)
+
+    def test_per_gate_encoder_vars_follow_a_rename_that_extends_the_name(self):
+        self.install(["a"], variables={
+            "mmu_a_encoder0_encoder_resolution": 0.5,
+            "mmu_a_encoder_resolution": 0.6,
+        })
+        self.unit("a", 0, lines=ENCODER_OWNER + [
+            "CONFIG_MMU_HAS_PER_GATE_ENCODERS=y", "CONFIG_PARAM_NUM_GATES=2",
+            'CONFIG_PARAM_ENCODER_0="a_encoder0"', 'CONFIG_PARAM_ENCODER_1="a"'])
+        self.edit(["a"], lambda m: m.rename(0, "a_left"))
+        self.run_all(um.baseline(self.kconfig, self.home))
+        self.assertEqual(um.read_kconfig(um.unit_file(self.kconfig, "a_left"))["PARAM_ENCODER_0"], "a_left_encoder0")
+        variables = self.applied_vars()
+        self.assertEqual(variables["mmu_a_left_encoder0_encoder_resolution"], 0.5)
+        self.assertEqual(variables["mmu_a_left_encoder_resolution"], 0.6)
+
     def test_a_unit_without_an_encoder_takes_no_encoder_vars(self):
         # b's own encoder is called 'a', which isn't unit a's
         self.install(["a", "b"], variables={"mmu_a_encoder_resolution": 0.5})

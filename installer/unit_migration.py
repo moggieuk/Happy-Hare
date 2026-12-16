@@ -107,7 +107,8 @@ def _unquote(value):
     return value
 
 
-def read_kconfig(path):
+def read_kconfig(path, defaults=None):
+    """The saved values. 'defaults' (a set) collects the symbols saved as a default."""
     values = {}
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -115,6 +116,8 @@ def read_kconfig(path):
                 m = KCONFIG_LINE.match(line.rstrip("\n"))
                 if m:
                     values[m.group(1)[len("CONFIG_"):]] = _unquote(m.group(2))
+                    if m.group(3) and defaults is not None:
+                        defaults.add(m.group(1)[len("CONFIG_"):])
     except FileNotFoundError:
         pass
     return values
@@ -361,13 +364,13 @@ def _applied(kconfig, base):
     return {o: applied.get(o, o) for o in base}
 
 
-def _unit_values(kconfig, plan, applied, unit, baseline=True):
+def _unit_values(kconfig, plan, applied, unit, baseline=True, defaults=None):
     """The saved values of a baseline unit (or, with baseline=False, a current one)."""
     if plan.single:
-        return read_kconfig(kconfig)
+        return read_kconfig(kconfig, defaults)
     if baseline:
         have = applied.get(unit)
-        return read_kconfig(unit_file(kconfig, have) if have else removed_file(kconfig, unit))
+        return read_kconfig(unit_file(kconfig, have) if have else removed_file(kconfig, unit), defaults)
     origin = plan.origin.get(unit)
     return read_kconfig(unit_file(kconfig, (applied.get(origin) if origin else None) or unit))
 
@@ -389,6 +392,38 @@ def component_names(kconfig, plan, kind):
             names[old] = (old, new)
         else:
             names[old] = (name, name if new else None)
+    return names
+
+
+def per_gate_encoder_names(kconfig, plan):
+    """
+    (name before, name after) of every encoder of the baseline units that have one per gate,
+    None after for a removed unit. A name follows the rename as rewrite_kconfig makes it: when
+    it is, or starts with, the unit's name. A default name is always the unit's.
+    """
+    kind = shared_components.KINDS["encoder"]
+    applied = _applied(kconfig, plan.baseline)
+    names = []
+    for old, new in plan.target.items():
+        defaults = set()
+        values = _unit_values(kconfig, plan, applied, old, defaults=defaults)
+        if values.get(kind.has) != "y" or values.get(kind.shared) == "y" or values.get(kind.per_gate) != "y":
+            continue
+        # The explicit names already carry the new unit name once the file is rewritten
+        rewritten = new and new != old and values.get("UNIT_NAME") == new
+        have = new if rewritten else old
+        gates = values.get("PARAM_NUM_GATES") or ""
+        for gate in range(int(gates) if gates.isdigit() else 0):
+            sym = "PARAM_ENCODER_%d" % gate
+            name = values.get(sym)
+            if not name or sym in defaults:
+                tail = "_encoder%d" % gate
+            elif name == have or name.startswith(have + "_"):
+                tail = name[len(have):]
+            else:
+                names.append((name, name if new else None))
+                continue
+            names.append((old + tail, new + tail if new else None))
     return names
 
 
@@ -602,7 +637,8 @@ def prepare(kconfig, config_home, base, out=sys.stdout):
             "new_gates": new_gates,
             "warnings": manual_edit_warnings(plan, config_home, kconfig),
             "encoders": {before: after for before, after in
-                         component_names(kconfig, plan, shared_components.KINDS["encoder"]).values()
+                         list(component_names(kconfig, plan, shared_components.KINDS["encoder"]).values()) +
+                         per_gate_encoder_names(kconfig, plan)
                          if before != after},
         }
         if previous_install and all(previous_install.get(k) == state["install"].get(k)
