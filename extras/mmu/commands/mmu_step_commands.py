@@ -186,9 +186,11 @@ class MmuStepHomeExtruderCommand(BaseCommand):
     def _run(self, gcmd):
         mmu = self.mmu
 
+        mmu.step_entry_aligned = False
         try:
             with mmu.wrap_sync_gear_to_extruder():
                 mmu._home_to_extruder(mmu.mmu_unit().p.extruder_homing_max)
+            mmu.step_entry_aligned = mmu.mmu_unit().p.extruder_homing_endstop == SENSOR_EXTRUDER_ENTRY
         except MmuError as ee:
             mmu.handle_mmu_error(ee.with_message("_MMU_STEP_HOME_EXTRUDER: %s" % str(ee)))
 
@@ -215,9 +217,11 @@ class MmuStepLoadToolheadCommand(BaseCommand):
         mmu = self.mmu
 
         extruder_only = gcmd.get_int('EXTRUDER_ONLY', 0)
+        # Consume once, even on failure or an extruder-only load.
+        aligned, mmu.step_entry_aligned = mmu.step_entry_aligned, False
         try:
             with mmu.wrap_sync_gear_to_extruder():
-                mmu._load_extruder(extruder_only)
+                mmu._load_extruder(extruder_only, aligned_entry=aligned and not extruder_only)
         except MmuError as ee:
             mmu.handle_mmu_error(ee.with_message("_MMU_STEP_LOAD_TOOLHEAD: %s" % str(ee)))
 

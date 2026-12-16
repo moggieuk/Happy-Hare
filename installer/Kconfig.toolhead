@@ -146,6 +146,17 @@ menu "Toolhead sensors/settings"
       Distance (mm) from extruder "entry" sensor to extruder gears
     depends on MMU_HAS_SENSOR_EXTRUDER
 
+  config PARAM_TOOLHEAD_ENTRY_GAP
+    float "Remaining entry gap (mm)"
+    depends on MMU_HAS_SENSOR_EXTRUDER
+    default 0
+    range 0 100
+    help
+      Distance left between the filament tip and the gears after the
+      gear-only move. Set to zero if the move reaches the gears.
+      The alignment distance plus this gap should equal the measured
+      distance from the entry sensor to the gears.
+
   config PARAM_TOOLHEAD_RESIDUAL_FILAMENT
     float "Residual filament          "
     help

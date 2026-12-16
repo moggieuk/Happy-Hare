@@ -39,6 +39,16 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
             with self.subTest(config=expected):
                 self.assertIn(expected, self.machine)
 
+    def test_alignment_does_not_change_ooze_tuning(self):
+        for edits, gap, ooze in (({}, 2, 0), ({"PARAM_TOOLHEAD_ENTRY_TO_EXTRUDER": 23, "PARAM_TOOLHEAD_ENTRY_GAP": 1}, 1, 0),
+                                 ({"PARAM_TOOLHEAD_ENTRY_TO_EXTRUDER": 24}, 0, 0),
+                                 ({"CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH": True}, 0, 0),
+                                 ({"PARAM_TOOLHEAD_OOZE_REDUCTION": 1}, 2, 1)):
+            with self.subTest(edits=edits):
+                kc = _parse("alignment", dict(PLUS4_ON_BOX, **edits))
+                self.assertEqual(float(kc.get("PARAM_TOOLHEAD_OOZE_REDUCTION")), ooze)
+                self.assertEqual(float(kc.get("PARAM_TOOLHEAD_ENTRY_GAP") or 0), gap)
+
     def test_the_q_series_extruder_switch_is_not_rendered(self):
         self.assertIn("extruder_switch_pin         : \n", self.machine)
         self.assertNotIn("!THR:", self.machine)

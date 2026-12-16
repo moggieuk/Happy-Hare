@@ -14,12 +14,13 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
+from contextlib import ExitStack
 import logging
 import sys
 import unittest
 from unittest import mock
 
-from test.hh import profiles, session
+from test.hh import install, profiles, session
 
 logging.getLogger().setLevel(logging.CRITICAL)
 
@@ -28,10 +29,34 @@ FILAMENT_POS_LOADED = 10
 TIP_AT_GATE = -40.0
 
 
+class TestCalibration(unittest.TestCase):
+
+    def test_one_adc(self):
+        profile = profiles.get('qidi_plus4').derive('one_adc', syms={
+            'PIN_HALL_ADC2': '', 'PARAM_HALL_RAW_DIA1': 4000, 'PARAM_HALL_RAW_DIA2': 5000})
+        hh = session(profile)
+        self.addCleanup(hh.close)
+        hh.boot()
+        hall = hh.sensor('extruder')
+        self.assertIsNone(hall.sensor.mcu_adc2)
+        for present in (True, False):
+            hall._feed_hall(present)
+            self.assertEqual(hall.present, present)
+
+    def test_equal_raw_points_rejected(self):
+        install()
+        from extras.mmu.unit.mmu_toolhead_wrapper import MmuHallEndstop
+        config = mock.Mock(error=ValueError)
+        with self.assertRaisesRegex(ValueError, 'hall_raw_dia1.*hall_raw_dia2'):
+            MmuHallEndstop(config, 'extruder', 'PA2', 'PA3', 1.5, 14397, 2., 14397)
+
+
 class Plus4Case(unittest.TestCase):
 
+    profile = 'qidi_plus4'
+
     def setUp(self):
-        self.hh = session('qidi_plus4')
+        self.hh = session(self.profile)
         self.addCleanup(self.hh.close)
         self.hh.boot(calibrate=True)
         self.assertEqual(self.hh.errors, [])
@@ -93,7 +118,134 @@ class TestSharedHallSensor(unittest.TestCase):
                     self.assertIs(hh.mmu.sensor_manager.gate_sensors[gate]['extruder'], sensor)
 
 
+class TestToolheadFallback(Plus4Case):
+    profile = profiles.get('qidi_plus4').derive('plus4_optional_toolhead', syms={
+        'MMU_HAS_SENSOR_TOOLHEAD': True, 'PIN_TOOLHEAD_SENSOR': 'PG13'})
+
+    def test_forced_entry_home_counts_gap_once_in_bowden_travel(self):
+        self.unit.p.extruder_force_homing = True
+        with mock.patch.object(self.unit.calibrator, 'note_load_telemetry') as note:
+            self.load()
+        _, requested, travel, _ = note.call_args.args
+        self.assertAlmostEqual(travel, requested, delta=0.5)
+
+    def test_fragment_covering_toolhead_requires_entry_alignment(self):
+        self.unit.extruder_wrapper.set_filament_cut_fragment(10., position=66.)
+        load = self.mmu._load_extruder
+
+        def covered(*args, **kwargs):
+            self.hh.sensor('toolhead').set(True)
+            return load(*args, **kwargs)
+
+        with mock.patch.object(self.mmu, '_load_extruder', side_effect=covered), \
+             mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.load()
+        distances = {c.args[0]: c.args[1] for c in move.call_args_list if len(c.args) >= 2}
+        self.assertEqual(distances['Loading filament to nozzle'], 72 - 10)
+        self.assertEqual(distances['Aligning filament to extruder gear'], 22)
+
+    def test_calibration_keeps_the_alignment_clearance(self):
+        from extras.mmu.commands.mmu_calibration_commands import MmuCalibrateToolheadCommand
+        tw = self.unit.toolhead_wrapper.p
+        for mode in ('CLEAN', 'DIRTY'):
+            with self.subTest(mode=mode), ExitStack() as stack:
+                for name in ('_load_gate', '_load_bowden', '_home_to_extruder', '_unload_bowden', '_unload_gate'):
+                    stack.enter_context(mock.patch.object(self.mmu, name, return_value=0.))
+                probe = stack.enter_context(mock.patch.object(MmuCalibrateToolheadCommand, '_probe_toolhead',
+                                                             return_value=(72., 62., 24.)))
+                tw.toolhead_entry_to_extruder = 21.
+                self.hh.run_gcode('MMU_CALIBRATE_TOOLHEAD %s=1 SAVE=1' % mode)
+                probe.assert_called_once()
+                self.assertEqual(self.hh.errors, [])
+                self.assertEqual(tw.toolhead_entry_to_extruder, 22.)
+                self.assertEqual(self.mmu._entry_sensor_position(tw), 96.)
+                self.assertIn('toolhead_entry_to_extruder: 22.0', '\n'.join(self.hh.console))
+
+    def test_active_toolhead_uses_its_own_datum(self):
+        with mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.load()
+        feeds = [c.args[1] for c in move.call_args_list if c.args[0] == 'Loading filament to nozzle']
+        self.assertEqual(feeds, [62 - 2])
+
+    def test_disabled_toolhead_falls_back_to_entry_alignment(self):
+        self.hh.run_gcode('MMU_SENSORS SENSOR=toolhead ENABLE=0')
+        with mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.load()
+        distances = {c.args[0]: c.args[1] for c in move.call_args_list if len(c.args) >= 2}
+        self.assertEqual(distances['Aligning filament to extruder gear'], 22)
+        self.assertEqual(distances['Loading filament to nozzle'], 72)
+
+
 class TestLoad(Plus4Case):
+
+    def test_final_feed_covers_the_alignment_gap(self):
+        with mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.load()
+        distances = {call.args[0]: call.args[1] for call in move.call_args_list if len(call.args) >= 2}
+        self.assertEqual(distances['Aligning filament to extruder gear'], 22)
+        # 24 mm to the gears, 72 mm to the nozzle, less 2 mm of residual filament.
+        self.assertEqual(distances['Loading filament to nozzle'], 24 + 72 - 2 - 22)
+
+    def test_step_sequence_takes_up_the_gap(self):
+        # The harness stubs the macro. Run its four step commands directly.
+        self.hh.run_gcode('_MMU_STEP_LOAD_GATE')
+        self.hh.run_gcode('_MMU_STEP_LOAD_BOWDEN')
+        self.hh.run_gcode('_MMU_STEP_HOME_EXTRUDER')
+        with mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.hh.run_gcode('_MMU_STEP_LOAD_TOOLHEAD')
+        self.assertEqual(self.hh.errors, [])
+        feeds = [c.args[1] for c in move.call_args_list if c.args[0] == 'Loading filament to nozzle']
+        self.assertEqual(feeds, [72])
+
+    def test_gear_move_closes_gap_before_load_step(self):
+        self.hh.run_gcode('_MMU_STEP_LOAD_GATE')
+        self.hh.run_gcode('_MMU_STEP_LOAD_BOWDEN')
+        self.hh.run_gcode('_MMU_STEP_HOME_EXTRUDER')
+        self.hh.run_gcode('_MMU_STEP_MOVE MOVE=2 MOTOR=gear')
+        with mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.hh.run_gcode('_MMU_STEP_LOAD_TOOLHEAD')
+        self.assertEqual(self.hh.errors, [])
+        feeds = [c.args[1] for c in move.call_args_list if c.args[0] == 'Loading filament to nozzle']
+        self.assertEqual(feeds, [70])
+
+    def test_step_alignment_is_consumed_once_even_when_bypassed(self):
+        with mock.patch.object(self.mmu, '_home_to_extruder'), mock.patch.object(self.mmu, '_load_extruder') as load:
+            for endstop, only, expected in (('extruder', 0, True), ('extruder', 1, False), ('encoder', 0, False)):
+                with self.subTest(endstop=endstop, extruder_only=only):
+                    self.unit.p.extruder_homing_endstop = endstop
+                    self.hh.run_gcode('_MMU_STEP_HOME_EXTRUDER')
+                    self.hh.run_gcode('_MMU_STEP_LOAD_TOOLHEAD EXTRUDER_ONLY=%d' % only)
+                    load.assert_called_with(only, aligned_entry=expected)
+                    self.hh.run_gcode('_MMU_STEP_LOAD_TOOLHEAD')
+                    load.assert_called_with(0, aligned_entry=False)
+
+    def test_extruder_only_feed_starts_at_gears(self):
+        with mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.mmu._load_extruder(extruder_only=True)
+        feeds = [c.args[1] for c in move.call_args_list if c.args[0] == 'Loading filament to nozzle']
+        self.assertEqual(feeds, [72 - 2])
+
+    def test_collision_feed_starts_at_gears(self):
+        # The Plus4 fixture has no encoder. Stub the collision result at the gears.
+        self.unit.p.extruder_homing_endstop = 'encoder'
+        with mock.patch.object(self.mmu, '_home_to_extruder', return_value=0.) as home, \
+             mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.load()
+        home.assert_called_once()
+        feeds = [c.args[1] for c in move.call_args_list if c.args[0] == 'Loading filament to nozzle']
+        self.assertEqual(feeds, [72 - 2])
+
+    def test_explicit_ooze_tuning_still_applies_after_alignment(self):
+        self.unit.toolhead_wrapper.p.toolhead_ooze_reduction = 1.
+        with mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.load()
+        feeds = [c.args[1] for c in move.call_args_list if c.args[0] == 'Loading filament to nozzle']
+        self.assertEqual(feeds, [72 - 2 + 2 - 1])
+
+    def test_scan_stays_over_entry(self):
+        layout = profiles.get('qidi_plus4').filament_layout
+        for name in ('mmu_pre_gate', 'mmu_entry'):
+            self.assertLess(layout[name], layout['mmu_shared_exit'] - 480.)
 
     def test_load_homes_at_the_extruder_on_the_hall_sensor(self):
         self.assertFalse(self.hall.present)
@@ -117,6 +269,49 @@ class TestUnload(Plus4Case):
         super().setUp()
         self.load()
         self.moves.clear()
+
+    def test_hall_margin_respects_tuning_and_gate_speed(self):
+        self.unit.p.toolhead_unload_safety_margin = 10.
+        self.assertEqual(self.mmu._entry_homing_margin(self.unit), 10.)
+        self.unit.p.toolhead_unload_safety_margin = 0.
+        normal = self.mmu._entry_homing_margin(self.unit)
+        self.mmu.gate_speed_override[0] = 150
+        self.assertGreater(self.mmu._entry_homing_margin(self.unit), normal)
+
+    @mock.patch("extras.mmu.mmu_controller.MmuController.park_retracted_length", return_value=0.)
+    def test_delayed_hall_release_with_zero_margin(self, _retraction):
+        self.unit.p.toolhead_unload_safety_margin = 0.
+        self.mmu.p.toolhead_unload_test = 2
+        self.unit.toolhead_wrapper.p.toolhead_residual_filament = 0.
+        # Start with filament at the nozzle, with no residual or retraction.
+        self.fil.tip[0] = self.fil.layout["extruder"] + 24. + 72.
+        self.hall.sensor.report_time = 0.020
+        # Model the switch opening late by shifting its release point upstream.
+        self.fil.layout['extruder'] -= 0.25 + 3 * self.hall.sensor.report_time * self.unit.p.virtual_sensor_homing_speed
+        self.hh.run_gcode('MMU_UNLOAD SKIP_TIP=1')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_UNLOADED)
+
+    def test_zero_margin_reaches_measured_entry(self):
+        self.unit.p.toolhead_unload_safety_margin = 0.
+        self.hh.run_gcode('MMU_UNLOAD SKIP_TIP=1')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_UNLOADED)
+
+    def test_cut_check_reaches_measured_entry(self):
+        self.unit.p.toolhead_unload_safety_margin = 0.
+        with mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.hh.run_gcode('MMU_UNLOAD')
+        pulls = [c.args[1] for c in move.call_args_list if c.args[0] == 'Verifying cut off extruder sensor']
+        self.assertEqual(len(pulls), 1)
+        # Release must have time to cross the filter threshold after the tip clears.
+        self.assertGreaterEqual(-pulls[0], 4 + self.unit.p.virtual_sensor_homing_speed * 3 * self.hall.sensor.report_time)
+        self.assertEqual(self.hh.errors, [])
+
+    def test_cut_parks_at_blade(self):
+        self.hh.run_gcode('MMU_UNLOAD')
+        macro = self.hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP')
+        self.assertEqual(macro.variables['output_park_pos'], 92.)
 
     def test_hall_sensor_reads_clear_after_unload(self):
         self.hh.run_gcode('MMU_UNLOAD')

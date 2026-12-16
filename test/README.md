@@ -902,7 +902,7 @@ The test files, grouped by what they're about:
 | `test_mmu_adc_compat.py` | 14 | the Klipper-version ADC compatibility shim |
 | `test_mmu_buttons_compat.py` | 1 | switch sensors on Klipper without `register_debounce_button` |
 | `test_mmu_hall_endstop.py` | 6 | the hall-effect `[mmu_toolhead]` endstop booting on ADC pins and following their readings |
-| `test_mmu_qidi_plus4.py` | 14 | the QIDI Box on a Plus4 toolhead: load homing on the hall sensor, one shared Hall sensor across two MMU units, unload parking, the cut before the extruder and its check against the measured hall sensor position, two load/cut/unload cycles on every gate, `MMU_MOTORS_OFF` then homing (#1532), the double-press cut |
+| `test_mmu_qidi_plus4.py` | 19 | the QIDI Box on a Plus4 toolhead: load homing on the hall sensor, one shared Hall sensor across two MMU units, unload parking, the cut before the extruder and its check against the measured hall sensor position, two load/cut/unload cycles on every gate, `MMU_MOTORS_OFF` then homing (#1532), the double-press cut |
 | **Filament handling** | | |
 | `test_mmu_motion.py` | 56 | loading, parking, preloading filament |
 | `test_mmu_toolchange.py` | 30 | `MMU_CHANGE_TOOL`, load and unload end to end |
@@ -1036,7 +1036,7 @@ filament remains visible.
 **Hall filament width sensors.** QIDI printers read filament at the extruder with an
 analog hall-effect sensor on two ADC pins, which Happy Hare turns into an extruder or toolhead
 endstop (`MmuHallEndstop`). The model drives it like any other sensor at its position, but by
-feeding *both* pins: the readings a 1.75mm filament (or no filament) would give, worked out
+feeding the configured ADC pins: the readings a 1.75mm filament (or no filament) would give, worked out
 from the sensor's own `hall_cal_dia*`/`hall_raw_dia*` calibration. The sensor smooths its
 diameter over successive readings, so the harness keeps feeding until the state flips, as a
 real one does over a few report intervals. `qidi_plus4` is the profile that has one.

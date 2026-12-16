@@ -199,7 +199,7 @@ class MmuStatusCommand(BaseCommand):
                 if self.calibrated_bowden_length > 0:
                     if mmu._must_home_to_extruder():
                         if mmu_unit.p.extruder_homing_endstop == SENSOR_EXTRUDER_ENTRY:
-                            move = self._f_calc("calibrated_bowden_length - bowden_load_homing_buffer - toolhead_entry_to_extruder")
+                            move = self._f_calc("calibrated_bowden_length - bowden_load_homing_buffer - toolhead_entry_to_extruder - toolhead_entry_gap")
                         else:
                             move = self._f_calc("calibrated_bowden_length - bowden_load_homing_buffer")
                         lines.append(f"\n- Bowden is loaded with a fast{correction} {move} move ")
@@ -268,9 +268,12 @@ class MmuStatusCommand(BaseCommand):
                 )
 
             else:
+                feed = 'toolhead_extruder_to_nozzle - toolhead_residual_filament - toolhead_ooze_reduction - toolchange_retract - filament_cut_fragment'
+                if mmu_unit.p.extruder_homing_endstop == SENSOR_EXTRUDER_ENTRY and mmu_unit.toolhead_wrapper.p.toolhead_entry_gap:
+                    feed += ' + toolhead_entry_gap'
                 lines.append(
                     "\n- Extruder (synced) loads by moving "
-                    f"{self._f_calc('toolhead_extruder_to_nozzle - toolhead_residual_filament - toolhead_ooze_reduction - toolchange_retract - filament_cut_fragment')} "
+                    f"{self._f_calc(feed)} "
                     "to the nozzle"
                 )
 
@@ -392,7 +395,7 @@ class MmuStatusCommand(BaseCommand):
             elif mmu.sensor_manager.has_sensor(SENSOR_EXTRUDER_ENTRY):
                 lines.append(
                     "\n- Extruder (synced) unloads by reverse homing a maximum of "
-                    f"{self._f_calc('toolhead_entry_to_extruder + toolhead_extruder_to_nozzle - toolhead_residual_filament - toolhead_ooze_reduction - toolchange_retract + toolhead_unload_safety_margin')} "
+                    f"{self._f_calc('toolhead_entry_to_extruder + toolhead_entry_gap + toolhead_extruder_to_nozzle - toolhead_residual_filament - toolhead_ooze_reduction - toolchange_retract + toolhead_unload_safety_margin')} "
                     "to EXTRUDER sensor"
                 )
             elif mmu.sensor_manager.has_sensor(SENSOR_TOOLHEAD):

@@ -40,6 +40,7 @@ class MmuToolheadParameters(TunableParametersBase):
         # Configuration for extruder dimensions
         ParamSpec('toolhead_extruder_to_nozzle', 'float',  0.0, section="TOOLHEAD", limits=dict(minval=5.0)),
         ParamSpec('toolhead_sensor_to_nozzle',   'float',  0.0, section="TOOLHEAD", limits=dict(minval=1.0), guard=_guard_has_sensor(SENSOR_TOOLHEAD)),
+        ParamSpec('toolhead_entry_gap',          'float',  0.0, section="TOOLHEAD", limits=dict(minval=0.0), guard=_guard_has_sensor(SENSOR_EXTRUDER_ENTRY)),
         ParamSpec('toolhead_entry_to_extruder',  'float',  0.0, section="TOOLHEAD", limits=dict(minval=0.0), guard=_guard_has_sensor(SENSOR_EXTRUDER_ENTRY)),
         ParamSpec('toolhead_residual_filament',  'float',  0.0, section="TOOLHEAD", limits=dict(minval=0.0,  maxval=50.0)),
         ParamSpec('toolhead_ooze_reduction',     'float',  0.0, section="TOOLHEAD", limits=dict(minval=-5.0, maxval=20.0)),
@@ -180,6 +181,9 @@ class MmuHallEndstop(MmuVirtualEndstopSensor):
         register=True
     ):
 
+        if raw_dia1 == raw_dia2:
+            raise config.error("Set hall_raw_dia1 and hall_raw_dia2 to distinct calibration readings")
+
         super().__init__(config, name, None,
             event_delay=0.5,
             events=events,
@@ -238,6 +242,13 @@ class MmuHallEndstop(MmuVirtualEndstopSensor):
             )
 
         logging.info("MMU: Created [mmu_hall_endstop %s]" % name)
+
+
+    def release_margin(self, speed):
+        # Allow half a millimetre of position error, one ADC sample window
+        # and six reports. The 2/3 filter retains <9% of the old reading
+        # after six updates, even with only one ADC.
+        return 0.5 + speed * (self.sample_time * self.sample_count + 6 * self.report_time)
 
 
     def _calc_diameter(self):

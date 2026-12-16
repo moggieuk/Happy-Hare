@@ -166,6 +166,7 @@ class MmuController(MmuFilamentMovement):
         self.flowguard_trip_reason = None # Detail of the FlowGuard trip that raised the pending clog/tangle
 
         self.unit_selected = None       # Must not stay None, set when initial gate is set or in _load_persisted_state()
+        self.step_entry_aligned = False
         self.tool_selected = self.gate_selected = TOOL_GATE_UNKNOWN
         self.last_preloaded_gate = TOOL_GATE_UNKNOWN # Gate MMU_PRELOAD most recently completed successfully
         self._last_tool = self._next_tool       = TOOL_GATE_UNKNOWN
@@ -3309,6 +3310,7 @@ class MmuController(MmuFilamentMovement):
     def set_filament_pos_state(self, state, silent=False, source=None, homing_overshoot_mm=None):
         if state in (FILAMENT_POS_UNLOADED, FILAMENT_POS_UNKNOWN):
             self.td1.release()
+        self.step_entry_aligned = False
         previous = self.filament_pos
         changed = previous != state
         if changed:
@@ -4059,6 +4061,7 @@ class MmuController(MmuFilamentMovement):
             self.drive(prev_gate).sync_mode(DRIVE_UNSYNCED)
             self.disable_idle_gear_stepper(prev_gate) # Type-B: disable lane we are leaving
         self.td1.release()
+        self.step_entry_aligned = False
         self.gate_selected = gate
         if gate >= 0 and (prev_gate < 0 or self.drive(gate) is not self.drive(prev_gate)):
             self.drive(gate).reset_extruder_anchor() # The extruder has not been moving this gate's filament
