@@ -23,7 +23,7 @@ if MULTI_UNIT_ENTRY_POINT || !MULTI_UNIT
       $(pin_help)
 
   config PIN_EXTRUDER_SENSOR
-    prompt "Extruder sensor pin   " if MMU_HAS_SENSOR_EXTRUDER
+    prompt "Extruder sensor pin   " if MMU_HAS_SENSOR_EXTRUDER && CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH
     validator "$(pin_validator)"
     help
       $(pin_help)

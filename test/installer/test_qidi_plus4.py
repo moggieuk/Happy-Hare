@@ -8,6 +8,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import kconfiglib
+
 from test.hh import cfg, profiles
 
 
@@ -84,6 +86,20 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
                                                     "CHOICE_EXTRUDER_SENSOR_TYPE_HALL": True})
         self.assertTrue(kconfig.is_enabled("SW9"))
         self.assertTrue(kconfig.is_enabled("SHOW_SHARED_WARNINGS"))
+
+    def test_switch_pin_visibility_follows_sensor_type_in_every_menu(self):
+        # Both Toolhead settings and the shared Pins menu must hide the
+        # unused switch pin in Hall mode, and expose it in switch mode.
+        for hall in (True, False):
+            with self.subTest(hall=hall):
+                syms = dict(PLUS4_ON_BOX)
+                if not hall:
+                    syms['CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH'] = True
+                kc = _parse('sensor_pin_menu', syms)
+                visible = {node.filename for node in kc.syms['PIN_EXTRUDER_SENSOR'].nodes
+                           if node.prompt and kconfiglib.expr_value(node.prompt[1])}
+                self.assertEqual(visible, set() if hall else
+                                 {'Kconfig.toolhead', 'Kconfig.shared_pins'})
 
     def test_disabling_entry_sensor_hides_both_sensor_types(self):
         # QIDI Box requires an entry sensor; use a unit where it is optional.
