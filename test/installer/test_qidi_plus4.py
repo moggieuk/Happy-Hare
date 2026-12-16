@@ -145,6 +145,30 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
         self.assertTrue(kconfig.is_enabled("SW9"))
         self.assertTrue(kconfig.is_enabled("SHOW_SHARED_WARNINGS"))
 
+    def test_custom_switch_pin_survives_hall_save(self):
+        pin = "Toolhead:PA1"
+        template = "config/base/mmu.cfg"
+        with cfg._env(cfg._SINGLE_UNIT_ENV), tempfile.NamedTemporaryFile() as saved:
+            kc = cfg._kconfig("custom_switch", dict(PLUS4_ON_BOX,
+                CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH=True, PIN_EXTRUDER_SENSOR=pin))
+            kc.syms["CHOICE_EXTRUDER_SENSOR_TYPE_HALL"].set_value(2)
+            self.assertFalse(kc.syms["PIN_EXTRUDER_SENSOR"].visibility)
+            kc.write_config(saved.name)
+            kc = cfg._new_kconfig("hall_reload")
+            kc.load_config(saved.name, filter_defaults=True)
+            extra = {"PARAM_TOTAL_NUM_GATES": kc.getint("PARAM_NUM_GATES")}
+            hall = cfg._render_templates([template], kc, extra)[template]
+            self.assertRegex(hall, r"(?m)^hall_sensor_endstop +: extruder")
+            self.assertNotIn(pin, hall)
+            kc.syms["CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH"].set_value(2)
+            self.assertEqual(kc.get("PIN_EXTRUDER_SENSOR"), pin)
+            kc.write_config(saved.name)
+            kc = cfg._new_kconfig("switch_reload")
+            kc.load_config(saved.name, filter_defaults=False)
+            switch = cfg._render_templates([template], kc, extra)[template]
+            self.assertIn("extruder_switch_pin         : " + pin, switch)
+            self.assertNotRegex(switch, r"(?m)^hall_")
+
     def test_switch_pin_visibility_follows_sensor_type_in_every_menu(self):
         # Both Toolhead settings and the shared Pins menu must hide the
         # unused switch pin in Hall mode, and expose it in switch mode.
