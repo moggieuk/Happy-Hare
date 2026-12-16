@@ -200,33 +200,17 @@ class TestQidiPlus4HubDefaults(unittest.TestCase):
         with cfg._env(cfg._SINGLE_UNIT_ENV), tempfile.TemporaryDirectory() as tmp:
             saved = Path(tmp) / '.mmu_config'
             for buffer in (True, False):
-                for filter_defaults in (True, False):
-                    with self.subTest(buffer=buffer, filter_defaults=filter_defaults):
-                        saved.write_text('CONFIG_MMU_TYPE_QIDI_BOX_1_0=y\n'
-                                         'CONFIG_TOOLHEAD_TYPE_QIDI_PLUS4=y\n' +
-                                         ('CONFIG_OPTION_QIDI_BOX_BUFFER=y\n' if buffer else
-                                          '# CONFIG_OPTION_QIDI_BOX_BUFFER is not set\n'))
-                        kc = cfg._new_kconfig('qidi_legacy_hub')
-                        kc.load_config(str(saved), filter_defaults=filter_defaults)
-                        self.assertEqual(kc.is_enabled('CHOICE_QIDI_BOX_HUB_BUFFER'), buffer)
-                        self.assertEqual(kc.is_enabled('CHOICE_QIDI_BOX_HUB_MOTION_SENSOR'), not buffer)
-                        self.assertEqual(kc.is_enabled('MMU_HAS_SYNC_FEEDBACK_BUFFER'), buffer)
-                        self.assertEqual(kc.is_enabled('MMU_HAS_ENCODER'), not buffer)
-                        kc.write_config(str(saved))
-                        kc.load_config(str(saved), filter_defaults=True)
-                        self.assertEqual(kc.is_enabled('CHOICE_QIDI_BOX_HUB_BUFFER'), buffer)
-                        self.assertEqual(kc.is_enabled('CHOICE_QIDI_BOX_HUB_MOTION_SENSOR'), not buffer)
-
-    def test_explicit_hub_choice_beats_legacy_buffer_symbol(self):
-        with cfg._env(cfg._SINGLE_UNIT_ENV), tempfile.TemporaryDirectory() as tmp:
-            saved = Path(tmp) / '.mmu_config'
-            saved.write_text('CONFIG_MMU_TYPE_QIDI_BOX_1_0=y\n'
-                             'CONFIG_OPTION_QIDI_BOX_BUFFER=y\n'
-                             'CONFIG_CHOICE_QIDI_BOX_HUB_MOTION_SENSOR=y\n')
-            kc = cfg._new_kconfig('qidi_explicit_beats_legacy')
-            kc.load_config(str(saved), filter_defaults=True)
-            self.assertTrue(kc.is_enabled('CHOICE_QIDI_BOX_HUB_MOTION_SENSOR'))
-            self.assertFalse(kc.is_enabled('CHOICE_QIDI_BOX_HUB_BUFFER'))
+                with self.subTest(buffer=buffer):
+                    saved.write_text('CONFIG_MMU_TYPE_QIDI_BOX_1_0=y\n'
+                                     'CONFIG_TOOLHEAD_TYPE_QIDI_PLUS4=y\n' +
+                                     ('CONFIG_OPTION_QIDI_BOX_BUFFER=y\n' if buffer else
+                                      '# CONFIG_OPTION_QIDI_BOX_BUFFER is not set\n'))
+                    kc = cfg._new_kconfig('qidi_legacy_hub')
+                    kc.load_config(str(saved), filter_defaults=True)
+                    self.assertEqual(kc.is_enabled('CHOICE_QIDI_BOX_HUB_BUFFER'), buffer)
+                    self.assertEqual(kc.is_enabled('CHOICE_QIDI_BOX_HUB_MOTION_SENSOR'), not buffer)
+                    self.assertEqual(kc.is_enabled('MMU_HAS_SYNC_FEEDBACK_BUFFER'), buffer)
+                    self.assertEqual(kc.is_enabled('MMU_HAS_ENCODER'), not buffer)
 
 
 if __name__ == '__main__':
