@@ -125,6 +125,28 @@ class TestLoad(Plus4Case):
         # 24 mm to the gears, 72 mm to the nozzle, less 2 mm of residual filament.
         self.assertEqual(distances['Loading filament to nozzle'], 24 + 72 - 2 - 22)
 
+    def test_step_sequence_takes_up_the_gap(self):
+        # The harness stubs the macro. Run its four step commands directly.
+        self.hh.run_gcode('_MMU_STEP_LOAD_GATE')
+        self.hh.run_gcode('_MMU_STEP_LOAD_BOWDEN')
+        self.hh.run_gcode('_MMU_STEP_HOME_EXTRUDER')
+        with mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.hh.run_gcode('_MMU_STEP_LOAD_TOOLHEAD')
+        self.assertEqual(self.hh.errors, [])
+        feeds = [c.args[1] for c in move.call_args_list if c.args[0] == 'Loading filament to nozzle']
+        self.assertEqual(feeds, [72])
+
+    def test_step_alignment_is_consumed_once_even_when_bypassed(self):
+        with mock.patch.object(self.mmu, '_home_to_extruder'), mock.patch.object(self.mmu, '_load_extruder') as load:
+            for endstop, only, expected in (('extruder', 0, True), ('extruder', 1, False), ('encoder', 0, False)):
+                with self.subTest(endstop=endstop, extruder_only=only):
+                    self.unit.p.extruder_homing_endstop = endstop
+                    self.hh.run_gcode('_MMU_STEP_HOME_EXTRUDER')
+                    self.hh.run_gcode('_MMU_STEP_LOAD_TOOLHEAD EXTRUDER_ONLY=%d' % only)
+                    load.assert_called_with(only, aligned_entry=expected)
+                    self.hh.run_gcode('_MMU_STEP_LOAD_TOOLHEAD')
+                    load.assert_called_with(0, aligned_entry=False)
+
     def test_extruder_only_feed_starts_at_gears(self):
         with mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
             self.mmu._load_extruder(extruder_only=True)

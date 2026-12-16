@@ -2618,6 +2618,7 @@ class MmuFilamentMovement:
         self.set_filament_direction(DIRECTION_LOAD)
         self.initialize_filament_position(dwell=None) # Reset measurement to 0
         self._reset_step_unload_handoff()
+        self.step_entry_aligned = False
         td1_token = None
         td1_mgr = self.mmu_unit().td1_manager if self.gate_selected >= 0 else None
         if td1_mgr is not None and not extruder_only and full and not skip_extruder:
@@ -2824,6 +2825,7 @@ class MmuFilamentMovement:
             raise ee.with_message("Load sequence failed because:\n%s" % (str(ee))) from ee
 
         finally:
+            self.step_entry_aligned = False
             if td1_mgr is not None:
                 td1_mgr.end_load(td1_token, td1_success)
             self._track_gate_statistics('loads', self.gate_selected)
