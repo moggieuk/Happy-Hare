@@ -3,12 +3,71 @@
 # Regression tests for Happy Hare's custom menuconfig cursor behavior.
 
 import re
+import os
+import shutil
+import subprocess
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import menuconfig
 from kconfiglib import COMMENT
+
+
+class TestBackgroundTerminfo(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('infocmp') and shutil.which('tic'),
+                         'terminfo compiler tools unavailable')
+    def test_real_terminfo_without_terminal_identity(self):
+        # Use a fresh process: curses caches terminfo after its first setup.
+        env = dict(os.environ, TERM='xterm-256color',
+                   PYTHONPATH=os.path.dirname(menuconfig.__file__))
+        env.pop('TERM_PROGRAM', None)
+        result = subprocess.run([sys.executable, '-c', '''
+import curses
+import menuconfig
+with menuconfig._explicit_backgrounds():
+    curses.setupterm()
+    assert curses.tigetflag('bce') == 0
+    assert curses.tigetnum('colors') == 256
+'''], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                universal_newlines=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_override_without_terminal_identity_and_restore_on_error(self):
+        source = 'xterm-test|test terminal,\n\tam, bce, colors#256,\n\tclear=\\E[H\\E[2J,\n'
+        with patch.dict(os.environ, {'TERM': 'xterm-test', 'TERMINFO': '/original'}), \
+                patch('subprocess.run') as run:
+            os.environ.pop('TERM_PROGRAM', None)
+            run.return_value.stdout = source
+            with self.assertRaisesRegex(RuntimeError, 'render failed'):
+                with menuconfig._explicit_backgrounds():
+                    directory = os.environ['TERMINFO']
+                    self.assertTrue(os.path.isdir(directory))
+                    with open(run.call_args.args[0][-1]) as source_file:
+                        compiled = source_file.read()
+                    self.assertNotIn('bce,', compiled)
+                    self.assertIn('colors#256,', compiled)
+                    self.assertIn('clear=\\E[H\\E[2J,', compiled)
+                    self.assertEqual(os.environ['TERM'], 'xterm-test')
+                    raise RuntimeError('render failed')
+            self.assertEqual(os.environ['TERMINFO'], '/original')
+            self.assertFalse(os.path.exists(directory))
+
+    def test_missing_tools_leave_environment_unchanged(self):
+        with patch.dict(os.environ, {}, clear=True), \
+                patch('subprocess.run', side_effect=FileNotFoundError), \
+                patch('sys.stderr') as stderr:
+            with menuconfig._explicit_backgrounds():
+                self.assertNotIn('TERMINFO', os.environ)
+            self.assertTrue(stderr.write.called)
+
+    def test_terminal_without_bce_needs_no_override(self):
+        with patch.dict(os.environ, {}, clear=True), patch('subprocess.run') as run:
+            run.return_value.stdout = 'screen|test,\n\tam, colors#256,\n'
+            with menuconfig._explicit_backgrounds():
+                self.assertNotIn('TERMINFO', os.environ)
+            self.assertEqual(run.call_count, 1)
 
 
 def option():
