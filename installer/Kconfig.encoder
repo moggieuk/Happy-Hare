@@ -31,6 +31,7 @@
 #   PIN_ENCODER_<gate> / PIN_ENCODER_ANALOG_<gate>
 #   PARAM_ENCODER_ANALOG_HIGH_<gate> / PARAM_ENCODER_ANALOG_LOW_<gate>
 #   PARAM_ENCODER_RESOLUTION_<gate>
+#   PARAM_GATE_POST_ENCODER_CLEARANCE (for the unit)
 #
 # Can be disabled and forced off with:
 #   select UNSELECT_MMU_HAS_ENCODER
@@ -344,6 +345,17 @@ if MMU_HAS_ENCODER
         endif
       @endrepeat@
     endif
+
+    config PARAM_GATE_POST_ENCODER_CLEARANCE
+      float
+      prompt "$(pad,36,Clear path past each encoder)" if !MMU_SHARED_ENCODER && MMU_HAS_PER_GATE_ENCODERS
+      default 0
+      help
+        The length (mm) of a gate's own path past its encoder, before the gates
+        merge. While one gate is loaded, another can be preloaded or NFC scanned
+        to its encoder only if this covers how far homing and a scan can push
+        the filament. 0 or less means not known, so those are refused while a
+        gate is loaded.
 
     config PARAM_GATE_ENDSTOP_TO_ENCODER
       float "$(pad,36,Gate endstop to encoder distance)"

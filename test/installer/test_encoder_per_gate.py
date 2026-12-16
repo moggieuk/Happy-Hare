@@ -76,6 +76,20 @@ class TestRender(unittest.TestCase):
         self.assertNotIn("analog_pin", parser["mmu_encoder %s" % NAMES[2]])
 
 
+class TestClearance(unittest.TestCase):
+
+    def parameters(self, label, syms):
+        return cfg.render(profiles.get("boxturtle_test").derive(label, syms=syms))[
+            "config/base/mmu_parameters.cfg"]
+
+    def test_the_clearance_is_rendered_only_with_per_gate_encoders(self):
+        per_gate = self.parameters("encoder_clearance", dict(PER_GATE, PARAM_GATE_POST_ENCODER_CLEARANCE=250))
+        self.assertRegex(per_gate, r"(?m)^gate_post_encoder_clearance\s*: 250\b")
+        single = self.parameters("encoder_no_clearance",
+                                 {"MMU_HAS_ENCODER": True, "PIN_ENCODER": "unit0:PA6"})
+        self.assertNotIn("gate_post_encoder_clearance", single)
+
+
 class TestRefresh(_HardwareRefresh):
 
     def test_a_refresh_keeps_the_list_and_every_section(self):
