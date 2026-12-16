@@ -34,13 +34,64 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
         for expected in (
             "hall_sensor_endstop         : extruder",
             "hall_adc1                   : PA2",
+            "hall_cal_dia1               : 1.5",
+            "hall_cal_dia2               : 2.0",
+            "hall_raw_dia1               : 14397",
+            "hall_raw_dia2               : 15058",
             "hall_adc2                   : PA3",
         ):
             with self.subTest(config=expected):
                 self.assertIn(expected, self.machine)
 
+    def test_hidden_hall_settings_survive_save(self):
+        edits = dict(PIN_HALL_ADC1="Toolhead:PA2", PIN_HALL_ADC2="Toolhead:PA3",
+                     PARAM_HALL_CAL_DIA1="1.4", PARAM_HALL_CAL_DIA2="2.1",
+                     PARAM_HALL_RAW_DIA1="12000", PARAM_HALL_RAW_DIA2="13000")
+        with cfg._env(cfg._SINGLE_UNIT_ENV), tempfile.NamedTemporaryFile() as saved:
+            kc = cfg._kconfig("hall_saved", dict(PLUS4_ON_BOX, **edits))
+            kc.syms["CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH"].set_value(2)
+            kc.write_config(saved.name)
+            kc.load_config(saved.name, filter_defaults=True)
+            kc.syms["CHOICE_EXTRUDER_SENSOR_TYPE_HALL"].set_value(2)
+            self.assertEqual({key: kc.get(key) for key in edits}, edits)
+
+    def test_disabled_entry_retains_sensor_choice(self):
+        for plus4, choice in ((True, "SWITCH"), (False, "HALL")):
+            with self.subTest(choice=choice), cfg._env(cfg._SINGLE_UNIT_ENV), tempfile.NamedTemporaryFile() as saved:
+                syms = dict(MMU_TYPE_BOX_TURTLE_1_0=True, MMU_HAS_SENSOR_EXTRUDER=True)
+                if plus4:
+                    syms["TOOLHEAD_TYPE_QIDI_PLUS4"] = True
+                kc = cfg._kconfig("entry_choice", syms)
+                selected = "CHOICE_EXTRUDER_SENSOR_TYPE_" + choice
+                kc.syms["CHOICE_EXTRUDER_SENSOR_TYPE_HALL"].set_value(2)
+                kc.syms[selected].set_value(2)
+                if choice == "SWITCH":
+                    kc.syms["PIN_EXTRUDER_SENSOR"].set_value("Toolhead:PA1")
+                kc.syms["MMU_HAS_SENSOR_EXTRUDER"].set_value(0)
+                kc.write_config(saved.name)
+                kc = cfg._new_kconfig("entry_reload")
+                kc.load_config(saved.name, filter_defaults=True)
+                self.assertFalse(kc.is_enabled("MMU_HAS_SENSOR_EXTRUDER"))
+                # The installer keeps raw user values even when hidden. Check
+                # the generated config as well as the visible Kconfig selection.
+                template = "config/base/mmu.cfg"
+                extra = {"PARAM_TOTAL_NUM_GATES": kc.getint("PARAM_NUM_GATES")}
+                rendered = cfg._render_templates([template], kc, extra)
+                self.assertNotRegex(rendered[template], r"(?m)^(hall_|extruder_switch_pin)")
+                kc.syms["MMU_HAS_SENSOR_EXTRUDER"].set_value(2)
+                self.assertIs(kc.named_choices["CHOICE_EXTRUDER_SENSOR_TYPE"].selection, kc.syms[selected])
+                if choice == "SWITCH":
+                    self.assertEqual(kc.get("PIN_EXTRUDER_SENSOR"), "Toolhead:PA1")
+
+    def test_hall_prompts_grouped_under_entry(self):
+        for name in ("PIN_HALL_ADC1", "PIN_HALL_ADC2", "PARAM_HALL_CAL_DIA1", "PARAM_HALL_CAL_DIA2",
+                     "PARAM_HALL_RAW_DIA1", "PARAM_HALL_RAW_DIA2"):
+            with self.subTest(name=name):
+                node = next(node for node in self.kconfig.syms[name].nodes if node.prompt)
+                self.assertIs(node.parent.item, self.kconfig.syms["MMU_HAS_SENSOR_EXTRUDER"])
+
     def test_the_q_series_extruder_switch_is_not_rendered(self):
-        self.assertIn("extruder_switch_pin         : \n", self.machine)
+        self.assertNotRegex(self.machine, r"(?m)^extruder_switch_pin\s*:")
         self.assertNotIn("!THR:", self.machine)
 
     def test_implies_a_cutter_before_the_extruder(self):
@@ -87,6 +138,30 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
         self.assertTrue(kconfig.is_enabled("SW9"))
         self.assertTrue(kconfig.is_enabled("SHOW_SHARED_WARNINGS"))
 
+    def test_custom_switch_pin_survives_hall_save(self):
+        pin = "Toolhead:PA1"
+        template = "config/base/mmu.cfg"
+        with cfg._env(cfg._SINGLE_UNIT_ENV), tempfile.NamedTemporaryFile() as saved:
+            kc = cfg._kconfig("custom_switch", dict(PLUS4_ON_BOX,
+                CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH=True, PIN_EXTRUDER_SENSOR=pin))
+            kc.syms["CHOICE_EXTRUDER_SENSOR_TYPE_HALL"].set_value(2)
+            self.assertFalse(kc.syms["PIN_EXTRUDER_SENSOR"].visibility)
+            kc.write_config(saved.name)
+            kc = cfg._new_kconfig("hall_reload")
+            kc.load_config(saved.name, filter_defaults=True)
+            extra = {"PARAM_TOTAL_NUM_GATES": kc.getint("PARAM_NUM_GATES")}
+            hall = cfg._render_templates([template], kc, extra)[template]
+            self.assertRegex(hall, r"(?m)^hall_sensor_endstop +: extruder")
+            self.assertNotIn(pin, hall)
+            kc.syms["CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH"].set_value(2)
+            self.assertEqual(kc.get("PIN_EXTRUDER_SENSOR"), pin)
+            kc.write_config(saved.name)
+            kc = cfg._new_kconfig("switch_reload")
+            kc.load_config(saved.name, filter_defaults=False)
+            switch = cfg._render_templates([template], kc, extra)[template]
+            self.assertIn("extruder_switch_pin         : " + pin, switch)
+            self.assertNotRegex(switch, r"(?m)^hall_")
+
     def test_switch_pin_visibility_follows_sensor_type_in_every_menu(self):
         # Both Toolhead settings and the shared Pins menu must hide the
         # unused switch pin in Hall mode, and expose it in switch mode.
@@ -111,7 +186,8 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
             self.assertEqual(kconfig.syms[name].visibility, 0)
         rendered = cfg.assemble(cfg.render(profiles.Profile('plus4_no_entry_sensor',
             syms=syms)))
-        self.assertFalse(rendered.has_option('mmu_toolhead default', 'hall_sensor_endstop'))
+        for option in ('hall_sensor_endstop', 'hall_adc1', 'hall_adc2', 'toolhead_entry_gap'):
+            self.assertFalse(rendered.has_option('mmu_toolhead default', option))
 
     def test_switch_is_the_default_for_other_toolheads(self):
         kconfig = _parse('generic_entry_switch', {

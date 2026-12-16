@@ -7720,6 +7720,9 @@ def _kept_config_string(sym):
 
     prefix = sym.kconfig.config_prefix
     val = sym.user_value
+    # Earlier selections can still have user_value=y after a choice changes.
+    if sym.choice and sym.choice.user_selection is not None and sym.orig_type is BOOL:
+        val = 2 if sym.choice.user_selection is sym else 0
     if sym.orig_type is BOOLINT:
         return "{}{}={}\n".format(prefix, sym.name, "1" if val else "0")
 

@@ -781,6 +781,35 @@ class TestCli(_Install):
         self.assertFalse(os.path.exists(self.report))
 
 
+class TestHallRefresh(_Install):
+    SYMS = {"MMU_HAS_SENSOR_EXTRUDER": True, "PIN_EXTRUDER_SENSOR": "PA1"}
+
+    def test_switch_to_hall_without_baseline(self):
+        self.edit("mmu.cfg", "extruder_switch_pin", "OldMCU:PA3")
+        with cfg._env(self.env):
+            kc = cfg._kconfig("switch_to_hall", dict(self.SYMS, MMU_TYPE_BOX_TURTLE_1_0=True,
+                                                      TOOLHEAD_TYPE_QIDI_PLUS4=True))
+            kc.write_config(self.kconfig)
+        result = self.build_file("config/base/mmu.cfg", "mmu.cfg", "refresh")
+        self.assertEqual(result.get("mmu_toolhead default", "hall_sensor_endstop"), "extruder")
+        self.assertFalse(result.has_option("mmu_toolhead default", "extruder_switch_pin"))
+
+    def test_hall_to_switch_without_baseline(self):
+        path = self.path("mmu.cfg")
+        with open(path) as f:
+            text = f.read()
+        with open(path, "w") as f:
+            hall = "extruder_switch_pin:\nhall_sensor_endstop: extruder\nhall_adc1: PA2\nhall_adc2: PA3"
+            f.write(re.sub(r"(?m)^extruder_switch_pin.*$", hall, text))
+        result = self.build_file("config/base/mmu.cfg", "mmu.cfg", "refresh")
+        self.assertEqual(result.get("mmu_toolhead default", "extruder_switch_pin"), "PA1")
+        self.assertFalse(result.has_option("mmu_toolhead default", "hall_sensor_endstop"))
+
+    def test_switch_pin_import(self):
+        self.edit("mmu.cfg", "extruder_switch_pin", "PA3")
+        self.assertEqual(self.by_symbol(self.analyse())["PIN_EXTRUDER_SENSOR"].kconfig_value, "PA3")
+
+
 class _Pipeline(object):
     """
     install.sh's interactive Refresh, step by step: report (saving baselines), optionally

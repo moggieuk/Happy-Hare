@@ -1,6 +1,19 @@
 import re
 import logging
 
+def remove_legacy_hall_placeholder(cfg):
+    """Older Hall templates emitted an empty switch pin, even on same-version refresh."""
+    for section in cfg.sections():
+        if section.split(" ", 1)[0] != "mmu_toolhead":
+            continue
+        if (cfg.has_option(section, "hall_sensor_endstop")
+                and cfg.get(section, "hall_sensor_endstop") == "extruder"
+                and cfg.has_option(section, "extruder_switch_pin")
+                and not (cfg.get(section, "extruder_switch_pin") or "").strip()):
+            cfg.remove_option(section, "extruder_switch_pin")
+            cfg.origins.pop((section, "extruder_switch_pin"), None)
+
+
 class Upgrades:
 
     def version_str(self, version):
