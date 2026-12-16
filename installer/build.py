@@ -182,6 +182,10 @@ class KConfig(kconfiglib.Kconfig):
         self.load_config(config_file, filter_defaults=False)
         self.config_file = config_file
 
+    def explicitly_selected(self, member):
+        sym = self.syms[member]
+        return sym.choice.user_selection is sym and not sym._was_default
+
     def load_unit(self, unit_config_file):
         self.load_config(unit_config_file, filter_defaults=False)
 
@@ -341,10 +345,14 @@ class ParsedKConfig:
     Lightweight Kconfig with just essentials for pickling without getting to
     silly recursion depths pickling the Kconfig object graph. Depth was >20000!
     """
-    def __init__(self, config_file, values, choices):
+    def __init__(self, config_file, values, choices, explicit_members=()):
         self.config_file = config_file
         self.values = values
         self.choices = choices
+        self.explicit_members = explicit_members
+
+    def explicitly_selected(self, member):
+        return member in self.explicit_members
 
     def is_selected(self, choice, value):
         if isinstance(value, list):
@@ -476,16 +484,23 @@ class HHConfig(ConfigBuilder):
 
                     self.used_options.add((section, option))
 
-            # Legacy hand-configured hall sensors predate the menuconfig toggle.
-            # Never restore a second extruder sensor over an active switch.
-            if (section_type == "mmu_toolhead" and self.has_section(section)
-                    and (section, "hall_sensor_endstop") not in kconfig_keys
-                    and not (self.get(section, "hall_sensor_endstop") == "extruder"
-                             and builder.get(section, "extruder_switch_pin"))):
-                for option in self.options(section):
-                    if option.startswith("hall_") and not builder.has_option(section, option):
-                        builder.copy_option(self, section, option, before_section_tail=True)
-                        self.used_options.add((section, option))
+            if section_type == "mmu_toolhead" and self.has_section(section):
+                # Hand-installed sensors can predate both menu choices. Preserve
+                # one entry sensor unless the user changed or disabled it.
+                pin, hall = "extruder_switch_pin", "hall_sensor_endstop"
+                entry_changed = (section, pin) in kconfig_keys or (section, hall) in kconfig_keys
+                if (not entry_changed and self.get(section, pin) and not builder.has_option(section, pin)
+                        and builder.get(section, hall) != "extruder"):
+                    builder.copy_option(self, section, pin, before_section_tail=True)
+                    self.used_options.add((section, pin))
+
+                entry_hall = self.get(section, hall) == "extruder"
+                if ((section, hall) not in kconfig_keys
+                        and not (entry_hall and (entry_changed or builder.get(section, pin)))):
+                    for option in self.options(section):
+                        if option.startswith("hall_") and not builder.has_option(section, option):
+                            builder.copy_option(self, section, option, before_section_tail=True)
+                            self.used_options.add((section, option))
 
             managed = managed_options.get(section, managed_options.get(section_type))
             optional = optional_options.get(section, optional_options.get(section_type, frozenset()))
@@ -888,6 +903,15 @@ def build_config_file(cfg_file_basename, dest_file, kcfg, input_files, extra_par
         # 7.Update the builder Config from the existing master HHConfig (existing .cfg's) so
         #   user edits are preserved, except where a setting was changed in menuconfig this run
         changed, before = menuconfig_changes(cfg_file_basename, kcfg, extra_params, rendered, hhcfg)
+        # Old Hall templates rendered a blank switch pin. Don't let it
+        # overwrite a deliberate Switch selection without a baseline.
+        if (not before and cfg_file_basename == "config/base/mmu.cfg"
+                and kcfg.explicitly_selected("CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH")):
+            for section, option in rendered:
+                if (option == "extruder_switch_pin" and rendered[section, option]
+                        and hhcfg.get(section, "hall_sensor_endstop") == "extruder"
+                        and not hhcfg.get(section, option)):
+                    changed.add((section, option))
         hhcfg.update_builder(builder, changed, origin=os.path.basename(dest_file),
                              managed_options=managed_options, optional_options=optional_options)
         report_replaced_edits(dest_file_basename, hhcfg, changed, before, rendered)
@@ -1163,6 +1187,8 @@ def parsed_kconfig_data(kcfg, config_file):
     return {
         "config_file": config_file,
         "values": kcfg.as_dict(),
+        "explicit_members": {c.user_selection.name for c in kcfg.unique_choices
+                             if c.user_selection is not None and not c.user_selection._was_default},
         "choices": {
             # Choice.selection silently discards
             # choice.user_selection if the selected member isn't
@@ -1213,7 +1239,8 @@ def load_parsed_kconfig(kconfig, pickle_file=None):
             return ParsedKConfig(
                 data["config_file"],
                 data["values"],
-                data.get("choices", {})
+                data.get("choices", {}),
+                data.get("explicit_members", ())
             )
 
     except FileNotFoundError:

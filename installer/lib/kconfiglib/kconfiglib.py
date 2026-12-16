@@ -1498,11 +1498,14 @@ class Kconfig(object):
 
                 sym.set_value(val)
 
+                # The build keeps defaults, but still needs to distinguish them
+                # from explicit choices when refreshing older installations.
+                sym._was_default = default is not None
+
                 # Clear value if implicitly saved as default and mark accordingly
                 if filter_defaults and default is not None:
                     sym.unset_value()
                     sym._was_set = False
-                    sym._was_default = True
 
                     # sym.set_value() above also made sym the choice's user selection
                     if sym.choice and sym.choice.user_selection is sym:
@@ -5862,7 +5865,7 @@ class Symbol(object):
 
         self.is_allnoconfig_y = \
         self._was_set = \
-        self._write_to_conf = False
+        self._was_default = self._write_to_conf = False
 
         # See Kconfig._build_dep()
         self._dependents = set()
@@ -7723,6 +7726,9 @@ def _kept_config_string(sym):
 
     prefix = sym.kconfig.config_prefix
     val = sym.user_value
+    # Earlier selections can still have user_value=y after a choice changes.
+    if sym.choice and sym.choice.user_selection is not None and sym.orig_type is BOOL:
+        val = 2 if sym.choice.user_selection is sym else 0
     if sym.orig_type is BOOLINT:
         return "{}{}={}\n".format(prefix, sym.name, "1" if val else "0")
 
