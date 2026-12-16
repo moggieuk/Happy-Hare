@@ -1836,6 +1836,19 @@ class MmuFilamentMovement:
 # LOAD EXTRUDER LOGIC
 # -----------------------------------------------------------------------------------------------------------
 
+    def _fragment_covers_toolhead_sensor(self):
+        u = self.mmu_unit()
+        position = u.extruder_wrapper.cut_fragment_position
+        fragment = u.extruder_wrapper.filament_cut_fragment
+        sensor_pos = u.toolhead_wrapper.p.toolhead_sensor_to_nozzle
+        return (position is not None and fragment > 0 and
+                position - fragment <= sensor_pos <= position < u.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
+
+
+    def _toolhead_sensor_reads_fragment(self):
+        return bool(self.sensor_manager.check_sensor(SENSOR_TOOLHEAD)) and self._fragment_covers_toolhead_sensor()
+
+
     def _load_extruder(self, extruder_only=False, extra_homing=0.):
         """
         Advance filament from the extruder entrance region to the nozzle.
@@ -1871,17 +1884,22 @@ class MmuFilamentMovement:
 
             fhomed = False
 
-            if has_toolhead:
-                # With toolhead sensor for best accuracy we always first home to
-                # toolhead sensor past the extruder entrance. The remaining load
-                # distance is then relative to the toolhead sensor, not the
-                # extruder gears/entrance.
-                if self.sensor_manager.check_sensor(SENSOR_TOOLHEAD):
+            if has_toolhead and self.sensor_manager.check_sensor(SENSOR_TOOLHEAD):
+                # A verified cut can leave the fragment across the switch. There
+                # is no rising edge to home to until the fragment is displaced.
+                if not self._fragment_covers_toolhead_sensor():
                     raise MmuError(
                         "Possible toolhead sensor malfunction - filament detected "
                         "before it entered the extruder."
                     )
+                self.log_debug("Cut fragment covers toolhead sensor, loading from extruder gears")
+                has_toolhead = False
+                if extra_homing > 0:
+                    self.move_filament("Completing bowden move to extruder gears", extra_homing,
+                                       motor="gear", speed=u.p.gear_short_move_speed, accel=u.p.gear_short_move_accel)
+                    bowden_extra = extra_homing
 
+            if has_toolhead:
                 homing_max = extra_homing + u.p.toolhead_homing_max
 
                 self.log_debug(
@@ -3167,6 +3185,7 @@ class MmuFilamentMovement:
 
             # Perform the tip forming move and establish park_pos
             initial_encoder_position = self.get_encoder_distance()
+            pushback = self.cut_pushback_length(live=True) if before_extruder else None
             park_pos, remaining, reported = self._do_form_tip()
             measured = self.get_encoder_distance(dwell=None) - initial_encoder_position
 
@@ -3213,7 +3232,9 @@ class MmuFilamentMovement:
                 if self.gate_selected >= 0
                 else ''
             )
-            u.extruder_wrapper.set_filament_cut_fragment(remaining, color)
+            # Without the gear following, the pushback may not have carried the fragment clear of the gears
+            position = park_pos - pushback if before_extruder and reported and not extruder_only else None
+            u.extruder_wrapper.set_filament_cut_fragment(remaining, color, position=position)
 
             cut_fragment = remaining if reported else 0.
             self.log_trace_exit(f"form_tip_standalone() => (detected={detected}, cut_fragment={cut_fragment})")
@@ -3962,7 +3983,12 @@ class MmuFilamentMovement:
         es = self.sensor_manager.check_sensor(SENSOR_EXTRUDER_ENTRY)
         gs = self.sensor_manager.check_sensor(self.sensor_manager.get_qualified_endstop_name(u.p.gate_homing_endstop))
 
-        filament_detected = self.sensor_manager.check_any_sensors_in_path()
+        # A toolhead sensor resting on the cut fragment says nothing about the filament
+        reads_fragment = self._toolhead_sensor_reads_fragment()
+        if reads_fragment:
+            ts = None
+
+        filament_detected = self.sensor_manager.check_any_sensors_in_path(exclude=SENSOR_TOOLHEAD if reads_fragment else None)
         looks_loaded = self.sensor_manager.check_all_sensors_in_path()
         if not filament_detected:
             filament_detected = self.check_filament_in_mmu() # Checks sensors including buffer and encoder tests
@@ -4063,7 +4089,8 @@ class MmuFilamentMovement:
         self.log_debug("Checking for filament in MMU...")
 
         # First check sensors in filament path
-        detected = self.sensor_manager.check_any_sensors_in_path()
+        detected = self.sensor_manager.check_any_sensors_in_path(
+            exclude=SENSOR_TOOLHEAD if self._toolhead_sensor_reads_fragment() else None)
 
         # Check resting position of sprung sync-feedback buffer for positive identification of filament
         if not detected and u.has_buffer():
@@ -4138,7 +4165,7 @@ class MmuFilamentMovement:
 
         # Now toolhead if fitted
         ts = self.sensor_manager.check_sensor(SENSOR_TOOLHEAD)
-        if ts is True:
+        if ts is True and not self._fragment_covers_toolhead_sensor():
             return True
 
         if self.sensor_manager.has_sensor(SENSOR_PROPORTIONAL):

@@ -405,7 +405,12 @@ class MmuController(MmuFilamentMovement):
                     self._set_gate_selected(validated_gate)
 
                 # Sanity check filament pos based only on non-intrusive tests and recover if necessary
-                if self.sensor_manager.check_all_sensors_after(
+                # A toolhead sensor resting on the cut fragment says nothing about the filament
+                reads_fragment = self._toolhead_sensor_reads_fragment()
+                if (reads_fragment and self.filament_pos == FILAMENT_POS_UNLOADED
+                        and not self.sensor_manager.check_any_sensors_in_path(exclude=SENSOR_TOOLHEAD)):
+                    self.log_debug("Keeping unloaded state because the cut fragment covers the toolhead sensor")
+                elif not reads_fragment and self.sensor_manager.check_all_sensors_after(
                     FILAMENT_POS_END_BOWDEN, self.gate_selected
                 ):
                     self.set_filament_pos_state(FILAMENT_POS_LOADED, silent=True)
@@ -635,6 +640,20 @@ class MmuController(MmuFilamentMovement):
         return cut_vars is not None and str(cut_vars.get('cutter_before_extruder', False)).lower() == 'true'
 
 
+    def cut_pushback_length(self, live=False):
+        cut_vars = self.cut_tip_vars()
+        u = self.mmu_unit()
+        toolhead = u.toolhead_wrapper.p
+        # As _MMU_CUT_TIP limits it: to the retract left after what is already retracted
+        if live:
+            retracted = (self.park_retracted_length() + u.extruder_wrapper.filament_cut_fragment
+                         + toolhead.toolhead_residual_filament)
+        else:
+            retracted = toolhead.toolhead_residual_filament + self.toolchange_retract
+        effective_retract = float(cut_vars.get('retract_length', 0)) - retracted
+        return min(float(cut_vars.get('pushback_length', 0)), effective_retract)
+
+
     def cut_pushback_error(self, live=False):
         """
         With the blade before the extruder the pushback must carry the cut fragment past the gears,
@@ -649,14 +668,7 @@ class MmuController(MmuFilamentMovement):
         toolhead = u.toolhead_wrapper.p
         tetn = toolhead.toolhead_extruder_to_nozzle
         blade_pos = float(cut_vars['blade_pos'])
-        # As _MMU_CUT_TIP limits it: to the retract left after what is already retracted
-        if live:
-            retracted = (self.park_retracted_length() + u.extruder_wrapper.filament_cut_fragment
-                         + toolhead.toolhead_residual_filament)
-        else:
-            retracted = toolhead.toolhead_residual_filament + self.toolchange_retract
-        effective_retract = float(cut_vars.get('retract_length', 0)) - retracted
-        pushback = min(float(cut_vars.get('pushback_length', 0)), effective_retract)
+        pushback = self.cut_pushback_length(live)
         required = blade_pos - tetn + CUT_PUSHBACK_CLEARANCE
         if pushback < required:
             return (
@@ -4838,7 +4850,7 @@ class MmuWrapperResumeCommand(BaseCommand):
                 self.mmu._mmu_unlock()
 
             # Decide if we are ready to resume and give user opportunity to fix state first
-            if self.mmu.sensor_manager.check_sensor(SENSOR_TOOLHEAD) is True:
+            if self.mmu.sensor_manager.check_sensor(SENSOR_TOOLHEAD) is True and not self.mmu._fragment_covers_toolhead_sensor():
                 self.mmu.set_filament_pos_state(FILAMENT_POS_LOADED, silent=True)
                 self.mmu.log_always("Automatically set filament state to LOADED based on toolhead sensor")
             if self.mmu.filament_pos not in [FILAMENT_POS_UNLOADED, FILAMENT_POS_LOADED]:
