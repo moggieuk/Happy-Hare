@@ -37,7 +37,7 @@ if MMU_TYPE_QIDI_BOX_1_0
       while the Plus4 uses a filament motion sensor (read here as an encoder).
 
     config CHOICE_QIDI_BOX_HUB_BUFFER
-      bool "Filament buffer (Q2/Max4)"
+      bool "Filament buffer [[DIM]]/ Q2, Max4[[/DIM]]"
       help
         Q2/Max4 hub with a filament buffer tension switch on PB0.
       select MMU_HAS_SYNC_FEEDBACK_BUFFER
@@ -46,7 +46,7 @@ if MMU_TYPE_QIDI_BOX_1_0
       select UNSELECT_MMU_HAS_SENSOR_BUFFER_PROPORTIONAL if !MMU_SHARED_SYNC_FEEDBACK_BUFFER
 
     config CHOICE_QIDI_BOX_HUB_MOTION_SENSOR
-      bool "Filament motion sensor (Plus4)"
+      bool "Filament motion sensor [[DIM]]/ Plus4[[/DIM]]"
       help
         Plus4 hub with a filament motion sensor on PB0, used here as an
         encoder instead of a buffer.

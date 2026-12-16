@@ -161,12 +161,12 @@ if MMU_HAS_ENCODER
             (this was the one fitted to ERCF v1.1)
 
         config CHOICE_ENCODER_TYPE_OTHER
-          bool "Other"
+          bool "Other digital encoder"
           help
             Select for any other encoder and ensure you set the resolution correctly.
 
         config CHOICE_ENCODER_TYPE_ANALOG
-          bool "Analog sensor"
+          bool "Analog encoder"
           help
             An ADC pin instead of an encoder pin, for a sensor whose reading swings
             as the filament moves (e.g. a Hall sensor on a magnet wheel). Sampled on
@@ -276,12 +276,12 @@ if MMU_HAS_ENCODER
                 bool "TCRT 5000 based"
 
               config CHOICE_ENCODER_TYPE_OTHER_$(i)
-                bool "Other"
+                bool "Other digital encoder"
                 help
                   Select for any other encoder and ensure you set the resolution correctly.
 
               config CHOICE_ENCODER_TYPE_ANALOG_$(i)
-                bool "Analog sensor"
+                bool "Analog encoder"
                 help
                   An ADC pin instead of an encoder pin, for a sensor whose reading swings
                   as the filament moves (e.g. a Hall sensor on a magnet wheel). Sampled on

@@ -283,7 +283,7 @@ class TestSetup(CounterTestCase):
 
 
 class TestInstaller(unittest.TestCase):
-    """menuconfig's 'Analog sensor' encoder type."""
+    """menuconfig's 'Analog encoder' type."""
 
     ANALOG = {'MMU_HAS_ENCODER': True, 'CHOICE_ENCODER_TYPE_ANALOG': True}
 
