@@ -550,7 +550,8 @@ class Session:
             self.mmu.mmu_unit(gate).toolhead_wrapper.p.toolhead_residual_filament)
         toolhead_params = self.mmu.mmu_unit(0).toolhead_wrapper.p
         if 'extruder' not in model_layout:
-            model.layout['extruder'] = model._extruder_position(0) - toolhead_params.toolhead_entry_to_extruder
+            model.layout['extruder'] = (model._extruder_position(0) - toolhead_params.toolhead_entry_to_extruder
+                                        - toolhead_params.toolhead_entry_gap)
         if 'toolhead' not in model_layout:
             model.layout['toolhead'] = model._nozzle_position(0) - toolhead_params.toolhead_sensor_to_nozzle
         model.configure_buffers(

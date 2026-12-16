@@ -2190,6 +2190,22 @@ class MmuFilamentMovement:
 # UNLOAD EXTRUDER LOGIC
 # -----------------------------------------------------------------------------------------------------------
 
+    @staticmethod
+    def _entry_sensor_position(tw):
+        # Gear-only alignment may stop short of the gears. Reverse homing
+        # and cut verification need the full sensor-to-nozzle distance.
+        return tw.toolhead_extruder_to_nozzle + tw.toolhead_entry_to_extruder + tw.toolhead_entry_gap
+
+
+    def _entry_homing_margin(self, u):
+        margin = u.p.toolhead_unload_safety_margin
+        if u.toolhead_wrapper.p.toolhead_entry_gap and not margin:
+            # Reaching the nominal sensor position still covers it. Allow
+            # one gear step past the edge to observe the release.
+            return self.drive().mmu_gear_stepper.stepper.get_step_dist()
+        return margin
+
+
     def _unload_extruder(self, extruder_only=False, validate=True, cut_fragment=0.):
         """
         Extract filament past extruder gear (to end of bowden). Assume that tip has already been formed
@@ -2246,6 +2262,7 @@ class MmuFilamentMovement:
                 # BEST Strategy: Extruder exit movement leveraging extruder entry sensor.
                 # Forces syncing
                 # -------------------------------------------------------------------------------
+                entry_pos = self._entry_sensor_position(u.toolhead_wrapper.p)
                 synced = True
                 speed = self.p.extruder_sync_unload_speed
                 motor = "gear+extruder"
@@ -2267,9 +2284,8 @@ class MmuFilamentMovement:
 
                 else:
                     hlength = (
-                        u.toolhead_wrapper.p.toolhead_extruder_to_nozzle
-                        + u.toolhead_wrapper.p.toolhead_entry_to_extruder
-                        + u.p.toolhead_unload_safety_margin
+                        entry_pos
+                        + self._entry_homing_margin(u)
                         - u.toolhead_wrapper.p.toolhead_residual_filament
                         - u.toolhead_wrapper.p.toolhead_ooze_reduction
                         - self.park_retracted_length()
@@ -2293,9 +2309,7 @@ class MmuFilamentMovement:
                 # We don't need to validate and know exactly where end of filament is so true up
                 validate = False
                 self.set_filament_pos_state(FILAMENT_POS_HOMED_ENTRY)
-                self.drive().set_filament_position(
-                    -(u.toolhead_wrapper.p.toolhead_extruder_to_nozzle + u.toolhead_wrapper.p.toolhead_entry_to_extruder)
-                )
+                self.drive().set_filament_position(-entry_pos)
 
                 # Sanity check
                 if self.sensor_manager.check_sensor(SENSOR_TOOLHEAD):
@@ -2309,7 +2323,7 @@ class MmuFilamentMovement:
                     self._check_unload_homing_distance(
                         "extruder entry",
                         abs(actual),
-                        u.toolhead_wrapper.p.toolhead_extruder_to_nozzle + u.toolhead_wrapper.p.toolhead_entry_to_extruder - park_pos,
+                        entry_pos - park_pos,
                         cut_fragment,
                         buffer_slack=u.buffer.buffer_maxrange if u.has_buffer() else 0.,
                     )
@@ -3266,7 +3280,7 @@ class MmuFilamentMovement:
         """
         u = self.mmu_unit()
         tw = u.toolhead_wrapper.p
-        entry_pos = tw.toolhead_extruder_to_nozzle + tw.toolhead_entry_to_extruder
+        entry_pos = self._entry_sensor_position(tw)
         sm = self.sensor_manager
         method = None
         cut = True
@@ -3289,7 +3303,7 @@ class MmuFilamentMovement:
             # Blade between the entry sensor and the gears so the filament end must pull clear of the sensor
             method = "extruder sensor"
             lock_extruder()
-            hlength = entry_pos - park_pos + u.p.toolhead_unload_safety_margin
+            hlength = entry_pos - park_pos + self._entry_homing_margin(u)
             _, homed_entry, _, _ = self.move_filament(
                 "Verifying cut off extruder sensor",
                 -hlength,
@@ -3759,6 +3773,10 @@ class MmuFilamentMovement:
         Returns:
             tuple[float, bool, float, float]: Actual movement, homing success flag, encoder-measured movement, and the difference between commanded and measured travel.
         """
+        # A custom step can move the tip after entry homing. The next
+        # toolhead step can no longer assume the original gap remains.
+        if dist:
+            self.step_entry_aligned = False
         u = self.mmu_unit()
         drive = self.drive()
         extruder_name = self.mmu_unit().extruder_name()
