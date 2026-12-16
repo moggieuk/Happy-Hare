@@ -1,5 +1,10 @@
 config TOOLHEAD_TYPE_QIDI_PLUS4
   bool "QIDI Plus4"
+  help
+    The hall sensor pins are on the toolhead MCU. Stock QIDI uses
+    PA2 / PA3 because the toolhead is the default [mcu].
+    On FreeDi, set Hall sensor ADC pin 1 to Toolhead:PA2 and
+    Hall sensor ADC pin 2 to Toolhead:PA3 under Toolhead sensors/settings.
   imply MMU_HAS_SENSOR_EXTRUDER
   imply MMU_HAS_HALL_EXTRUDER_SENSOR
   imply MMU_HAS_TOOLHEAD_CUTTER
