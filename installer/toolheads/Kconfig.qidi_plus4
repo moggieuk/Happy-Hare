@@ -6,7 +6,6 @@ config TOOLHEAD_TYPE_QIDI_PLUS4
     On FreeDi, set Hall sensor ADC pin 1 to Toolhead:PA2 and
     Hall sensor ADC pin 2 to Toolhead:PA3 under Toolhead sensors/settings.
   imply MMU_HAS_SENSOR_EXTRUDER
-  imply MMU_HAS_HALL_EXTRUDER_SENSOR
   imply MMU_HAS_TOOLHEAD_CUTTER
 
 # The Plus4 has no extruder switch: its extruder sensor is a hall-effect filament
@@ -22,6 +21,10 @@ config TOOLHEAD_TYPE_QIDI_PLUS4
 # to within about 2mm. The hall sensor's distance to the gears was measured on a Plus4
 # (see toolhead_entry_to_extruder below).
 if TOOLHEAD_TYPE_QIDI_PLUS4
+  choice CHOICE_EXTRUDER_SENSOR_TYPE
+    depends on MMU_HAS_SENSOR_EXTRUDER
+    default CHOICE_EXTRUDER_SENSOR_TYPE_HALL
+  endchoice
   config PARAM_TOOLHEAD_TYPE
     default "QIDI Plus4"
   config PARAM_TOOLHEAD_EXTRUDER_TO_NOZZLE

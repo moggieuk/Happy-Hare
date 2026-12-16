@@ -64,6 +64,35 @@ class Plus4Case(unittest.TestCase):
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
 
 
+class TestSharedHallSensor(unittest.TestCase):
+
+    def test_two_units_share_one_hall_extruder_sensor(self):
+        profile = profiles.Profile('qidi_plus4_shared_hall',
+            syms={'TOOLHEAD_TYPE_QIDI_PLUS4': True}, units=[
+                profiles.UnitProfile('unit0', {'MMU_TYPE_QIDI_BOX_1_0': True}),
+                profiles.UnitProfile('unit1', {'MMU_TYPE_QIDI_BOX_1_0': True}, index=1),
+            ])
+        hh = session(profile)
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True)
+        self.assertEqual(hh.errors, [])
+        from extras.mmu.unit.mmu_toolhead_wrapper import MmuHallEndstop
+
+        first, second = hh.mmu.mmu_machine.units
+        self.assertIsNot(first, second)
+        wrapper = first.toolhead_wrapper
+        self.assertIs(second.toolhead_wrapper, wrapper)
+        self.assertEqual(wrapper.connected_units, [first, second])
+        sensor = wrapper.sensors['extruder']
+        self.assertIsInstance(sensor, MmuHallEndstop)
+        for unit in (first, second):
+            with self.subTest(unit=unit.name):
+                self.assertIs(unit.toolhead_wrapper.sensors['extruder'], sensor)
+                self.assertEqual(unit.p.extruder_homing_endstop, 'extruder')
+                for gate in range(unit.first_gate, unit.first_gate + unit.num_gates):
+                    self.assertIs(hh.mmu.sensor_manager.gate_sensors[gate]['extruder'], sensor)
+
+
 class TestLoad(Plus4Case):
 
     def test_load_homes_at_the_extruder_on_the_hall_sensor(self):

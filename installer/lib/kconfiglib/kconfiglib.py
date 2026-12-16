@@ -664,6 +664,10 @@ del _gate, _line
 # Bool symbols replaced by a choice: old name -> (member_when_y, member_when_n).
 # Preserves both explicit y and explicit n from saved .mmu_config files.
 HH_BOOL_TO_CHOICE = {
+    "MMU_HAS_HALL_EXTRUDER_SENSOR": (
+        "CHOICE_EXTRUDER_SENSOR_TYPE_HALL",
+        "CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH",
+    ),
     "OPTION_QIDI_BOX_BUFFER": (
         "CHOICE_QIDI_BOX_HUB_BUFFER",
         "CHOICE_QIDI_BOX_HUB_MOTION_SENSOR",

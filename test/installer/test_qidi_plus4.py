@@ -65,15 +65,15 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
 
     def test_cutter_and_hall_sensor_can_be_disabled(self):
         kconfig = _parse("qidi_plus4_bare", dict(
-            PLUS4_ON_BOX, MMU_HAS_TOOLHEAD_CUTTER=False, MMU_HAS_HALL_EXTRUDER_SENSOR=False))
+            PLUS4_ON_BOX, MMU_HAS_TOOLHEAD_CUTTER=False, CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH=True))
         self.assertFalse(kconfig.is_enabled("MMU_HAS_TOOLHEAD_CUTTER"))
-        self.assertFalse(kconfig.is_enabled("MMU_HAS_HALL_EXTRUDER_SENSOR"))
+        self.assertFalse(kconfig.is_enabled("CHOICE_EXTRUDER_SENSOR_TYPE_HALL"))
 
     def test_hall_sensor_does_not_need_an_extruder_switch_pin(self):
         # On any MMU: the hall sensor replaces the switch, so an empty switch pin is expected
         kconfig = _parse("boxturtle_plus4", {"MMU_TYPE_BOX_TURTLE_1_0": True,
                                              "TOOLHEAD_TYPE_QIDI_PLUS4": True})
-        self.assertTrue(kconfig.is_enabled("MMU_HAS_HALL_EXTRUDER_SENSOR"))
+        self.assertTrue(kconfig.is_enabled("CHOICE_EXTRUDER_SENSOR_TYPE_HALL"))
         self.assertEqual(kconfig.get("PIN_EXTRUDER_SENSOR"), "")
         self.assertFalse(kconfig.is_enabled("SW3"))
 
@@ -81,9 +81,65 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
         self.assertFalse(self.kconfig.is_enabled("SW9"))
         kconfig = _parse("boxturtle_hall_no_pins", {"MMU_TYPE_BOX_TURTLE_1_0": True,
                                                     "MMU_HAS_SENSOR_EXTRUDER": True,
-                                                    "MMU_HAS_HALL_EXTRUDER_SENSOR": True})
+                                                    "CHOICE_EXTRUDER_SENSOR_TYPE_HALL": True})
         self.assertTrue(kconfig.is_enabled("SW9"))
         self.assertTrue(kconfig.is_enabled("SHOW_SHARED_WARNINGS"))
+
+    def test_disabling_entry_sensor_hides_both_sensor_types(self):
+        # QIDI Box requires an entry sensor; use a unit where it is optional.
+        syms = {'MMU_TYPE_BOX_TURTLE_1_0': True, 'TOOLHEAD_TYPE_QIDI_PLUS4': True,
+                'MMU_HAS_SENSOR_EXTRUDER': False}
+        kconfig = _parse('plus4_no_entry_sensor', syms)
+        for name in ('CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH', 'CHOICE_EXTRUDER_SENSOR_TYPE_HALL'):
+            self.assertFalse(kconfig.is_enabled(name))
+            self.assertEqual(kconfig.syms[name].visibility, 0)
+        rendered = cfg.assemble(cfg.render(profiles.Profile('plus4_no_entry_sensor',
+            syms=syms)))
+        self.assertFalse(rendered.has_option('mmu_toolhead default', 'hall_sensor_endstop'))
+
+    def test_switch_is_the_default_for_other_toolheads(self):
+        kconfig = _parse('generic_entry_switch', {
+            'MMU_TYPE_BOX_TURTLE_1_0': True, 'MMU_HAS_SENSOR_EXTRUDER': True})
+        self.assertTrue(kconfig.is_enabled('CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH'))
+        self.assertTrue(kconfig.is_enabled('SW3'))
+        self.assertFalse(kconfig.is_enabled('SW9'))
+
+    def test_switch_override_renders_a_switch_without_hall_settings(self):
+        profile = profiles.Profile('plus4_switch', syms=dict(PLUS4_ON_BOX,
+            CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH=True, PIN_EXTRUDER_SENSOR='Toolhead:PA1'))
+        rendered = cfg.assemble(cfg.render(profile))
+        section = 'mmu_toolhead default'
+        self.assertEqual(rendered.get(section, 'extruder_switch_pin'), 'Toolhead:PA1')
+        self.assertFalse(rendered.has_option(section, 'hall_sensor_endstop'))
+        self.assertFalse(rendered.has_option(section, 'hall_adc1'))
+
+    def test_sensor_type_follows_preset_until_explicitly_selected(self):
+        with cfg._env(cfg._SINGLE_UNIT_ENV), tempfile.NamedTemporaryFile() as saved:
+            kc = cfg._kconfig('saved_sensor_type', PLUS4_ON_BOX)
+            kc.write_config(saved.name)
+            kc.load_config(saved.name, filter_defaults=True)
+            kc.syms['TOOLHEAD_TYPE_QIDI_Q2'].set_value(2)
+            self.assertTrue(kc.is_enabled('CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH'))
+            kc.syms['CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH'].set_value(2)
+            kc.write_config(saved.name)
+            kc.load_config(saved.name, filter_defaults=True)
+            kc.syms['TOOLHEAD_TYPE_QIDI_PLUS4'].set_value(2)
+            self.assertTrue(kc.is_enabled('CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH'))
+
+    def test_legacy_hall_toggle_selects_the_same_sensor_type(self):
+        with cfg._env(cfg._SINGLE_UNIT_ENV), tempfile.TemporaryDirectory() as tmp:
+            saved = Path(tmp) / '.mmu_config'
+            for hall in (True, False):
+                for filter_defaults in (True, False):
+                    with self.subTest(hall=hall, filter_defaults=filter_defaults):
+                        saved.write_text('CONFIG_MMU_TYPE_QIDI_BOX_1_0=y\n'
+                                         'CONFIG_TOOLHEAD_TYPE_QIDI_PLUS4=y\n' +
+                                         ('CONFIG_MMU_HAS_HALL_EXTRUDER_SENSOR=y\n' if hall else
+                                          '# CONFIG_MMU_HAS_HALL_EXTRUDER_SENSOR is not set\n'))
+                        kc = cfg._new_kconfig('legacy_hall_toggle')
+                        kc.load_config(str(saved), filter_defaults=filter_defaults)
+                        self.assertEqual(kc.is_enabled('CHOICE_EXTRUDER_SENSOR_TYPE_HALL'), hall)
+                        self.assertEqual(kc.is_enabled('CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH'), not hall)
 
     def test_sourced_values(self):
         # Cutter: QIDI's stock box_macros.cfg. Distances: qidi-community/plus4-cad and
