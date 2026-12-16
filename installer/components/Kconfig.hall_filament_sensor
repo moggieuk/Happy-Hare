@@ -1,0 +1,53 @@
+# Two-ADC Hall filament-width sensor used as the shared extruder-entry endstop.
+# Pins include their MCU prefix; calibration defaults can be supplied by a toolhead preset.
+# Sourced once from Kconfig.toolhead (printer level in multi-unit installations).
+
+config PIN_HALL_ADC1
+  string
+
+config PIN_HALL_ADC2
+  string
+
+if CHOICE_EXTRUDER_SENSOR_TYPE_HALL
+  config PIN_HALL_ADC1
+    prompt "Hall sensor ADC pin 1  "
+    validator "$(pin_validator)"
+    help
+      First analog pin of the hall filament width sensor
+      $(pin_help)
+
+  config PIN_HALL_ADC2
+    prompt "Hall sensor ADC pin 2  "
+    validator "$(pin_validator)"
+    help
+      Second analog pin of the hall filament width sensor
+      $(pin_help)
+
+  config PARAM_HALL_CAL_DIA1
+    float "Hall calibration dia 1 "
+    default 1.5
+    help
+      Diameter (mm) of the first calibration rod, as in Klipper's
+      hall_filament_width_sensor 'cal_dia1'
+
+  config PARAM_HALL_RAW_DIA1
+    int "Hall raw reading, dia 1"
+    default 9500
+    help
+      Summed raw reading of both pins with the first calibration rod
+      inserted ('raw_dia1')
+
+  config PARAM_HALL_CAL_DIA2
+    float "Hall calibration dia 2 "
+    default 2.0
+    help
+      Diameter (mm) of the second calibration rod ('cal_dia2')
+
+  config PARAM_HALL_RAW_DIA2
+    int "Hall raw reading, dia 2"
+    default 10500
+    help
+      Summed raw reading of both pins with the second calibration rod
+      inserted ('raw_dia2')
+endif
+

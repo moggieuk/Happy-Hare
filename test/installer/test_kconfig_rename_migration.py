@@ -8,7 +8,8 @@
 # HH_RENAMED_SYMBOLS plus Kconfig._migrate_renamed_symbols close that. These
 # tests drive the mechanism with a SYNTHETIC table, so it is proven before any
 # real rename depends on it, and so they keep testing the mechanism rather
-# than whichever renames happen to be in flight.
+# than whichever renames happen to be in flight. HH_BOOL_TO_CHOICE is tested
+# with a synthetic choice too; hardware-specific mappings stay in preset tests.
 
 import os
 import re
@@ -166,6 +167,88 @@ class TestRenamedSymbolMigration(unittest.TestCase):
         """The mechanism must not start rescuing arbitrary unknown symbols."""
         kc = self._load('CONFIG_PIN_COMPLETELY_UNKNOWN="ghost"\n', False)
         self.assertEqual(kc.missing_syms, [('PIN_COMPLETELY_UNKNOWN', '"ghost"')])
+
+
+class TestBoolToChoiceMigration(unittest.TestCase):
+    """Migration contracts independent of any printer or shipped mapping."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.kconfig_path = os.path.join(tmp.name, 'Kconfig')
+        self.config_path = os.path.join(tmp.name, '.config')
+        with open(self.kconfig_path, 'w') as handle:
+            handle.write('choice CHOICE_TEST\n'
+                         '  prompt "Test choice"\n'
+                         '  default CHOICE_TEST_OTHER\n'
+                         '  config CHOICE_TEST_YES\n'
+                         '    bool "Old yes"\n'
+                         '  config CHOICE_TEST_NO\n'
+                         '    bool "Old no"\n'
+                         '  config CHOICE_TEST_OTHER\n'
+                         '    bool "New default"\n'
+                         'endchoice\n')
+        patcher = mock.patch.dict(kconfiglib.HH_BOOL_TO_CHOICE, {
+            'OPTION_TEST_LEGACY': ('CHOICE_TEST_YES', 'CHOICE_TEST_NO'),
+        }, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _load(self, body, filter_defaults):
+        with open(self.config_path, 'w') as handle:
+            handle.write(body)
+        kc = kconfiglib.Kconfig(self.kconfig_path, warn=False)
+        kc.load_config(self.config_path, filter_defaults=filter_defaults)
+        return kc
+
+    def _selection(self, kc):
+        return kc.named_choices['CHOICE_TEST'].selection.name
+
+    def test_both_bool_values_select_their_member(self):
+        for line, member in (
+            ('CONFIG_OPTION_TEST_LEGACY=y', 'CHOICE_TEST_YES'),
+            ('CONFIG_OPTION_TEST_LEGACY=n', 'CHOICE_TEST_NO'),
+            ('# CONFIG_OPTION_TEST_LEGACY is not set', 'CHOICE_TEST_NO'),
+        ):
+            for filter_defaults in (True, False):
+                with self.subTest(line=line, filter_defaults=filter_defaults):
+                    kc = self._load(line + '\n', filter_defaults)
+                    self.assertEqual(self._selection(kc), member)
+
+    def test_recorded_defaults_follow_the_loader_policy(self):
+        for value, member in (('y', 'CHOICE_TEST_YES'), ('n', 'CHOICE_TEST_NO')):
+            body = 'CONFIG_OPTION_TEST_LEGACY=%s #~DEFAULT~#\n' % value
+            with self.subTest(value=value):
+                kc = self._load(body, True)
+                self.assertEqual(self._selection(kc), 'CHOICE_TEST_OTHER')
+                self.assertIsNone(kc.named_choices['CHOICE_TEST'].user_selection)
+                self.assertEqual(self._selection(self._load(body, False)), member)
+
+    def test_explicit_choice_beats_the_legacy_bool_in_either_order(self):
+        for value, member in (('y', 'CHOICE_TEST_NO'), ('n', 'CHOICE_TEST_YES')):
+            lines = ['CONFIG_OPTION_TEST_LEGACY=%s\n' % value,
+                     'CONFIG_%s=y\n' % member]
+            for ordered in (lines, list(reversed(lines))):
+                for filter_defaults in (True, False):
+                    with self.subTest(lines=ordered, filter_defaults=filter_defaults):
+                        kc = self._load(''.join(ordered), filter_defaults)
+                        self.assertEqual(self._selection(kc), member)
+
+    def test_save_reload_preserves_selection_and_removes_legacy_name(self):
+        for value, member in (('y', 'CHOICE_TEST_YES'), ('n', 'CHOICE_TEST_NO')):
+            for filter_defaults in (True, False):
+                with self.subTest(value=value, filter_defaults=filter_defaults):
+                    kc = self._load('CONFIG_OPTION_TEST_LEGACY=%s\n' % value,
+                                    filter_defaults)
+                    kc.write_config(self.config_path, save_old=False)
+                    with open(self.config_path) as handle:
+                        saved = handle.read()
+                    self.assertNotIn('OPTION_TEST_LEGACY', saved)
+                    self.assertIn('CONFIG_%s=y\n' % member, saved)
+                    again = kconfiglib.Kconfig(self.kconfig_path, warn=False)
+                    again.load_config(self.config_path, filter_defaults=True)
+                    self.assertEqual(self._selection(again), member)
+                    self.assertEqual(again.missing_syms, [])
 
 
 class TestBlobifierRenameEndToEnd(unittest.TestCase):

@@ -6,6 +6,7 @@
 # Responsible for defining/setting:
 #   MMU_HAS_SENSOR_TOOLHEAD (and PIN_EXTRUDER_SENSOR)
 #   MMU_HAS_SENSOR_EXTRUDER (and PIN_EXTRUDER_SENSOR)
+#   CHOICE_EXTRUDER_SENSOR_TYPE (Hall settings in components/Kconfig.hall_filament_sensor)
 #   MMU_HAS_TOOLHEAD_CUTTER
 #
 # Responsible for setting:
@@ -84,13 +85,33 @@ menu "Toolhead sensors/settings"
       the extruder entry. This is normally connected to a pin on your main
       printer MCU so specify it here.
   
+  choice CHOICE_EXTRUDER_SENSOR_TYPE
+    prompt "Extruder sensor type"
+    depends on MMU_HAS_SENSOR_EXTRUDER
+    default CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH
+    help
+      Select how the extruder-entry sensor detects filament.
+      Every MMU unit using this toolhead shares the same sensor.
+
+    config CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH
+      bool "Switch"
+
+    config CHOICE_EXTRUDER_SENSOR_TYPE_HALL
+      bool "Hall filament-width sensor (two ADC pins)"
+      help
+        An analog filament-width sensor read through two ADC pins.
+        Happy Hare uses its readings as the extruder-entry endstop.
+  endchoice
+
   config PIN_EXTRUDER_SENSOR
-    prompt "Extruder sensor pin    "
+    prompt "Extruder sensor pin    " if CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH
     validator "$(pin_validator)"
     depends on MMU_HAS_SENSOR_EXTRUDER
     help
       Can also be set under "Pins" section
       $(pin_help)
+
+  source "components/Kconfig.hall_filament_sensor"
 
   config PARAM_REGISTER_TOOLHEAD_SENSORS
     boolint "Register toolhead sensors in Mainsail/Fluidd"
