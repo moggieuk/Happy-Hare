@@ -55,6 +55,40 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
             kc.syms["CHOICE_EXTRUDER_SENSOR_TYPE_HALL"].set_value(2)
             self.assertEqual({key: kc.get(key) for key in edits}, edits)
 
+    def test_disabled_entry_retains_sensor_choice(self):
+        for plus4, choice in ((True, "SWITCH"), (False, "HALL")):
+            with self.subTest(choice=choice), cfg._env(cfg._SINGLE_UNIT_ENV), tempfile.NamedTemporaryFile() as saved:
+                syms = dict(MMU_TYPE_BOX_TURTLE_1_0=True, MMU_HAS_SENSOR_EXTRUDER=True)
+                if plus4:
+                    syms["TOOLHEAD_TYPE_QIDI_PLUS4"] = True
+                kc = cfg._kconfig("entry_choice", syms)
+                selected = "CHOICE_EXTRUDER_SENSOR_TYPE_" + choice
+                kc.syms[selected].set_value(2)
+                if choice == "SWITCH":
+                    kc.syms["PIN_EXTRUDER_SENSOR"].set_value("Toolhead:PA1")
+                kc.syms["MMU_HAS_SENSOR_EXTRUDER"].set_value(0)
+                kc.write_config(saved.name)
+                kc = cfg._new_kconfig("entry_reload")
+                kc.load_config(saved.name, filter_defaults=True)
+                self.assertFalse(kc.is_enabled("MMU_HAS_SENSOR_EXTRUDER"))
+                # The installer keeps raw user values even when hidden. Check
+                # the generated config as well as the visible Kconfig selection.
+                template = "config/base/mmu.cfg"
+                extra = {"PARAM_TOTAL_NUM_GATES": kc.getint("PARAM_NUM_GATES")}
+                rendered = cfg._render_templates([template], kc, extra)
+                self.assertNotRegex(rendered[template], r"(?m)^(hall_|extruder_switch_pin)")
+                kc.syms["MMU_HAS_SENSOR_EXTRUDER"].set_value(2)
+                self.assertIs(kc.named_choices["CHOICE_EXTRUDER_SENSOR_TYPE"].selection, kc.syms[selected])
+                if choice == "SWITCH":
+                    self.assertEqual(kc.get("PIN_EXTRUDER_SENSOR"), "Toolhead:PA1")
+
+    def test_hall_prompts_grouped_under_entry(self):
+        for name in ("PIN_HALL_ADC1", "PIN_HALL_ADC2", "PARAM_HALL_CAL_DIA1", "PARAM_HALL_CAL_DIA2",
+                     "PARAM_HALL_RAW_DIA1", "PARAM_HALL_RAW_DIA2"):
+            with self.subTest(name=name):
+                node = next(node for node in self.kconfig.syms[name].nodes if node.prompt)
+                self.assertIs(node.parent.item, self.kconfig.syms["MMU_HAS_SENSOR_EXTRUDER"])
+
     def test_alignment_allowance_only_for_stock_hall_gap(self):
         for edits, expected in (({}, -2), ({"PARAM_TOOLHEAD_ENTRY_TO_EXTRUDER": 24}, 0),
                                 ({"CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH": True}, 0),

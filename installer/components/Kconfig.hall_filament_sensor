@@ -2,15 +2,9 @@
 # Pins include their MCU prefix; calibration defaults can be supplied by a toolhead preset.
 # Sourced once from Kconfig.toolhead (printer level in multi-unit installations).
 
-config PIN_HALL_ADC1
-  string
-
-config PIN_HALL_ADC2
-  string
-
-if CHOICE_EXTRUDER_SENSOR_TYPE_HALL
+if MMU_HAS_SENSOR_EXTRUDER && CHOICE_EXTRUDER_SENSOR_TYPE_HALL
   config PIN_HALL_ADC1
-    prompt "Hall sensor ADC pin 1  "
+    string "Hall sensor ADC pin 1  "
     validator "$(pin_validator)"
     keep_when_hidden
     help
@@ -18,7 +12,7 @@ if CHOICE_EXTRUDER_SENSOR_TYPE_HALL
       $(pin_help)
 
   config PIN_HALL_ADC2
-    prompt "Hall sensor ADC pin 2  "
+    string "Hall sensor ADC pin 2  "
     validator "$(pin_validator)"
     keep_when_hidden
     help
