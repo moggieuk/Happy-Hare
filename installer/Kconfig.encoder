@@ -1,6 +1,7 @@
 # Responsible for setting:
 #   MMU_HAS_ENCODER
 #   MMU_HAS_ANALOG_ENCODER
+#   MMU_HAS_PER_GATE_ENCODERS
 #
 # Encoder parameter tokens which must be inside if MMU_HAS_ENCODER clause in cfg templates:
 #   MMU_SHARED_ENCODER
@@ -22,6 +23,15 @@
 #   PARAM_ENCODER_AVERAGE_SAMPLES (if !MMU_SHARED_ENCODER)
 #   PARAM_ENCODER_FLOWRATE_SAMPLES (if !MMU_SHARED_ENCODER)
 #   PARAM_ENCODER_NO_MOVEMENT_SAMPLES (if !MMU_SHARED_ENCODER)
+#
+# With MMU_HAS_PER_GATE_ENCODERS (and !MMU_SHARED_ENCODER) one per gate replaces the unit's name,
+# type, pin and resolution:
+#   PARAM_ENCODER_<gate>
+#   PARAM_ENCODER_ANALOG_<gate>
+#   PIN_ENCODER_<gate> / PIN_ENCODER_ANALOG_<gate>
+#   PARAM_ENCODER_ANALOG_HIGH_<gate> / PARAM_ENCODER_ANALOG_LOW_<gate>
+#   PARAM_ENCODER_RESOLUTION_<gate>
+#   PARAM_GATE_POST_ENCODER_CLEARANCE (for the unit)
 #
 # Can be disabled and forced off with:
 #   select UNSELECT_MMU_HAS_ENCODER
@@ -60,8 +70,15 @@ if MMU_HAS_ENCODER
         another unit, or a [mmu_encoder ...] section in your own config. A shared
         encoder must see the filament from each MMU, so this is not common.
 
+    config MMU_HAS_PER_GATE_ENCODERS
+      prompt "Per-gate encoders?" if !MMU_SHARED_ENCODER
+      help
+        Most designs have one encoder that every gate's filament passes.
+        Select if each gate has its own, e.g. a wheel sensor in every lane.
+        Each gate then gets a menu for its encoder's name, type and pin.
+
     config PARAM_ENCODER_NAME
-      string "$(pad,36,Encoder name)" if !MMU_SHARED_ENCODER
+      string "$(pad,36,Encoder name)" if !MMU_SHARED_ENCODER && !MMU_HAS_PER_GATE_ENCODERS
       validator "$(object_name_validator)"
       help
         The Klipper object name of this unit's encoder: [mmu_encoder [[B]][[VALUE:PARAM_ENCODER_NAME]][[/B]]].
@@ -104,6 +121,9 @@ if MMU_HAS_ENCODER
 
     config MMU_HAS_ANALOG_ENCODER
       bool "Shared encoder uses analog input?" if MMU_SHARED_ENCODER && !SHARED_ENCODER_FOUND
+      @repeat var=i min=0 max=$(max_gate)@
+      default y if !MMU_SHARED_ENCODER && MMU_HAS_PER_GATE_ENCODERS && PARAM_NUM_GATES > $(i) && CHOICE_ENCODER_TYPE_ANALOG_$(i)
+      @endrepeat@
       default y if !MMU_SHARED_ENCODER && CHOICE_ENCODER_TYPE_ANALOG
       default n
       help
@@ -112,7 +132,7 @@ if MMU_HAS_ENCODER
         capability automatically. Analog encoders default to no movement validation
         or encoder homing; either can still be selected explicitly.
 
-    if !MMU_SHARED_ENCODER
+    if !MMU_SHARED_ENCODER && !MMU_HAS_PER_GATE_ENCODERS
       choice CHOICE_ENCODER_TYPE
         prompt "Type"
         default CHOICE_ENCODER_TYPE_BINKY_12
@@ -141,12 +161,12 @@ if MMU_HAS_ENCODER
             (this was the one fitted to ERCF v1.1)
 
         config CHOICE_ENCODER_TYPE_OTHER
-          bool "Other"
+          bool "Other digital encoder"
           help
             Select for any other encoder and ensure you set the resolution correctly.
 
         config CHOICE_ENCODER_TYPE_ANALOG
-          bool "Analog sensor"
+          bool "Analog encoder"
           help
             An ADC pin instead of an encoder pin, for a sensor whose reading swings
             as the filament moves (e.g. a Hall sensor on a magnet wheel). Sampled on
@@ -201,6 +221,141 @@ if MMU_HAS_ENCODER
         default 1.0
 
     endif
+
+    # --------------------------------------
+    # Per-gate encoders: one menu per gate grouping
+    # all of that gate's settings
+    # --------------------------------------
+
+    # One column for every per-gate prompt, so gates 10 and 11 line up with the rest
+    encoder_gate_pad := 32
+
+    if !MMU_SHARED_ENCODER && MMU_HAS_PER_GATE_ENCODERS
+      @repeat var=i min=0 max=$(max_gate)@
+        if PARAM_NUM_GATES > $(i)
+          menu "Gate $(i) encoder"
+
+            config PARAM_ENCODER_$(i)
+              string "$(pad,$(encoder_gate_pad),Gate $(i) encoder name)"
+              default "$(UNIT_NAME)_encoder$(i)"
+              validator "$(object_name_validator)"
+              help
+                The Klipper object name of this gate's encoder:
+                [mmu_encoder [[B]][[VALUE:PARAM_ENCODER_$(i)]][[/B]]].
+                Give two gates the same name if they share one encoder: it is
+                then set up by the first of those gates.
+                Use lowercase letters, digits, "_" and "-", starting with a letter.
+
+            # Named as an earlier gate's: that gate's menu sets the encoder up
+            config ENCODER_GATE_SHARES_$(i)
+              bool
+              @repeat var=j min=0 max=$(max_gate)@
+              default y if $(j) < $(i) && PARAM_ENCODER_$(i) = PARAM_ENCODER_$(j)
+              @endrepeat@
+              default n
+
+            comment "Shares an earlier gate's encoder, which that gate's menu sets up" if ENCODER_GATE_SHARES_$(i)
+              dim
+
+            choice CHOICE_ENCODER_TYPE_$(i)
+              prompt "$(pad,$(encoder_gate_pad),Gate $(i) encoder type)" if !ENCODER_GATE_SHARES_$(i)
+              default CHOICE_ENCODER_TYPE_BINKY_12_$(i)
+              help
+                Select the base of the encoder design. This will set the default resolution.
+
+              config CHOICE_ENCODER_TYPE_BINKY_8_$(i)
+                bool "Binky 8 vane wheel"
+
+              config CHOICE_ENCODER_TYPE_BINKY_10_$(i)
+                bool "Binky 10 vane wheel"
+
+              config CHOICE_ENCODER_TYPE_BINKY_12_$(i)
+                bool "Binky 12 vane wheel"
+
+              config CHOICE_ENCODER_TYPE_TCRT5000_$(i)
+                bool "TCRT 5000 based"
+
+              config CHOICE_ENCODER_TYPE_OTHER_$(i)
+                bool "Other digital encoder"
+                help
+                  Select for any other encoder and ensure you set the resolution correctly.
+
+              config CHOICE_ENCODER_TYPE_ANALOG_$(i)
+                bool "Analog encoder"
+                help
+                  An ADC pin instead of an encoder pin, for a sensor whose reading swings
+                  as the filament moves (e.g. a Hall sensor on a magnet wheel). Sampled on
+                  the host: for coarse sensors (several mm per pulse) only, and not for
+                  encoder homing or move validation. A fine encoder needs a digital pin.
+            endchoice
+
+            config PARAM_ENCODER_ANALOG_$(i)
+              bool
+              default y if CHOICE_ENCODER_TYPE_ANALOG_$(i)
+              default n
+
+            config PIN_ENCODER_$(i)
+              string
+              prompt "$(pad,$(encoder_gate_pad),Gate $(i) encoder pin)" if !CHOICE_ENCODER_TYPE_ANALOG_$(i) && !ENCODER_GATE_SHARES_$(i)
+              validator "$(pin_validator)"
+              help
+                $(pin_help)
+
+            config PIN_ENCODER_ANALOG_$(i)
+              string
+              prompt "$(pad,$(encoder_gate_pad),Gate $(i) encoder analog pin)" if CHOICE_ENCODER_TYPE_ANALOG_$(i) && !ENCODER_GATE_SHARES_$(i)
+              validator "$(pin_validator)"
+              help
+                $(pin_help)
+
+            config PARAM_ENCODER_ANALOG_HIGH_$(i)
+              float
+              prompt "$(pad,$(encoder_gate_pad),Gate $(i) analog high threshold)" if CHOICE_ENCODER_TYPE_ANALOG_$(i) && !ENCODER_GATE_SHARES_$(i)
+              default 0.72
+              help
+                analog_high: a pulse is counted when the reading rises past this
+                (fraction of the ADC's full scale, 0-1). Set it between the middle
+                and the top of the reading's range as the wheel turns.
+
+            config PARAM_ENCODER_ANALOG_LOW_$(i)
+              float
+              prompt "$(pad,$(encoder_gate_pad),Gate $(i) analog low threshold)" if CHOICE_ENCODER_TYPE_ANALOG_$(i) && !ENCODER_GATE_SHARES_$(i)
+              default 0.58
+              help
+                analog_low: a pulse is counted when the reading falls past this
+                (fraction of full scale). Must be below the high threshold: the gap
+                between them keeps noise from counting.
+
+            config PARAM_ENCODER_RESOLUTION_$(i)
+              float
+              prompt "$(pad,$(encoder_gate_pad),Gate $(i) uncalibrated resolution)" if !ENCODER_GATE_SHARES_$(i)
+              default 0.7059 if CHOICE_ENCODER_TYPE_TCRT5000_$(i)
+              default 0.979  if CHOICE_ENCODER_TYPE_BINKY_12_$(i)
+              default 1.175  if CHOICE_ENCODER_TYPE_BINKY_10_$(i)
+              default 1.469  if CHOICE_ENCODER_TYPE_BINKY_8_$(i)
+              default 1.0    if CHOICE_ENCODER_TYPE_OTHER_$(i)
+              default 5.0    if CHOICE_ENCODER_TYPE_ANALOG_$(i)
+              default 1.0
+              help
+                Filament movement (mm) for each sensor pulse. Only an initial value:
+                it is overridden by calibration.
+                (defaults are based on a 23.5mm rotation distance BMG gear)
+
+          endmenu
+        endif
+      @endrepeat@
+    endif
+
+    config PARAM_GATE_POST_ENCODER_CLEARANCE
+      float
+      prompt "$(pad,36,Clear path past each encoder)" if !MMU_SHARED_ENCODER && MMU_HAS_PER_GATE_ENCODERS
+      default 0
+      help
+        The length (mm) of a gate's own path past its encoder, before the gates
+        merge. While one gate is loaded, another can be preloaded or NFC scanned
+        to its encoder only if this covers how far homing and a scan can push
+        the filament. 0 or less means not known, so those are refused while a
+        gate is loaded.
 
     config PARAM_GATE_ENDSTOP_TO_ENCODER
       float "$(pad,36,Gate endstop to encoder distance)"

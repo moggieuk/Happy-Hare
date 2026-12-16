@@ -99,6 +99,7 @@ class MmuPreloadCommand(BaseCommand):
             filament_pos == FILAMENT_POS_UNLOADED
             or preload_endstop == SENSOR_GATE_NONE
             or mmu.sensor_manager.has_gate_sensor(SENSOR_EXIT_PREFIX, gate)
+            or (preload_endstop == SENSOR_ENCODER and preload_unit.encoder_path_is_private(gate, current_gate))
             or (
                    not is_unloaded
                    and preload_unit is not active_unit

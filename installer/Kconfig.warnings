@@ -100,8 +100,14 @@ config W7
 @endrepeat@
 
 config W8
-    def_bool y if MMU_HAS_ENCODER && !MMU_SHARED_ENCODER && \
+    def_bool y if MMU_HAS_ENCODER && !MMU_SHARED_ENCODER && !MMU_HAS_PER_GATE_ENCODERS && \
         ((PIN_ENCODER = "" && !CHOICE_ENCODER_TYPE_ANALOG) || (PIN_ENCODER_ANALOG = "" && CHOICE_ENCODER_TYPE_ANALOG))
+
+@repeat var=i min=0 max=$(max_gate)@
+config W8
+    def_bool y if MMU_HAS_ENCODER && !MMU_SHARED_ENCODER && MMU_HAS_PER_GATE_ENCODERS && PARAM_NUM_GATES > $(i) && !ENCODER_GATE_SHARES_$(i) && \
+        ((PIN_ENCODER_$(i) = "" && !CHOICE_ENCODER_TYPE_ANALOG_$(i)) || (PIN_ENCODER_ANALOG_$(i) = "" && CHOICE_ENCODER_TYPE_ANALOG_$(i)))
+@endrepeat@
 
 config W9
     def_bool y if MMU_HAS_SENSOR_SHARED_EXIT && PIN_SHARED_EXIT_SENSOR = ""
@@ -175,11 +181,11 @@ config W20
 
 config W21
     def_bool y if MMU_HAS_HEATER && !MMU_HAS_PER_GATE_CONFIG && !CUSTOM_HEATER_FAN_SETUP && \
-        !MMU_HAS_HEATER_FANS
+        !CUSTOM_HEATER_FAN_INCLUDED && !MMU_HAS_HEATER_FANS
 
 config W21
     def_bool y if MMU_HAS_HEATER && MMU_HAS_HEATER_FANS && !MMU_HAS_PER_GATE_CONFIG && \
-        !CUSTOM_HEATER_FAN_SETUP && PIN_HEATER_FAN = ""
+        !CUSTOM_HEATER_FAN_SETUP && !CUSTOM_HEATER_FAN_INCLUDED && PIN_HEATER_FAN = ""
 
 @repeat var=i min=0 max=$(max_gate)@
 config W21

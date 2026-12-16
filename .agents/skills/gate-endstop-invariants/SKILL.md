@@ -30,7 +30,10 @@ endstop in `SHARED_GATE_ENDSTOPS` (`mmu_constants.py`):
 - **Encoder**: true iff filament is loaded, a *different* gate is selected,
   and that gate belongs to the same unit — this becomes inert once the
   caller has already switched `gate_selected` to the target gate, so **this
-  check must run before `select_gate()`**, not after.
+  check must run before `select_gate()`**, not after. One exception: two
+  gates that each have their own wheel (`MmuUnit.encoder_path_is_private()`)
+  don't block each other once `gate_post_encoder_clearance` is set and
+  covers the homing reach; gates that share a wheel always block.
 
 Existing call sites to model a new one on: `commands/mmu_nfc_scan.py`,
 `commands/mmu_preload.py`, `_check_path_unloaded()` in

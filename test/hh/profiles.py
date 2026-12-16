@@ -682,6 +682,26 @@ QIDI_PLUS4 = Profile(
         'extruder': 900.0 - 24.0,
     })
 
+# The Plus4 machine with an encoder on every gate instead of the hub's motion sensor: four
+# wheels on spare Box inputs, each ahead of the point where the gates merge. Per-gate
+# encoders as menuconfig generates them, on a machine that also has the hall sensor.
+QIDI_PLUS4_ENCODER_PER_GATE = QIDI_PLUS4.derive(
+    'qidi_plus4_encoder_per_gate',
+    syms={
+        'MMU_HAS_PER_GATE_ENCODERS': True,
+        'PIN_ENCODER_0': 'unit0:PA1',
+        'PIN_ENCODER_1': 'unit0:PA2',
+        'PIN_ENCODER_2': 'unit0:PA3',
+        'PIN_ENCODER_3': 'unit0:PA4',
+    },
+    description='QIDI Box 1.0 (4 gates), Plus4 · NFC RC522 · encoder per gate · cut tip before extruder',
+    filament_layout={
+        'mmu_shared_exit': 150.0,
+        'mmu_encoder': 100.0,
+        'extruder_entry': 900.0,
+        'extruder': 900.0 - 24.0,
+    })
+
 # QuattroBox v2 on its Chameleon X5 board, which supplies nearly everything as defaults: eject
 # buttons, a Binky encoder at the hub, a proportional buffer on the T2 port, the heater on HEAT0
 # averaging two Generic 3950 (100K NTC, beta 3950) thermistors, a Chamber BME280 as the
@@ -1253,6 +1273,7 @@ BOXTURTLE_MAX_GATES = BOXTURTLE.derive(
 # deliberately absent: one is synthetic and the other needs EXTRA_EXTRUDER_STUB. So is the
 # TD-1 profile with no scanner, which runs as a plain BoxTurtle.
 CONSOLE_PROFILES = (ERCF_VVD, ERCF_QUATTROBOX, BOXTURTLE2_ERCF, ERCF_MMU_CUTTER, BOXTURTLE, TRADRACK, TRADRACK_ENCODER, THREE_MS, CHAMELEON, HTLF, PICO_MMU, MMX, KMS, NIGHT_OWL, QIDI, QIDI_BLOBIFIER, QIDI_PLUS4,
+                    QIDI_PLUS4_ENCODER_PER_GATE,
                     QUATTROBOX_V2, EMU, EMU_EBB, EMU_EMB_C, ENCODER,
                     NFC_SINGLE, NFC_PER_GATE, NFC_PER_GATE_SPARSE, NFC_NEIGHBOR_CHECK,
                     NFC_NEIGHBOR_EVICT, NFC_GATE_CLEAR,

@@ -129,12 +129,13 @@ class MmuFilamentMovement:
         if endstop not in SHARED_GATE_ENDSTOPS:
             return False
         if endstop == SENSOR_ENCODER:
-            # Also with an encoder per gate: the gate's own wheel says nothing about the merge
-            # downstream, which the loaded filament still occupies
+            # A gate with its own wheel is homed only if gate_post_encoder_clearance says the
+            # merge downstream is out of reach
             unit = self.mmu_unit(gate)
             return (self.filament_pos != FILAMENT_POS_UNLOADED
                     and self.gate_selected != gate
-                    and unit.owns_gate(self.gate_selected))
+                    and unit.owns_gate(self.gate_selected)
+                    and not unit.encoder_path_is_private(gate, self.gate_selected))
         shared_name = self.sensor_manager.get_qualified_endstop_name(endstop, mmu_unit=self.mmu_unit(gate), gate=gate)
         return self.sensor_manager.check_event_sensor(shared_name, gate) is True
 

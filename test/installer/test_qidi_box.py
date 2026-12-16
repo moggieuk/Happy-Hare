@@ -118,6 +118,9 @@ class TestQidiBoxProfile(unittest.TestCase):
         self.assertFalse(without_dryer.is_enabled("MMU_HAS_ENVIRONMENT_SENSOR"))
         self.assertFalse(without_dryer.is_enabled("MMU_HAS_HEATER"))
 
+    def test_misc_hardware_heater_fans_raise_no_missing_fan_warning(self):
+        self.assertFalse(self.kconfig.is_enabled("W21"))
+
     def test_stock_sensors_buffer_and_standard_dryer_setup_are_enabled(self):
         for symbol in (
             "MMU_HAS_SENSOR_ENTRY",
