@@ -476,6 +476,17 @@ class HHConfig(ConfigBuilder):
 
                     self.used_options.add((section, option))
 
+            # Legacy hand-configured hall sensors predate the menuconfig toggle.
+            # Never restore a second extruder sensor over an active switch.
+            if (section_type == "mmu_toolhead" and self.has_section(section)
+                    and (section, "hall_sensor_endstop") not in kconfig_keys
+                    and not (self.get(section, "hall_sensor_endstop") == "extruder"
+                             and builder.get(section, "extruder_switch_pin"))):
+                for option in self.options(section):
+                    if option.startswith("hall_") and not builder.has_option(section, option):
+                        builder.copy_option(self, section, option, before_section_tail=True)
+                        self.used_options.add((section, option))
+
             managed = managed_options.get(section, managed_options.get(section_type))
             optional = optional_options.get(section, optional_options.get(section_type, frozenset()))
             if managed is not None and not sensor_type_changed and self.has_section(section):

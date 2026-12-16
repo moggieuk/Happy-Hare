@@ -109,6 +109,46 @@ class _Install(unittest.TestCase):
         return {key: reason for key, _value, reason in analysis.kept}
 
 
+class TestHallRefresh(_Install):
+    SYMS = {"MMU_HAS_SENSOR_EXTRUDER": True, "PIN_EXTRUDER_SENSOR": "PA1"}
+
+    def test_switch_to_hall_without_baseline(self):
+        self.edit("mmu.cfg", "extruder_switch_pin", "OldMCU:PA3")
+        with cfg._env(self.env):
+            kc = cfg._kconfig("switch_to_hall", dict(self.SYMS, MMU_TYPE_BOX_TURTLE_1_0=True,
+                                                      TOOLHEAD_TYPE_QIDI_PLUS4=True))
+            kc.write_config(self.kconfig)
+        result = self.build_file("config/base/mmu.cfg", "mmu.cfg", "refresh")
+        self.assertEqual(result.get("mmu_toolhead default", "hall_sensor_endstop"), "extruder")
+        self.assertFalse(result.has_option("mmu_toolhead default", "extruder_switch_pin"))
+
+    def test_hall_to_switch_without_baseline(self):
+        path = self.path("mmu.cfg")
+        with open(path) as f:
+            text = f.read()
+        with open(path, "w") as f:
+            hall = "hall_sensor_endstop: extruder\nhall_adc1: PA2\nhall_adc2: PA3"
+            f.write(re.sub(r"(?m)^extruder_switch_pin.*$", hall, text))
+        result = self.build_file("config/base/mmu.cfg", "mmu.cfg", "refresh")
+        self.assertEqual(result.get("mmu_toolhead default", "extruder_switch_pin"), "PA1")
+        self.assertFalse(result.has_option("mmu_toolhead default", "hall_sensor_endstop"))
+
+    def test_switch_pin_import(self):
+        self.edit("mmu.cfg", "extruder_switch_pin", "PA3")
+        self.assertEqual(self.by_symbol(self.analyse())["PIN_EXTRUDER_SENSOR"].kconfig_value, "PA3")
+
+    def test_legacy_hall_refresh(self):
+        self.edit("mmu.cfg", "extruder_switch_pin", "")
+        path = self.path("mmu.cfg")
+        with open(path) as f:
+            text = f.read()
+        with open(path, "w") as f:
+            f.write(text.replace("#hall_sensor_endstop:", "hall_sensor_endstop:")
+                    .replace("#hall_adc1:", "hall_adc1: Toolhead:PA2").replace("#hall_adc2:", "hall_adc2:"))
+        result = self.build_file("config/base/mmu.cfg", "mmu.cfg", "refresh")
+        self.assertEqual(result.get("mmu_toolhead default", "hall_adc1"), "Toolhead:PA2")
+
+
 class TestCandidates(_Install):
 
     def test_an_untouched_install_has_nothing_to_import(self):
@@ -837,6 +877,17 @@ class _Pipeline(object):
                 with open(os.path.join(dest_dir, name)) as f:
                     built[name] = f.read()
         return built
+
+
+class TestHallDisable(_Pipeline, _Install):
+    PROFILE = "qidi_plus4"
+
+    def test_explicit_disable_wins_over_installed_hall(self):
+        self.import_pass([(self.kconfig, self.env)], apply=False)
+        self.menuconfig(self.kconfig, self.env, CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH=2)
+        targets = [(self.kconfig, "config/base/mmu.cfg", "mmu.cfg")]
+        text = self.build_all(targets, self.env, baseline=True)["mmu.cfg"]
+        self.assertNotRegex(text, r"(?m)^hall_")
 
 
 class TestRefreshPipeline(_Pipeline, _Install):
