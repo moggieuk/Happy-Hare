@@ -708,11 +708,9 @@ class Session:
         """
         Cut the filament as the shipped _MMU_CUT_TIP would, and report where it was cut.
 
-        The extruder and the filament no longer move by the same amount, which is what a cut
-        is. The extruder retracts retract_length then rip_length (the pushback nets to zero);
-        the filament's tip ends up blade_pos + rip_length behind the nozzle, the fragment in
-        front of the blade staying in the hotend. Both start from the retraction already in
-        place, as the macro's effective_retract_length does.
+        Before the extruder the rip pushes the detached fragment forward and leaves
+        the upstream tip at the blade. After the extruder the rip retracts the tip.
+        Pushback nets to zero in both cases.
 
         HH takes the cut position from output_park_pos and refuses a 0 there, so the effect
         sets it as the macro's SET_GCODE_VARIABLE would.
@@ -725,16 +723,16 @@ class Session:
         already_retracted = (
             float(self.mmu.mmu_unit().extruder_wrapper.get_status(0)['extruder_filament_remaining'])
             + float((getattr(park, 'variables', {}) or {}).get('retracted_length', 0.) or 0.))
-        retract = max(retract_length - already_retracted, 0.) + rip_length
-        severed = max(blade_pos - already_retracted, 0.) + rip_length
-        macro.variables = dict(macro.variables, output_park_pos=blade_pos + rip_length)
+        before = str(variables.get('cutter_before_extruder', False)).lower() == 'true'
+        tip_rip = 0. if before else rip_length
+        park_pos = blade_pos + tip_rip
+        retract = max(retract_length - already_retracted, 0.) + (-rip_length if before else rip_length)
+        severed = max(park_pos - already_retracted, 0.)
+        macro.variables = dict(macro.variables, output_park_pos=park_pos)
 
         stepper, model, gate = self._extruder_and_filament()
         if model is not None and model._nozzle_position(gate) != float('inf'):
-            # The blade cuts where it physically is, so the tip ends blade_pos + rip_length
-            # behind the nozzle even when HH's idea of the filament position is off (e.g. a
-            # wrong toolhead_entry_to_extruder). Same as above when that idea is right.
-            severed = max(model.tip[gate] - (model._nozzle_position(gate) - blade_pos - rip_length), 0.)
+            severed = max(model.tip[gate] - (model._nozzle_position(gate) - park_pos), 0.)
         if stepper is not None:
             # Whole steps, as a G1 moves, so HH's measured travel and thus the fragment it
             # derives do not depend on the stepper's starting phase
@@ -745,12 +743,12 @@ class Session:
         telemetry.state('filament_cut', cutter='toolhead', blade_pos=blade_pos,
             unit=self.mmu.mmu_unit().name, gate=gate, origin='harness_cut_tip')
         with telemetry.operation() as operation:
-            operation.start(source='harness_cut_tip', label='Post-cut retraction',
+            operation.start(source='harness_cut_tip', label='Cut and push fragment' if before else 'Post-cut retraction',
                 unit=self.mmu.mmu_unit().name, gate=gate, motor_mode='extruder',
-                requested_mm=-retract, filament_travel_mm=-rip_length,
-                speed_mm_s=retract / self.MACRO_DURATION,
+                requested_mm=-retract, filament_travel_mm=-tip_rip,
+                speed_mm_s=abs(retract) / self.MACRO_DURATION,
                 acceleration_mm_s2=None, homing=False, endstop=None)
-            total = max(retract, severed)
+            total = max(abs(retract), severed)
             for amount in self._spend_macro_time(movement=-total):
                 if total:
                     self._move_extruder(stepper, amount * retract / total)
@@ -1834,8 +1832,8 @@ class _SensorHandle:
     def kind(self):
         """
         'switch'       - a real switch pin, driven through the buttons callback
-        'hall'         - hall filament width sensor (MmuHallEndstop) on two ADC pins; driven
-                         by feeding both pins the readings of a filament or of none
+        'hall'         - hall filament width sensor (MmuHallEndstop) on one or two ADC pins; driven
+                         by feeding the configured pins the readings of a filament or of none
         'proportional' - ADC backed (MmuProportionalSensor); driven by feeding a value
         'virtual'      - derived/virtual endstop sensor; driven via trigger_handler
 
@@ -1888,7 +1886,7 @@ class _SensorHandle:
 
     def _feed_hall(self, present):
         """
-        Feed both ADC pins what the sensor would read with a 1.75mm filament in it, or with
+        Feed the configured ADC pins what the sensor would read with a 1.75mm filament in it, or with
         none, using the sensor's own calibration to turn a diameter into raw readings. The
         sensor smooths its diameter over successive readings, so keep feeding until the
         state flips, as a real one would over a few report intervals.
@@ -1897,10 +1895,11 @@ class _SensorHandle:
         diameter = self.HALL_FILAMENT_DIAMETER if present else 0.
         slope = (sensor.dia2 - sensor.dia1) / (sensor.rawdia2 - sensor.rawdia1)
         raw = max(0., (diameter - sensor.dia1) / slope + sensor.rawdia1)
-        value = raw / 2 / 10000.    # Each pin's share, as the 0..1 reading HH scales by 10000
+        pins = [adc for adc in (sensor.mcu_adc, sensor.mcu_adc2) if adc is not None]
+        value = raw / len(pins) / 10000.
         for _ in range(50):
-            sensor.mcu_adc.feed(value)
-            sensor.mcu_adc2.feed(value)
+            for adc in pins:
+                adc.feed(value)
             if (sensor.diameter > sensor.hall_min_diameter) == present:
                 return
         raise AssertionError('hall sensor %r never read %s' % (self.name, 'filament' if present else 'empty'))

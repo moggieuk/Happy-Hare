@@ -38,6 +38,10 @@ if TOOLHEAD_TYPE_QIDI_PLUS4
   # (20), or the cut check expects the sensor clear and flags every good cut as not cut.
   config PARAM_TOOLHEAD_ENTRY_TO_EXTRUDER
     default 22
+  # Leave the gear-only alignment short, then take up the remaining 2 mm
+  # on the final feed. Keep the actual gear and blade distances for cutting.
+  config PARAM_TOOLHEAD_OOZE_REDUCTION
+    default -2 if CHOICE_EXTRUDER_SENSOR_TYPE_HALL && !MMU_HAS_SENSOR_TOOLHEAD && PARAM_TOOLHEAD_ENTRY_TO_EXTRUDER = 22
   config PARAM_TOOLHEAD_RESIDUAL_FILAMENT
     default 2
 

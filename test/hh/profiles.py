@@ -676,6 +676,9 @@ QIDI_PLUS4 = Profile(
     # sits where it was measured on a real Plus4, 24 mm above the gears, rather than where
     # the config's toolhead_entry_to_extruder says, so a wrong config value shows.
     filament_layout={
+        # Keep both sensors covered through the 480 mm NFC scan, as on qidi.
+        'mmu_pre_gate': -400.0,
+        'mmu_entry': -400.0,
         'mmu_shared_exit': 150.0,
         'mmu_encoder': 150.0,
         'extruder_entry': 900.0,

@@ -19,13 +19,35 @@ import sys
 import unittest
 from unittest import mock
 
-from test.hh import profiles, session
+from test.hh import install, profiles, session
 
 logging.getLogger().setLevel(logging.CRITICAL)
 
 FILAMENT_POS_UNLOADED = 0
 FILAMENT_POS_LOADED = 10
 TIP_AT_GATE = -40.0
+
+
+class TestCalibration(unittest.TestCase):
+
+    def test_one_adc(self):
+        profile = profiles.get('qidi_plus4').derive('one_adc', syms={
+            'PIN_HALL_ADC2': '', 'PARAM_HALL_RAW_DIA1': 4000, 'PARAM_HALL_RAW_DIA2': 5000})
+        hh = session(profile)
+        self.addCleanup(hh.close)
+        hh.boot()
+        hall = hh.sensor('extruder')
+        self.assertIsNone(hall.sensor.mcu_adc2)
+        for present in (True, False):
+            hall._feed_hall(present)
+            self.assertEqual(hall.present, present)
+
+    def test_equal_raw_points_rejected(self):
+        install()
+        from extras.mmu.unit.mmu_toolhead_wrapper import MmuHallEndstop
+        config = mock.Mock(error=ValueError)
+        with self.assertRaisesRegex(ValueError, 'hall_raw_dia1.*hall_raw_dia2'):
+            MmuHallEndstop(config, 'extruder', 'PA2', 'PA3', 1.5, 14397, 2., 14397)
 
 
 class Plus4Case(unittest.TestCase):
@@ -95,6 +117,19 @@ class TestSharedHallSensor(unittest.TestCase):
 
 class TestLoad(Plus4Case):
 
+    def test_final_feed_covers_the_alignment_gap(self):
+        with mock.patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move:
+            self.load()
+        distances = {call.args[0]: call.args[1] for call in move.call_args_list if len(call.args) >= 2}
+        self.assertEqual(distances['Aligning filament to extruder gear'], 22)
+        # 24 mm to the gears, 72 mm to the nozzle, less 2 mm of residual filament.
+        self.assertEqual(distances['Loading filament to nozzle'], 24 + 72 - 2 - 22)
+
+    def test_scan_stays_over_entry(self):
+        layout = profiles.get('qidi_plus4').filament_layout
+        for name in ('mmu_pre_gate', 'mmu_entry'):
+            self.assertLess(layout[name], layout['mmu_shared_exit'] - 480.)
+
     def test_load_homes_at_the_extruder_on_the_hall_sensor(self):
         self.assertFalse(self.hall.present)
         self.load()
@@ -117,6 +152,11 @@ class TestUnload(Plus4Case):
         super().setUp()
         self.load()
         self.moves.clear()
+
+    def test_cut_parks_at_blade(self):
+        self.hh.run_gcode('MMU_UNLOAD')
+        macro = self.hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP')
+        self.assertEqual(macro.variables['output_park_pos'], 92.)
 
     def test_hall_sensor_reads_clear_after_unload(self):
         self.hh.run_gcode('MMU_UNLOAD')
