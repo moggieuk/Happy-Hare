@@ -43,7 +43,8 @@ HH_DEFAULT_TOKEN = " #~DEFAULT~#"
 _STRING_VALUE_RE = re.compile(r'^"((?:[^\\"]|\\.)*)"$')
 _UNESCAPE_RE = re.compile(r"\\(.)")
 
-Kind = collections.namedtuple("Kind", "has shared name exports")
+# per_gate: set when the unit has one of its own per gate, so none under 'name' to share
+Kind = collections.namedtuple("Kind", "has shared name exports per_gate")
 
 # What a sharer takes from its owner, and its value when the owner's file doesn't set it
 Export = collections.namedtuple("Export", "symbol absent")
@@ -57,12 +58,14 @@ KINDS = {
                  Export("MMU_HAS_SENSOR_BUFFER_TENSION", "n"),
                  Export("MMU_HAS_SENSOR_BUFFER_PROPORTIONAL", "n"),
                  Export("PARAM_BUFFER_SPRING_STATE", "none")),
+        per_gate=None,
     ),
     "encoder": Kind(
         has="MMU_HAS_ENCODER",
         shared="MMU_SHARED_ENCODER",
         name="PARAM_ENCODER_NAME",
         exports=(Export("MMU_HAS_ANALOG_ENCODER", "n"),),
+        per_gate="MMU_HAS_PER_GATE_ENCODERS",
     ),
 }
 
@@ -111,7 +114,8 @@ def export_value(values, export):
 
 
 def is_owner(values, kind):
-    return values.get(kind.has) == "y" and values.get(kind.shared) != "y"
+    return values.get(kind.has) == "y" and values.get(kind.shared) != "y" and \
+        not (kind.per_gate and values.get(kind.per_gate) == "y")
 
 
 def owned_name(unit, values, kind):

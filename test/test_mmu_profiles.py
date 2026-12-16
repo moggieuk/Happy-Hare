@@ -75,6 +75,7 @@ BOOTABLE = {
     'night_owl': (2, 'VirtualSelector'),
     'qidi': (4, 'VirtualSelector'),
     'qidi_plus4': (4, 'VirtualSelector'),
+    'qidi_plus4_encoder_per_gate': (4, 'VirtualSelector'),
     'quattrobox_v2': (4, 'VirtualSelector'),
     'emu': (5, 'VirtualSelector'),
     'emu_ebb': (5, 'VirtualSelector'),
@@ -610,6 +611,14 @@ class TestEveryBootableProfile(unittest.TestCase):
         cutter = hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS').variables
         self.assertTrue(cutter['cutter_before_extruder'])
         self.assertGreater(cutter['blade_pos'], unit.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
+
+    def test_qidi_plus4_encoder_per_gate(self):
+        """The same machine with an encoder on every gate, as menuconfig generates them."""
+        hh = self._check('qidi_plus4_encoder_per_gate')
+        from extras.mmu.unit.mmu_toolhead_wrapper import MmuHallEndstop
+        unit = hh.mmu.mmu_unit(0)
+        self.assertIsInstance(unit.toolhead_wrapper.sensors['extruder'], MmuHallEndstop)
+        self.assertEqual([e.name for e in unit.encoders], ['unit0_encoder%d' % g for g in range(4)])
         hh.pins.assert_bound('PA2', 'adc')
         hh.pins.assert_bound('PA3', 'adc')
 

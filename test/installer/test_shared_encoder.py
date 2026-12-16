@@ -31,8 +31,8 @@ def _single(syms):
 class TestSharedEncoderMenu(unittest.TestCase):
 
     def test_the_shared_question_comes_first_then_the_name(self):
-        self.assertEqual(_menu_prompts(_single(ENCODER_OWNER), 'Encoder config')[:2],
-                         ['Use shared encoder?', 'Encoder name'])
+        self.assertEqual(_menu_prompts(_single(ENCODER_OWNER), 'Encoder config')[:3],
+                         ['Use shared encoder?', 'Per-gate encoders?', 'Encoder name'])
         self.assertEqual(_menu_prompts(_single(_sharing(ENCODER_OWNER)), 'Encoder config')[:2],
                          ['Use shared encoder?', 'Shared encoder object name'])
 
