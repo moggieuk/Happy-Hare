@@ -1818,7 +1818,9 @@ class MmuFilamentMovement:
             self.log_debug("Extruder entrance%s found after %.1fmm move (%d steps), encoder measured %.1fmm (delta %.1fmm)"
                     % (" not" if not homed else "", step*(i+1), i+1, measured, delta))
 
-        if delta > 5.0:
+        # The colliding step is expected to slip. More than encoder noise before it is not
+        slip = delta - sdelta if homed else delta
+        if slip > self.encoder().movement_min():
             self.log_warning(
                 "Warning: Significant slippage was detected whilst homing to "
                 "the extruder. Consider reducing "

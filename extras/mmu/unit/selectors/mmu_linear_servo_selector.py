@@ -79,6 +79,7 @@ class LinearServoSelector(LinearSelector):
     and supporting the additional servo-related commands and behaviors.
     """
     PARAMS_CLS = LinearServoSelectorParameters
+    can_measure_spring = True
 
     def __init__(self, config, mmu_unit, params):
         super().__init__(config, mmu_unit, params)

@@ -401,7 +401,7 @@ class MmuCalibrateBowdenCommand(CalibrationMixin, BaseCommand):
         )
         can_auto_calibrate = mmu_unit.has_encoder() or can_use_sensor
 
-        if not can_auto_calibrate and not manual:
+        if not can_auto_calibrate and not manual and not collision:
             mmu.log_always(
                 "No encoder or extruder entry sensor available.\n"
                 "Use manual calibration method:\n"
@@ -411,9 +411,20 @@ class MmuCalibrateBowdenCommand(CalibrationMixin, BaseCommand):
             return
 
         extruder_homing_max = gcmd.get_float('HOMING_MAX', 150, above=0.)
-        approx_bowden_length = gcmd.get_float('BOWDEN_LENGTH', mmu_unit.p.bowden_homing_max if (manual or can_use_sensor) else None, above=0.)
+        use_collision = not manual and (collision or not can_use_sensor)
+        approx_bowden_length = gcmd.get_float('BOWDEN_LENGTH', None if use_collision else mmu_unit.p.bowden_homing_max, above=0.)
         if approx_bowden_length is None:
             raise gcmd.error("Must specify 'BOWDEN_LENGTH=x' where x is slightly LESS than your estimated bowden length to give room for homing")
+
+        if use_collision:
+            if not mmu_unit.has_encoder():
+                raise gcmd.error("Collision calibration requires an encoder. Use sensor or manual calibration instead")
+            if mmu.drive(gate).tmc_obj() is None and mmu_unit.p.extruder_collision_homing_current < 100:
+                mmu.log_warning(
+                    "Warning: no gear current control so 'extruder_collision_homing_current' of %d%% cannot be applied. "
+                    "Collision detection may be less reliable" % mmu_unit.p.extruder_collision_homing_current)
+        elif gcmd.get('BOWDEN_LENGTH', None) is None:
+            mmu.log_always("BOWDEN_LENGTH not specified, using 'bowden_homing_max' of %.1fmm as the homing limit" % approx_bowden_length)
 
         try:
             with mmu.wrap_sync_gear_to_extruder():

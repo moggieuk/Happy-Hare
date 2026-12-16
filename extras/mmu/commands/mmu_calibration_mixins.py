@@ -160,36 +160,44 @@ class CalibrationMixin:
             for i in range(repeats):
                 mmu.initialize_filament_position(dwell=True)
                 overshoot = mmu._load_gate(allow_retry=False)
+                pickup = mmu.get_encoder_distance(dwell=True) - overshoot # Seen by an encoder before the gate endstop
 
-                # Get close to extruder homing point based on user guidance
-                mmu._load_bowden(approximate_length, start_pos=overshoot)
+                # A collision may slip so commanded travel is not a safe retraction
+                # distance. Reverse home to the gate, which also measures the bowden
+                try:
+                    mmu._load_bowden(approximate_length, start_pos=overshoot)
+                    mmu.log_info("Finding extruder gear position (try #%d of %d)..." % (i+1, repeats))
+                    mmu._home_to_extruder(extruder_homing_max)
+                    measured = mmu.get_encoder_distance(dwell=True) - pickup + mmu.get_encoder_dead_space()
+                    spring = selector.filament_release(measure=True)
+                    measured -= spring
+                finally:
+                    # Budget covers everything the load was allowed to move
+                    reference = abs(mmu._unload_gate(
+                        extra_homing=approximate_length + extruder_homing_max + mmu_unit.p.extruder_homing_max + overshoot))
 
-                mmu.log_info("Finding extruder gear position (try #%d of %d)..." % (i+1, repeats))
-                mmu._home_to_extruder(extruder_homing_max)
-                actual = mmu.drive().get_filament_position() - mmu_unit.p.gate_parking_distance
-                measured = mmu.get_encoder_distance(dwell=True) + mmu.get_encoder_dead_space()
-                spring = selector.filament_release(measure=True) if mmu.has_encoder() else 0.
-                reference = actual - spring
+                # Gate found well short of what the encoder saw on the way in
+                if reference < measured * 0.9:
+                    mmu.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
+                    raise MmuError(
+                        "Reverse homing found the gate after %.1fmm but the encoder measured %.1fmm when loading. "
+                        "Filament may still be in the bowden" % (reference, measured))
 
-                # When homing using collision, we expect the filament to spring back.
-                if spring != 0:
+                # A selector that can measure it must see the filament spring back
+                if reference > 0 and (spring > 0 or not selector.can_measure_spring):
                     msg = (
                         "-------------------------------------------------\n"
-                        f"Pass #{i + 1}: Filament homed to extruder after {actual:.1f}mm movement\n"
+                        f"Pass #{i + 1}: Bowden measured {reference:.1f}mm by reverse homing to gate\n"
                         "-------------------------------------------------\n"
                     )
-                    if mmu.has_encoder():
-                        msg += "\n(encoder measured %.1fmm, filament sprung back %.1fmm)" % (measured - mmu_unit.p.gate_parking_distance, spring)
+                    if selector.can_measure_spring:
+                        msg += "\n(filament sprung back %.1fmm)" % spring
                     mmu.log_always(msg)
                     reference_sum += reference
                     successes += 1
                 else:
                     # No spring means we haven't reliably homed
                     mmu.log_always("Failed to detect a reliable home position on this attempt")
-
-                mmu.initialize_filament_position(dwell=True)
-                mmu._unload_bowden(reference)
-                mmu._unload_gate()
 
             if successes == 0:
                 raise MmuError("All %d attempts at homing failed. MMU needs some adjustments!" % repeats)
