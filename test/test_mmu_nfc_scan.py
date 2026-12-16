@@ -147,6 +147,18 @@ class TestJogScanFindsTag(NfcScanTestCase):
         self.assertTrue(any('filament is loaded' in e.lower() for e in self.hh.errors),
                         self.hh.errors)
 
+    def test_scan_of_another_gate_hands_back_the_loaded_gate_and_its_position(self):
+        self.fil.attach_tag(2, TAG)
+        self.preload(0)
+        self.preload(2)
+        self.hh.mmu.select_gate(0)
+        self.hh.mmu.filament_pos = FILAMENT_POS_LOADED
+
+        self.hh.run_gcode('MMU_NFC_SCAN GATE=2')
+
+        self.assertIn('tag read', ' '.join(self.hh.console).lower())
+        self.assertEqual((self.hh.mmu.gate_selected, self.hh.mmu.filament_pos), (0, FILAMENT_POS_LOADED))
+
     def test_preload_refuses_the_current_gate_when_its_filament_is_loaded(self):
         """MMU_PRELOAD has the same invariant, including on a crossload-capable MMU."""
         self.preload(0)

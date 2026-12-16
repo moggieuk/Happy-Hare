@@ -127,6 +127,8 @@ class MmuNfcScanCommand(BaseCommand):
                                 # Restore previous gate if necessary or easy
                                 if mmu.is_in_print() or active_unit.multigear or filament_pos != FILAMENT_POS_UNLOADED:
                                     mmu.select_gate(current_gate)
+                                    # filament_pos is machine-wide: hand back the loaded gate's
+                                    mmu.set_filament_pos_state(filament_pos, silent=True)
                                 else:
                                     # Lazy gate reselection - side effect of changed tool/gate
                                     mmu.gate_maps.ensure_ttg_match()
