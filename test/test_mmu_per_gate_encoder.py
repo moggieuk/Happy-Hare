@@ -197,13 +197,28 @@ class TestAddressing(PerGateTestCase):
 
 class TestSharedPath(PerGateTestCase):
 
-    def test_a_wheel_per_gate_still_protects_the_occupied_merge(self):
-        """The gate's own wheel says nothing about the path downstream the loaded gate fills."""
-        from extras.mmu.mmu_constants import SENSOR_ENCODER, FILAMENT_POS_LOADED
-        self.hh.run_gcode('MMU_SELECT GATE=0')
+    def test_a_gate_with_its_own_wheel_preloads_beside_a_loaded_gate(self):
+        from extras.mmu.mmu_constants import FILAMENT_POS_LOADED, GATE_AVAILABLE
+        self.hh.run_gcode('MMU_TEST_CONFIG GATE_HOMING_ENDSTOP=encoder GATE_PRELOAD_ENDSTOP=encoder')
+        for gate in (0, 2):
+            self.hh.place_filament(gate)
+            self.mmu.gate_maps.set_gate_status(gate, GATE_AVAILABLE)
+        self.mmu.select_gate(0)
         self.mmu.filament_pos = FILAMENT_POS_LOADED
-        self.assertTrue(self.mmu._shared_gate_path_occupied(SENSOR_ENCODER, 1))
-        self.assertFalse(self.mmu._shared_gate_path_occupied(SENSOR_ENCODER, 0))
+        at = len(self.hh.console)
+        self.hh.run_gcode('MMU_PRELOAD GATE=2')
+        self.assertTrue(any('loaded in gate 2' in l for l in self.hh.console[at:]), self.hh.console[at:])
+        self.assertEqual((self.mmu.gate_selected, self.mmu.filament_pos), (0, FILAMENT_POS_LOADED))
+
+    def test_gates_that_share_a_wheel_still_block_each_other(self):
+        from extras.mmu.mmu_constants import SENSOR_ENCODER, FILAMENT_POS_LOADED
+        hh = per_gate_session(names=['a', 'b'], pins=['unit0:PB0', 'unit0:PB1'],
+                              unit_names=['a', 'a', 'b', 'b'])
+        self.addCleanup(hh.close)
+        hh.run_gcode('MMU_SELECT GATE=0')
+        hh.mmu.filament_pos = FILAMENT_POS_LOADED
+        self.assertTrue(hh.mmu._shared_gate_path_occupied(SENSOR_ENCODER, 1))
+        self.assertFalse(hh.mmu._shared_gate_path_occupied(SENSOR_ENCODER, 2))
 
 
 class TestConfig(unittest.TestCase):

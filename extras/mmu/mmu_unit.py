@@ -785,6 +785,17 @@ class MmuUnit:
         return self.encoders[0]     # Bypass, unknown or another unit's gate
 
 
+    def encoder_path_is_private(self, gate, other_gate):
+        """
+        True if 'gate' can be homed into its encoder while 'other_gate' is loaded: each has its
+        own wheel. The path past the wheel is taken to be clear of the other gate's filament.
+        """
+        return (
+            self.owns_gate(gate) and self.owns_gate(other_gate)
+            and self.encoder_for(gate) is not self.encoder_for(other_gate)
+        )
+
+
     @property
     def encoder(self):
         """
