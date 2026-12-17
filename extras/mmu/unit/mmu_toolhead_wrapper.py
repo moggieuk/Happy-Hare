@@ -180,6 +180,9 @@ class MmuHallEndstop(MmuVirtualEndstopSensor):
         register=True
     ):
 
+        if raw_dia1 == raw_dia2:
+            raise config.error("Set hall_raw_dia1 and hall_raw_dia2 to distinct calibration readings")
+
         super().__init__(config, name, None,
             event_delay=0.5,
             events=events,

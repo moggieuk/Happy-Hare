@@ -28,6 +28,7 @@ config MMU_HAS_SENSOR_EXTRUDER
 
 config PIN_EXTRUDER_SENSOR
   string
+  keep_when_hidden
 
 config MMU_HAS_TOOLHEAD_CUTTER
   def_bool n
@@ -95,9 +96,11 @@ menu "Toolhead sensors/settings"
 
     config CHOICE_EXTRUDER_SENSOR_TYPE_SWITCH
       bool "Switch"
+      keep_when_hidden
 
     config CHOICE_EXTRUDER_SENSOR_TYPE_HALL
       bool "Hall filament-width sensor (two ADC pins)"
+      keep_when_hidden
       help
         An analog filament-width sensor read through two ADC pins.
         Happy Hare uses its readings as the extruder-entry endstop.
