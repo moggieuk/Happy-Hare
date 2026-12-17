@@ -2,7 +2,7 @@
 #
 # HH zeroes pressure advance while the tip forming and purge macros run and restores
 # whatever value was live beforehand (_wrap_pressure_advance), logging the change at INFO
-# level for a purge and DEBUG level for tip forming. If PA is already 0 when the
+# level. If PA is already 0 when the
 # wrap starts, something upstream (typically slicer wipe-tower gcode) zeroed it without
 # restoring, and HH notes that at DEBUG level so it shows in mmu.log.
 #
