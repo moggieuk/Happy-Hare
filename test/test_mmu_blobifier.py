@@ -202,8 +202,9 @@ class TestPurgeLength(BlobifierSessionMixin, unittest.TestCase):
         first = len(self.hh.console)
         self.hh.run_gcode(command)
         self.assertEqual(self.hh.errors, [])
-        report = [m for m in self.hh.console[first:] if m.startswith('BLOBIFIER: Purging')]
-        self.assertEqual(len(report), 1)
+        report = [m for m in self.hh.console[first:] if m.startswith('BLOBIFIER: Purg')]
+        self.assertEqual(len(report), 2)
+        self.assertEqual(report[1], report[0].split(',')[0].replace('Purging', 'Purged'))
         return self.toolhead.get_position()[3] - before, report[0]
 
     def test_purges_the_volume_happy_hare_calculated(self):
@@ -211,17 +212,17 @@ class TestPurgeLength(BlobifierSessionMixin, unittest.TestCase):
         length, report = self.purged('MMU_TEST_PURGE')
         expected = 200 / (0.875 ** 2 * 3.1415)
         self.assertAlmostEqual(length, expected, places=3)
-        self.assertIn('Happy Hare purge volume', report)
+        self.assertEqual(report, 'BLOBIFIER: Purging %.1fmm of filament (200.0mm\u00b3)' % expected)
 
     def test_purge_length_parameter_overrides(self):
         length, report = self.purged('BLOBIFIER PURGE_LENGTH=45.5')
         self.assertAlmostEqual(length, 45.5, places=3)
-        self.assertIn('PURGE_LENGTH parameter', report)
+        self.assertTrue(report.endswith(', from PURGE_LENGTH'), report)
 
     def test_direct_call_purges_the_minimum(self):
         length, report = self.purged('BLOBIFIER')
         self.assertAlmostEqual(length, self.minimum, places=3)
-        self.assertIn('purge_length_minimum', report)
+        self.assertTrue(report.endswith(', raised to purge_length_minimum'), report)
 
 
 class TestNotInstalled(unittest.TestCase):
