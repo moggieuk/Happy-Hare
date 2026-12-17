@@ -4688,6 +4688,8 @@ class MmuFilamentMovement:
             yield self
             return
 
+        changed = reason and initial_pa != pa
+
         if not initial_pa:
             self.log_debug(
                 "Pressure advance was already 0 when setting it %s. If this is unexpected, look for a "
@@ -4696,15 +4698,15 @@ class MmuFilamentMovement:
             )
 
         try:
-            if reason:
-                self.log_debug("Setting pressure advance %s: %.4f" % (reason, pa))
+            if changed:
+                self.log_info("Setting pressure advance %s: %.4f" % (reason, pa))
             self._set_pressure_advance(pa)
 
             yield self
 
         finally:
-            if reason:
-                self.log_debug("Restoring pressure advance: %.4f" % initial_pa)
+            if changed:
+                self.log_info("Restoring pressure advance: %.4f" % initial_pa)
             self._set_pressure_advance(initial_pa)
 
 

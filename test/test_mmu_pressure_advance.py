@@ -1,7 +1,8 @@
 # Happy Hare test harness - pressure advance around tip forming and purging.
 #
 # HH zeroes pressure advance while the tip forming and purge macros run and restores
-# whatever value was live beforehand (_wrap_pressure_advance). If PA is already 0 when the
+# whatever value was live beforehand (_wrap_pressure_advance), logging the change at INFO
+# level. If PA is already 0 when the
 # wrap starts, something upstream (typically slicer wipe-tower gcode) zeroed it without
 # restoring, and HH notes that at DEBUG level so it shows in mmu.log.
 #
@@ -95,6 +96,13 @@ class TestPurge(PressureAdvanceTestCase):
         self.assertEqual(seen, [0.0])
         self.assertNotEqual(self.hh.errors, [], 'the macro failure should be reported')
         self.assertEqual(self.pa(), CONFIG_PA)
+
+    def test_purge_logs_pa_change_at_info_level(self):
+        with mock.patch.object(self.hh.mmu, 'log_info') as info:
+            self.hh.run_gcode('MMU_TEST_PURGE')
+        logged = [c.args[0] for c in info.call_args_list]
+        self.assertTrue(any('Setting pressure advance for purging' in m for m in logged), logged)
+        self.assertTrue(any('Restoring pressure advance' in m for m in logged), logged)
 
     def test_no_already_zero_note_when_pa_is_set(self):
         with mock.patch.object(self.hh.mmu, 'log_debug') as debug:
