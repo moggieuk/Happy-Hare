@@ -185,13 +185,13 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
     def test_measured_entry_sensor_sits_above_the_blade(self):
         # Measured on a Plus4: the hall sensor is ~24mm above the gears, above the blade.
         # The cut check needs entry-to-gears above blade-to-gears to look for the sensor
-        # above the cut, and 22 keeps the gear-only push short of the gears
+        # above the cut.
         blade = float(self.kconfig.get("VAR_CUT_TIP_BLADE_POS"))
         gears = float(self.kconfig.get("PARAM_TOOLHEAD_EXTRUDER_TO_NOZZLE"))
         entry = float(self.kconfig.get("PARAM_TOOLHEAD_ENTRY_TO_EXTRUDER"))
-        self.assertEqual(entry, 22.)
+        self.assertEqual(entry, 24.)
         self.assertGreater(entry, blade - gears)
-        self.assertIn("toolhead_entry_to_extruder  : 22", self.machine)
+        self.assertIn("toolhead_entry_to_extruder  : 24", self.machine)
 
 
 
