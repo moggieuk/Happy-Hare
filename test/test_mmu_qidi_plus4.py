@@ -65,15 +65,13 @@ class Plus4Case(unittest.TestCase):
 
 
 class TestSharedHallSensor(unittest.TestCase):
+
     def test_equal_raw_points_rejected(self):
         install()
         from extras.mmu.unit.mmu_toolhead_wrapper import MmuHallEndstop
         config = mock.Mock(error=ValueError)
         with self.assertRaisesRegex(ValueError, 'hall_raw_dia1.*hall_raw_dia2'):
             MmuHallEndstop(config, 'extruder', 'PA2', 'PA3', 1.5, 14397, 2., 14397)
-
-
-
 
     def test_two_units_share_one_hall_extruder_sensor(self):
         profile = profiles.Profile('qidi_plus4_shared_hall',
