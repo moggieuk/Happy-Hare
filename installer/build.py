@@ -28,7 +28,7 @@ from pathlib import Path
 
 import kconfiglib
 from .parser   import ConfigBuilder, WhitespaceNode, PARSE_ERROR_MARKER
-from .upgrades import Upgrades, remove_legacy_hall_placeholder
+from .upgrades import Upgrades
 
 # Check for python 3.x
 if sys.version_info[0] < 3:
@@ -831,7 +831,6 @@ def build_config_file(cfg_file_basename, dest_file, kcfg, input_files, extra_par
 
     # 2.Run upgrade transform on aggregated master HH Config
     upgrade_hhconfig(hhcfg, cfg_file_basename)
-    remove_legacy_hall_placeholder(hhcfg)
 
     # 3.Render cfg template expanding KConfig parameters from read .mmu_config
     buffer = render_template(cfg_file_basename, kcfg, extra_params)

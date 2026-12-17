@@ -794,16 +794,15 @@ class TestHallRefresh(_Install):
         self.assertEqual(result.get("mmu_toolhead default", "hall_sensor_endstop"), "extruder")
         self.assertFalse(result.has_option("mmu_toolhead default", "extruder_switch_pin"))
 
-    def test_hall_to_switch_without_baseline(self):
-        path = self.path("mmu.cfg")
-        with open(path) as f:
-            text = f.read()
-        with open(path, "w") as f:
-            hall = "extruder_switch_pin:\nhall_sensor_endstop: extruder\nhall_adc1: PA2\nhall_adc2: PA3"
-            f.write(re.sub(r"(?m)^extruder_switch_pin.*$", hall, text))
+    def test_disabled_entry_preserves_hand_set_switch_pin(self):
+        with cfg._env(self.env):
+            kc = cfg._kconfig("disabled_entry", dict(MMU_TYPE_BOX_TURTLE_1_0=True,
+                                                     MMU_HAS_SENSOR_EXTRUDER=False))
+            self.assertFalse(kc.is_enabled("MMU_HAS_SENSOR_EXTRUDER"))
+            kc.write_config(self.kconfig)
+        self.edit("mmu.cfg", "extruder_switch_pin", "Toolhead:PA1")
         result = self.build_file("config/base/mmu.cfg", "mmu.cfg", "refresh")
-        self.assertEqual(result.get("mmu_toolhead default", "extruder_switch_pin"), "PA1")
-        self.assertFalse(result.has_option("mmu_toolhead default", "hall_sensor_endstop"))
+        self.assertEqual(result.get("mmu_toolhead default", "extruder_switch_pin"), "Toolhead:PA1")
 
     def test_switch_pin_import(self):
         self.edit("mmu.cfg", "extruder_switch_pin", "PA3")

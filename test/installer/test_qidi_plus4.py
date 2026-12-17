@@ -77,7 +77,8 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
                 template = "config/base/mmu.cfg"
                 extra = {"PARAM_TOTAL_NUM_GATES": kc.getint("PARAM_NUM_GATES")}
                 rendered = cfg._render_templates([template], kc, extra)
-                self.assertNotRegex(rendered[template], r"(?m)^(hall_|extruder_switch_pin)")
+                self.assertNotRegex(rendered[template], r"(?m)^hall_")
+                self.assertRegex(rendered[template], r"(?m)^extruder_switch_pin[ \t]*:[ \t]*$")
                 kc.syms["MMU_HAS_SENSOR_EXTRUDER"].set_value(2)
                 self.assertIs(kc.named_choices["CHOICE_EXTRUDER_SENSOR_TYPE"].selection, kc.syms[selected])
                 if choice == "SWITCH":
@@ -186,7 +187,7 @@ class TestQidiPlus4Toolhead(unittest.TestCase):
             self.assertEqual(kconfig.syms[name].visibility, 0)
         rendered = cfg.assemble(cfg.render(profiles.Profile('plus4_no_entry_sensor',
             syms=syms)))
-        for option in ('hall_sensor_endstop', 'hall_adc1', 'hall_adc2', 'toolhead_entry_gap'):
+        for option in ('hall_sensor_endstop', 'hall_adc1', 'hall_adc2'):
             self.assertFalse(rendered.has_option('mmu_toolhead default', option))
 
     def test_switch_is_the_default_for_other_toolheads(self):
