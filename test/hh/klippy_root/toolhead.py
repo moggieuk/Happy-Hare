@@ -161,8 +161,10 @@ class ToolHead:
         note_move = getattr(mq, 'note_toolhead_move', None)
         # The simulator lets a move take the time its speed implies (acceleration aside),
         # feeding the extruder along as it goes; elsewhere it is one step and no time.
+        # As in Klipper the speed is that of the travel, and of the extruder only when
+        # nothing else moves.
         if getattr(self.printer, 'harness_pace_toolhead', False) and mq is not None and speed > 0.:
-            shares = mq.pace_move(max(travel, abs(distance)) / speed, distance)
+            shares = mq.pace_move((travel if travel > 1e-9 else abs(distance)) / speed, distance)
         else:
             shares = (distance,)
         for share in shares:

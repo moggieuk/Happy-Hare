@@ -3481,6 +3481,17 @@ class TestToolheadMovesArePaced(unittest.TestCase):
         console.run_command('G4 P500')
         self.assertAlmostEqual(reactor.monotonic() - start, 2.5, places=3)
 
+    def test_a_move_that_travels_and_extrudes_takes_the_time_of_its_travel(self):
+        """Klipper applies the feedrate to the travel; the extruder keeps up, however far it feeds."""
+        console = self._console()
+        reactor = console.hh.reactor
+        console.run_command('G91')
+        console.run_command('M83')
+        console.hh.set_pacing(1., wall=False)
+        start = reactor.monotonic()
+        console.run_command('G1 Z1 E10 F60')
+        self.assertAlmostEqual(reactor.monotonic() - start, 1., places=3)
+
     def test_a_restored_position_is_moved_to_at_the_speed_given_in_mm_per_second(self):
         console = self._console()
         toolhead = console.hh.printer.lookup_object('toolhead')
