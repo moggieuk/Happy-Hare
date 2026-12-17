@@ -3417,7 +3417,6 @@ class MmuController(MmuFilamentMovement):
                 if self.is_mmu_paused_and_locked():
                     # Nothing else turns this heat off before RESUME or MMU_UNLOCK, so restart the
                     # pause's heater off timer once heated. Not before: it could fire inside the wait
-                    self.set_hotend_off_timer()
                     restart_hotend_off_timer = True
                 if self.psm.paused_extruder_temp is not None:
                     new_target_temp = self.psm.paused_extruder_temp
@@ -3486,6 +3485,9 @@ class MmuController(MmuFilamentMovement):
             wait = True # Always wait to warm up
 
         try:
+            if restart_hotend_off_timer:
+                self.set_hotend_off_timer()
+
             if new_target_temp > 0:
                 self._set_extruder_temperature(new_target_temp, extruder_name)
 
@@ -3493,7 +3495,7 @@ class MmuController(MmuFilamentMovement):
                 if wait and new_target_temp >= klipper_minimum_temp and abs(new_target_temp - current_temp) > self.p.extruder_temp_variance:
                     self._wait_for_extruder_temperature(new_target_temp, source, extruder_name)
         finally:
-            if restart_hotend_off_timer:
+            if restart_hotend_off_timer and self.is_mmu_paused_and_locked():
                 self.set_hotend_off_timer(self.p.disable_heater)
 
 
