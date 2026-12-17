@@ -3388,6 +3388,7 @@ class MmuController(MmuFilamentMovement):
         klipper_minimum_temp = extruder.get_heater().min_extrude_temp
         gate_temp = self._gate_temperature(self.gate_selected)
         residual_temp = self.mmu_unit().extruder_wrapper.get_filament_temp()
+        restart_hotend_off_timer = False
         self.log_trace(
             f"_ensure_safe_extruder_temperature: "
             f"current_temp={current_temp}, "
@@ -3413,6 +3414,10 @@ class MmuController(MmuFilamentMovement):
             requested_temp = prior['original'] if prior is not None and prior['raised'] else current_target_temp
             if self.is_mmu_paused() and self.psm.paused_extruder in (None, extruder_name):
                 # In a pause we always want to restore the temp we paused at
+                if self.is_mmu_paused_and_locked():
+                    # Nothing else turns this heat off before RESUME or MMU_UNLOCK, so restart the
+                    # pause's heater off timer once heated. Not before: it could fire inside the wait
+                    restart_hotend_off_timer = True
                 if self.psm.paused_extruder_temp is not None:
                     new_target_temp = self.psm.paused_extruder_temp
                     source = "pause"
@@ -3479,12 +3484,19 @@ class MmuController(MmuFilamentMovement):
                 self.log_info("Heating extruder to %s temp (%.1f%sC)" % (source, new_target_temp, UI_DEGREE))
             wait = True # Always wait to warm up
 
-        if new_target_temp > 0:
-            self._set_extruder_temperature(new_target_temp, extruder_name)
+        try:
+            if restart_hotend_off_timer:
+                self.set_hotend_off_timer()
 
-            # Optionally wait until temperature is stable or at minimum safe temp so extruder can move
-            if wait and new_target_temp >= klipper_minimum_temp and abs(new_target_temp - current_temp) > self.p.extruder_temp_variance:
-                self._wait_for_extruder_temperature(new_target_temp, source, extruder_name)
+            if new_target_temp > 0:
+                self._set_extruder_temperature(new_target_temp, extruder_name)
+
+                # Optionally wait until temperature is stable or at minimum safe temp so extruder can move
+                if wait and new_target_temp >= klipper_minimum_temp and abs(new_target_temp - current_temp) > self.p.extruder_temp_variance:
+                    self._wait_for_extruder_temperature(new_target_temp, source, extruder_name)
+        finally:
+            if restart_hotend_off_timer and self.is_mmu_paused_and_locked():
+                self.set_hotend_off_timer(self.p.disable_heater)
 
 
     def _wait_for_extruder_temperature(self, temp, source, extruder_name):
