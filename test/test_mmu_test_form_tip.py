@@ -49,9 +49,9 @@ class TestFormTipCase(unittest.TestCase):
 
         self.mmu.move_filament = record
 
-    def run_test_form_tip(self):
+    def run_test_form_tip(self, command='MMU_TEST_FORM_TIP'):
         start = len(self.hh.gcode.executed)
-        self.hh.run_gcode('MMU_TEST_FORM_TIP')
+        self.hh.run_gcode(command)
         self.assertEqual(self.hh.errors, [])
         executed = self.hh.gcode.executed[start:]
         self.assertFalse(any('FINAL_EJECT' in line for line in executed), executed)
@@ -67,6 +67,10 @@ class TestTipForming(TestFormTipCase):
     def test_ejects_after_the_macro_and_records_no_fragment(self):
         extruder = self.run_test_form_tip()
         self.assertEqual(extruder.filament_cut_fragment, 0.)
+
+    def test_extruder_only_is_a_command_option_not_a_macro_variable(self):
+        # EXTRUDER_ONLY is MMU_TEST_FORM_TIP's own parameter, so it must not be reported as an undefined variable
+        self.run_test_form_tip('MMU_TEST_FORM_TIP EXTRUDER_ONLY=1')
 
 
 class TestCutterAfterExtruderGears(TestFormTipCase):
