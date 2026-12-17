@@ -233,14 +233,6 @@ menu "Blobifier                (_BLOBIFIER)"
     float "Maximum purge length           "
     default 150
 
-  config VAR_BLOBIFIER_PURGE_LENGTH
-    float "Default purge length           "
-    default 150
-
-  config VAR_BLOBIFIER_PURGE_LENGTH_MODIFIER
-    float "Purge length modifier          "
-    default 1.0
-
   config VAR_BLOBIFIER_PURGE_LENGTH_ADDITION
     float "Purge length addition          "
     default 0
@@ -278,13 +270,6 @@ menu "Blobifier                (_BLOBIFIER)"
 
   comment "_"
   comment "_Retraction tuning"
-
-  config VAR_BLOBIFIER_INCLUDE_EXTRUDER_RESIDUAL
-    int "Include extruder residual (0/1)"
-    default 0
-    help
-      Whether to add extruder_filament_remaining to the purge length. Set to 0 if your
-      slicer purge matrix already accounts for nozzle residual to avoid over-purging.
 
   config VAR_BLOBIFIER_PURGE_PULSE_SIZE
     float "Purge pulse size (mm)          "

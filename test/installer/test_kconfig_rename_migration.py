@@ -61,6 +61,11 @@ class TestRenamedSymbolMigration(unittest.TestCase):
                 self.assertEqual(kc.get('PIN_BLOBIFIER_UART'),
                                  'unit0:PC14')
 
+    def test_the_purge_length_addition_rename_keeps_a_saved_value(self):
+        kc = self._load('CONFIG_VAR_PURGE_EXTRA_PURGE_LENGTH=7.5\n', False,
+                        table=dict(kconfiglib.HH_RENAMED_SYMBOLS))
+        self.assertEqual(kc.get('VAR_PURGE_PURGE_LENGTH_ADDITION'), '7.5')
+
     def test_a_quoted_value_is_unquoted_for_a_non_string_successor(self):
         """This is what lets a string-typed symbol become a float."""
         kc = self._load('CONFIG_PARAM_TEST_LEGACY_RESISTOR="0.050"\n', False)

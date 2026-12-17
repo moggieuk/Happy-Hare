@@ -10,7 +10,9 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
 import logging
+import math
 import unittest
+from unittest import mock
 
 from test.hh import session
 
@@ -100,6 +102,44 @@ class MaterialPurgeTestCase(unittest.TestCase):
     def test_minimum_purge_applies_to_an_identical_filament(self):
         self.hh.run_gcode('MMU_TEST_CONFIG purge_change_min_volume=100')
         self.assertEqual(self.material_volume_during_purge('PLA', 'PLA', key='toolchange_purge_volume'), [100.0])
+
+    def slicer_volumes(self, volume):
+        mmu = self.hh.mmu
+        mmu.slicer_tool_map['purge_volumes'] = [
+            [0. if x == y else volume for y in range(mmu.num_gates)] for x in range(mmu.num_gates)]
+
+    def test_multiplier_scales_only_the_slicer_volume(self):
+        mmu = self.hh.mmu
+        self.slicer_volumes(200.)
+        total, slicer, _ = mmu._calc_purge_volume(0, 1)
+        self.assertEqual(slicer, 200.)
+        self.hh.run_gcode('MMU_TEST_CONFIG purge_volume_multiplier=1.5')
+        scaled_total, scaled_slicer, _ = mmu._calc_purge_volume(0, 1)
+        self.assertEqual(scaled_slicer, 300.)
+        self.assertAlmostEqual(scaled_total - total, 100.)
+        self.assertEqual(mmu._calc_purge_volume(-1, 1)[1], 300.)
+
+    def test_residual_volume_follows_the_extruder_filament_diameter(self):
+        mmu = self.hh.mmu
+        wrapper = mmu.mmu_unit().extruder_wrapper
+        wrapper.filament_remaining_material = mmu.gate_material[1]
+        wrapper.filament_cut_fragment = 8.
+        remaining = wrapper.get_status(0)['extruder_filament_remaining']
+        extruder = self.hh.printer.lookup_object('extruder')
+        for diameter, area in ((2.85, math.pi * 1.425 ** 2), (None, math.pi * 0.875 ** 2)):
+            extruder.filament_area = diameter and area
+            self.assertAlmostEqual(mmu._calc_purge_volume(1, 1)[0], area * remaining)
+
+    def test_purge_report_keeps_the_cut_fragment_the_load_clears(self):
+        mmu = self.hh.mmu
+        self.hh.run_gcode('MMU_SELECT TOOL=0')
+        mmu.mmu_unit().extruder_wrapper.set_filament_cut_fragment(8.)
+        with mock.patch.object(mmu, 'log_debug') as debug:
+            self.hh.run_gcode('MMU_LOAD')
+        self.assertEqual(self.hh.errors, [])
+        report = [c.args[0] for c in debug.call_args_list if 'Suggested purge volume' in c.args[0]]
+        self.assertEqual(len(report), 1)
+        self.assertIn('filament_cut_fragment (previous cut): 8.0mm', report[0])
 
     def test_gate_with_no_tool_still_purges(self):
         mmu = self.hh.mmu
@@ -194,10 +234,17 @@ class ReferencePurgeMacroTestCase(unittest.TestCase):
         self.assertTrue(status['absolute_extrude'])
         self.assertAlmostEqual(status['extrude_factor'], 1.5)
 
-    def test_extra_purge_length_is_added(self):
-        self.assertEqual(self.hh.printer.lookup_object('gcode_macro _MMU_PURGE_VARS').variables['extra_purge_length'], 0)
-        setup = 'SET_GCODE_VARIABLE MACRO=_MMU_PURGE_VARS VARIABLE=extra_purge_length VALUE=7.5'
+    def test_purge_length_addition_is_added(self):
+        self.assertEqual(self.hh.printer.lookup_object('gcode_macro _MMU_PURGE_VARS').variables['purge_length_addition'], 0)
+        setup = 'SET_GCODE_VARIABLE MACRO=_MMU_PURGE_VARS VARIABLE=purge_length_addition VALUE=7.5'
         self.assertAlmostEqual(self.purged_on_load(setup), MIN_VOLUME_LENGTH + 7.5, places=3)
+
+    def test_reports_the_length_and_volume_purged(self):
+        self.purged_on_load()
+        console = [' '.join(m.split()) for m in self.hh.console]
+        report = [m for m in console if 'Purg' in m and 'of filament' in m]
+        expected = '%.1fmm of filament (100.0mm\u00b3)' % MIN_VOLUME_LENGTH
+        self.assertEqual(report, ['Purging ' + expected, 'Purged ' + expected])
 
 
 if __name__ == '__main__':
