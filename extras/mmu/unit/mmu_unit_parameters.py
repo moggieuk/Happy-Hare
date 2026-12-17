@@ -283,6 +283,11 @@ class MmuUnitParameters(TunableParametersBase):
     # on the per-gate mmu_exit sensor; the shared mmu_shared_exit, encoder and
     # extruder_entry endstops must park with a retraction.
 
+    def _validate_bowden_move_chunk(self, value):
+        # 0 disables; a shorter chunk is mostly bowden slack to the encoder
+        if value and value < 50.:
+            raise ValueError("bowden_move_chunk must be 0 (off) or at least 50mm (got %.1f)" % value)
+
     def _validate_gate_parking_distance(self, value):
         if value > 0 and self.gate_homing_endstop != SENSOR_EXIT_PREFIX:
             raise ValueError(
@@ -354,6 +359,7 @@ class MmuUnitParameters(TunableParametersBase):
         ParamSpec('bowden_pre_unload_test',           'int',       0, section="BOWDEN MOVE", limits=dict(minval=0, maxval=1),   guard=_guard_has_encoder),
         ParamSpec('bowden_pre_unload_error_tolerance','int',     100, section="BOWDEN MOVE", limits=dict(minval=0, maxval=100), guard=_guard_has_encoder),
         ParamSpec('bowden_move_error_tolerance',      'int',      60, section="BOWDEN_MOVE", limits=dict(minval=0, maxval=100), guard=_guard_has_encoder),
+        ParamSpec('bowden_move_chunk',                'float',   0.0, section="BOWDEN MOVE", validator=_validate_bowden_move_chunk,  guard=_guard_has_encoder),
 
         # Extruder/Toolhead
         ParamSpec('extruder_force_homing',            'int',       0, section="EXTRUDER MOVE", limits=dict(minval=0, maxval=1)),
