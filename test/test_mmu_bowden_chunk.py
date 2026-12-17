@@ -121,6 +121,31 @@ class TestBowdenMoveChunk(unittest.TestCase):
         # 80mm of the first load chunk and the last unload chunk is where the encoder can't see
         self.assert_chunked_cycle_completes(self.boot(chunk=CHUNK, encoder_at=80))
 
+    def test_dead_space_longer_than_a_chunk_is_not_a_jam(self):
+        # The encoder can't see the filament for the first two load chunks
+        self.assert_chunked_cycle_completes(self.boot(chunk=50, encoder_at=100))
+        # ...or for the last three unload chunks
+        self.assert_chunked_cycle_completes(self.boot(chunk=CHUNK, encoder_at=300))
+
+    def test_chunks_keep_the_bowden_move_speed(self):
+        hh = self.boot(chunk=50)
+        hh.run_gcode('MMU_TEST_CONFIG UNIT=0 gear_load_speed=30 gear_short_move_speed=80')
+        made = []
+        drive = hh.mmu.drive()
+        move = drive.move
+
+        def record(dist, speed, accel, **kwargs):
+            made.append((round(abs(dist), 3), speed))
+            return move(dist, speed, accel, **kwargs)
+
+        drive.move = record
+        hh.run_gcode('MMU_LOAD')
+        self.assertEqual(hh.errors, [])
+        sizes = {round(dist, 3) for dist, _ in self.chunks(LOAD)}
+        self.assertEqual(len(sizes), 1)
+        self.assertLess(max(sizes), 100.)       # under gear_short_move_threshold
+        self.assertEqual({speed for dist, speed in made if dist in sizes}, {30.})
+
     def test_gate_endstop_with_no_dead_space_is_not_a_jam(self):
         self.assert_chunked_cycle_completes(self.boot(chunk=CHUNK, exit_homing=False))
 

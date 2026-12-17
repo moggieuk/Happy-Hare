@@ -1566,12 +1566,16 @@ class MmuFilamentMovement:
 
         step = dist / chunks
         limit = abs(step) * (u.p.bowden_move_error_tolerance / 100.0)
-        # The chunk at the gate end may start or finish where the encoder can't see the filament
-        unchecked = 0 if dist > 0 else chunks - 1
+        # The chunks at the gate end may start or finish where the encoder can't see the filament
+        unseen = max(1, math.ceil(self.get_encoder_dead_space() / abs(step)))
+        checked = range(unseen, chunks) if dist > 0 else range(chunks - unseen)
+        # Each chunk moves as the whole move would, however short it is
+        speed, accel = self._resolve_filament_move_speed(dist, "gear", 0, None, None, speed_override=False)
         encoder_start = self.get_encoder_distance(dwell=dwell)
         for i in range(chunks):
-            _, _, measured, delta = self.move_filament("%s (%d/%d)" % (trace_str, i + 1, chunks), step, track=True)
-            if i != unchecked and delta >= limit:
+            _, _, measured, delta = self.move_filament(
+                "%s (%d/%d)" % (trace_str, i + 1, chunks), step, speed=speed, accel=accel, track=True)
+            if i in checked and delta >= limit:
                 self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
                 raise MmuError(
                     f"Failed to {'load' if dist > 0 else 'unload'} bowden on {self.gate_name()}. "
