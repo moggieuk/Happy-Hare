@@ -143,6 +143,36 @@ class TestPark(BlobifierSessionMixin, unittest.TestCase):
         self.assertNotIn(self.bl['tray_top'], [z for _, _, z in moves])
 
 
+class TestPurgePressureAdvance(BlobifierSessionMixin, unittest.TestCase):
+    """BLOBIFIER runs for real; it only touches pressure advance when it is not already 0"""
+
+    PROFILE = _installed('boxturtle_blobifier_pa')
+
+    def setUp(self):
+        super().setUp()
+        self.hh.printer.harness_macro_effects['BLOBIFIER'] = (
+            lambda macro, gcmd: macro.run_body(gcmd))
+        self.set_initialized(1)
+        fan = type('Fan', (), {'get_status': lambda self, eventtime=None: {'speed': 0.}})()
+        self.hh.printer.add_object('fan', fan)
+        self.hh.heat_extruder(220)
+        self.hh.run_gcode("G90\nG1 X150 Y150 Z20")
+
+    def purge(self):
+        first = len(self.hh.console)
+        self.hh.run_gcode("BLOBIFIER PURGE_LENGTH=10")
+        return [m for m in self.hh.console[first:] if 'PA to' in m]
+
+    def test_leaves_pa_alone_when_already_zero(self):
+        self.assertEqual(self.purge(), [])
+
+    def test_zeroes_and_restores_pa_when_set(self):
+        self.hh.run_gcode('SET_PRESSURE_ADVANCE ADVANCE=0.05')
+        self.assertEqual(len(self.purge()), 2)
+        pa = self.hh.printer.lookup_object('extruder').get_status(0)['pressure_advance']
+        self.assertEqual(pa, 0.05)
+
+
 class TestNotInstalled(unittest.TestCase):
 
     def _boot(self, name, purge_macro):

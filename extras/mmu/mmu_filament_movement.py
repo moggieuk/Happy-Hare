@@ -3563,7 +3563,7 @@ class MmuFilamentMovement:
                 macro = self.p.purge_macro
                 if extruder_only:
                     macro += " EXTRUDER_ONLY=1"
-                with self._wrap_pressure_advance(0.0, "for purging"):
+                with self._wrap_pressure_advance(0.0, "for purging", info=True):
                     self.wrap_gcode_command(macro, exception=True, wait=True)
 
         self.log_trace_exit("purge_standalone() => None")
@@ -4670,13 +4670,14 @@ class MmuFilamentMovement:
 # -----------------------------------------------------------------------------------------------------------
 
     @contextlib.contextmanager
-    def _wrap_pressure_advance(self, pa=0, reason=""):
+    def _wrap_pressure_advance(self, pa=0, reason="", info=False):
         """
         Temporarily override pressure advance for a block and restore it afterward.
 
         Args:
             pa: Pressure advance value to apply temporarily or permanently.
             reason: Reason text included in diagnostic logging.
+            info: Log the change at info rather than debug level.
 
         Yields:
             self while the temporary pressure-advance override is active.
@@ -4688,6 +4689,9 @@ class MmuFilamentMovement:
             yield self
             return
 
+        log = self.log_info if info else self.log_debug
+        changed = reason and initial_pa != pa
+
         if not initial_pa:
             self.log_debug(
                 "Pressure advance was already 0 when setting it %s. If this is unexpected, look for a "
@@ -4696,15 +4700,15 @@ class MmuFilamentMovement:
             )
 
         try:
-            if reason:
-                self.log_debug("Setting pressure advance %s: %.4f" % (reason, pa))
+            if changed:
+                log("Setting pressure advance %s: %.4f" % (reason, pa))
             self._set_pressure_advance(pa)
 
             yield self
 
         finally:
-            if reason:
-                self.log_debug("Restoring pressure advance: %.4f" % initial_pa)
+            if changed:
+                log("Restoring pressure advance: %.4f" % initial_pa)
             self._set_pressure_advance(initial_pa)
 
 
