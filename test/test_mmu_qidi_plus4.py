@@ -118,6 +118,19 @@ class TestUnload(Plus4Case):
         self.load()
         self.moves.clear()
 
+    def test_unload_margin_warning_only_below_release_allowance(self):
+        self.unit.p.toolhead_unload_safety_margin = 0.
+        start = len(self.hh.console)
+        self.mmu._warn_unload_margin_below_release_allowance(self.unit)
+        warnings = [line for line in self.hh.console[start:] if 'toolhead_unload_safety_margin' in line]
+        self.assertTrue(warnings)
+        self.assertRegex(warnings[0], r'at least \d+mm')
+        self.unit.p.toolhead_unload_safety_margin = 10.
+        start = len(self.hh.console)
+        self.mmu._warn_unload_margin_below_release_allowance(self.unit)
+        self.assertEqual(
+            [line for line in self.hh.console[start:] if 'toolhead_unload_safety_margin' in line], [])
+
     def test_hall_sensor_reads_clear_after_unload(self):
         self.hh.run_gcode('MMU_UNLOAD')
         self.assertEqual(self.hh.errors, [])

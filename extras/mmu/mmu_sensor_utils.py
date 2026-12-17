@@ -404,6 +404,13 @@ class MmuSensor:
         return self.runout_helper.get_status(eventtime)
 
 
+    def release_margin(self, speed):
+        # How far past the trigger point a homing move may end and still trust
+        # this sensor to have reported the filament state. A sensor that lags
+        # (the hall endstop filters its diameter) overrides this.
+        return 0.
+
+
 
 # -----------------------------------------------------------------------------------------------------------
 # Set up a regular switch based MMU sensor

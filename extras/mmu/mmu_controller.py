@@ -349,6 +349,22 @@ class MmuController(MmuFilamentMovement):
         self.reactor.register_callback(lambda pt: self.psm.print_event("__MMU_BOOTUP"), waketime)
 
 
+    def _warn_unload_margin_below_release_allowance(self, u):
+        sensor = u.toolhead_wrapper.sensors.get(SENSOR_EXTRUDER_ENTRY)
+        if sensor is None:
+            return
+        speed = u.p.virtual_sensor_homing_speed
+        allowance = sensor.release_margin(speed)
+        margin = u.p.toolhead_unload_safety_margin
+        if margin < allowance:
+            self.log_warning(
+                f"Warning: {u.name} toolhead_unload_safety_margin ({margin:.1f}mm) is below the "
+                f"entry sensor release allowance ({allowance:.1f}mm at {speed:.0f}mm/s homing).\n"
+                f"Raise toolhead_unload_safety_margin to at least {math.ceil(allowance)}mm or reverse "
+                f"homing may end before the sensor reports the filament clear."
+            )
+
+
     cmd_MMU_BOOTUP_help = "Internal commands to complete bootup of MMU"
     def cmd_MMU_BOOTUP(self, gcmd):
         self.log_to_file(gcmd.get_commandline())
@@ -381,6 +397,12 @@ class MmuController(MmuFilamentMovement):
                             self.log_info(msg)
                     else:
                        self.log_debug(msg)
+
+            # toolhead_unload_safety_margin below a hall entry sensor's release
+            # allowance can end a reverse homing move before the sensor reports
+            # the filament clear
+            for u in self.mmu_machine.units:
+                self._warn_unload_margin_below_release_allowance(u)
 
             # Splash...
             version = "v" + self.mmu_machine.happy_hare_version
