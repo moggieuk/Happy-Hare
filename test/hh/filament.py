@@ -167,6 +167,8 @@ class FilamentPath:
         self._nozzle_position = lambda gate: float('inf')
         self._residual_filament = lambda gate: 0.
         self.unabsorbed = [0.] * num_gates
+        self.pulled = [0.] * num_gates      # How far the gear has pulled a filament the extruder holds
+        self.taut = [0.] * num_gates        # Tension left in a filament cut while the gear held it taut
 
     def configure_buffers(self, units, selected_gate=None, drive_mode=None, gripped=None):
         """Import the physical buffer travel configured for each MMU unit."""
@@ -565,6 +567,7 @@ class FilamentPath:
         mode = motor_mode or self._motion_mode(gate, reason)
         buffered = any(gate in geometry['travel'] for geometry in self.buffers.values())
         held = self._gripped(gate) and mode == 'gear'
+        self.pulled[gate] = max(0., self.pulled[gate]-delta) if held else 0.
         moved = delta
         if not buffered:
             movement, moved = self._advance_unbuffered(gate, delta, mode)
@@ -576,8 +579,15 @@ class FilamentPath:
             takeup = 0.
             if mode == 'gear' and delta < 0 and not held and start_tip <= self._extruder_position(gate)+1e-6:
                 takeup = min(-delta, max(0., geometry['travel'][gate]+geometry['excess'][gate]-geometry['rest']))
-            self._advance_buffer(gate, delta, start_tip, mode)
-            movement = 0. if held else delta+takeup
+            returned = 0.
+            if mode == 'gear' and not held:
+                # Feeding returns the tension a cut left before the end moves; pulling starts afresh
+                returned = min(delta, self.taut[gate]) if delta > 0 else 0.
+                self.taut[gate] = self.taut[gate] - returned if delta > 0 else 0.
+                # The buffer takes up what is returned
+                self._set_buffer_travel(geometry, gate, geometry['travel'][gate]+geometry['excess'][gate]+returned)
+            self._advance_buffer(gate, delta-returned, start_tip, mode)
+            movement = 0. if held else delta+takeup-returned
             if mode == 'gear' and delta > 0 and not held:
                 movement = min(movement,max(0.,self._extruder_position(gate)-start_tip))
             self.tip[gate] += movement
@@ -594,6 +604,25 @@ class FilamentPath:
         for observe in self.observers:
             observe(gate, moved, start_tip, start_tail)
         return self.tip[gate]
+
+    def sever(self, gate, position):
+        """Cut the filament at a position. An end the extruder no longer holds keeps the tension the gear pulled."""
+        self.tip[gate] = position
+        if position < self._extruder_position(gate):
+            self.taut[gate] = self.pulled[gate]
+            if not any(gate in g['travel'] for g in self.buffers.values()):
+                self.unabsorbed[gate] = 0.
+        self.pulled[gate] = 0.
+        self.sync(gate)
+
+    def spring_back(self, gate, distance):
+        """Release some of a cut end's tension: the end, and any buffer, move back by it."""
+        self.taut[gate] -= distance
+        self.tip[gate] -= distance
+        geometry = next((g for g in self.buffers.values() if gate in g['travel']), None)
+        if geometry:
+            self._set_buffer_travel(geometry, gate, geometry['travel'][gate]+geometry['excess'][gate]+distance)
+        self.sync(gate)
 
     def _motion_mode(self, gate, reason):
         mode = self._drive_mode(gate) if self._drive_mode else 'gear'
@@ -617,6 +646,14 @@ class FilamentPath:
             self.unabsorbed[gate] += relative
             return (0. if mode == 'gear' else delta), delta
         entry = self._extruder_position(gate)
+        returned = 0.
+        if mode == 'gear':
+            # Feeding returns the tension before the end moves; pulling starts afresh
+            returned = min(delta, self.taut[gate]) if delta > 0 else 0.
+            self.taut[gate] = self.taut[gate] - returned if delta > 0 else 0.
+            delta -= returned
+            if not delta:
+                return 0., returned
         if mode == 'gear' and self.tail[gate] <= entry and self.tip[gate] <= entry:
             # Compression against stationary gears is released before withdrawing.
             stored = max(0., self.unabsorbed[gate]) if self.tip[gate] >= entry else 0.
@@ -627,11 +664,11 @@ class FilamentPath:
             else:
                 self.unabsorbed[gate] = 0.
                 movement = available
-            return movement, movement + self.unabsorbed[gate] - stored
+            return movement, returned + movement + self.unabsorbed[gate] - stored
         self.unabsorbed[gate] = 0.
         if mode == 'extruder' and delta > 0 and self.tip[gate] < entry:
             return 0., 0.       # The extruder feeds nothing it does not hold
-        return delta, delta
+        return delta, returned + delta
 
     def _advance_buffer(self, gate, delta, start_tip, mode):
         """Store relative gear/extruder travel in a buffer."""
@@ -670,15 +707,14 @@ class FilamentPath:
                     travel += delta
             elif mode == 'extruder' and contact:
                 travel -= delta
-            if not contact:
+            if not contact and not self.taut[gate]:
                 travel = geometry['rest']
             # Equal gear/extruder motion transports filament without changing the buffer.
             self._set_buffer_travel(geometry, gate, travel)
             if start_tip + delta < geometry['entry']:
                 contact = False
-                geometry['travel'][gate] = geometry['rest']
-                geometry['excess'][gate] = 0.
-                self.unabsorbed[gate] = 0.
+                if not self.taut[gate]:
+                    self._set_buffer_travel(geometry, gate, geometry['rest'])
             geometry['contact'][gate] = contact
 
     # -- pushing state into Happy Hare -------------------------------------
