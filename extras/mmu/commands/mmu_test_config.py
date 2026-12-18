@@ -170,6 +170,9 @@ class MmuTestConfigCommand(BaseCommand):
             mmu.log_info("Applied parameters: %s" % ", ".join(applied))
             mmu.log_info("(remember these are temporary changes until next restart)")
 
+        if mmu_unit is not None and {'toolhead_unload_safety_margin', 'virtual_sensor_homing_speed'} & set(applied):
+            mmu._warn_unload_margin_below_release_allowance(mmu_unit)
+
         # Nothing applied so list current params unless QUIET=1
         if not applied and not quiet:
             msg = []
