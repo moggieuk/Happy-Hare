@@ -628,24 +628,17 @@ max_temp: 70
 """},
     description='Night Owl 1.0 (2 gates) · NFC shared PN532 · TD-1 bowden · buffer · form tip')
 
-# QIDI Box: fixed STM32F401xC controller, four hardware-current-controlled gear
-# drivers, shared hub endstop, tension feedback, and an extruder-entry sensor on
-# the separate THR toolhead MCU. Exercise the normal optional environment-sensor
-# and heater setup without relying on external objects hidden in the harness.
+# QIDI Box at its shipped defaults: fixed STM32F401xC controller, four hardware-current-
+# controlled gear drivers, shared hub endstop, the buffer hub's tension feedback, the dryer
+# heater and environment sensor, and the default Q2 toolhead with its cutter and an
+# extruder-entry sensor on the separate THR toolhead MCU.
 QIDI = Profile(
     'qidi',
     syms={
         'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
         'MMU_TYPE_QIDI_BOX_1_0': True,
-        'TOOLHEAD_TYPE_QIDI_Q1_PRO': True,
-        'MMU_HAS_TOOLHEAD_CUTTER': True,
-        'BOOL_CUT_TIP_CUTTER_BEFORE_EXTRUDER': True,
-        # Simulator geometry: blade 5mm before the Q1 Pro's 75mm gear-to-nozzle reference.
-        'VAR_CUT_TIP_BLADE_POS': 80,
-        'VAR_CUT_TIP_RETRACT_LENGTH': 20,
-        'VAR_CUT_TIP_PUSHBACK_LENGTH': 12,
     },
-    description='QIDI Box 1.0 (4 gates) · NFC per-pair RC522 · buffer · cut tip before extruder',
+    description='QIDI Box 1.0 (4 gates) · NFC per-pair RC522 · buffer · cut tip',
     # Keep a compact simulated internal leg and ~750 mm hub-to-extruder leg.
     # Preload uses the production homing limit to find the shared hub sensor,
     # then retracts to park clear of the shared path.
@@ -751,10 +744,8 @@ QIDI_BLOBIFIER = QIDI.derive(
         'MMU_HAS_BLOBIFIER': True,
         'PIN_BLOBIFIER_SERVO': 'PA1',
         'PIN_BLOBIFIER_BUCKET_SWITCH': '^PA2',
-        # Simulator geometry: blade halfway down the 75mm from gears to nozzle, cutting 2.5mm.
-        'BOOL_CUT_TIP_CUTTER_BEFORE_EXTRUDER': False,
-        'VAR_CUT_TIP_BLADE_POS': 37.5,
-        'VAR_CUT_TIP_RETRACT_LENGTH': 35,
+        # Simulator geometry: retract to 2.5mm short of the blade (55mm) for a quicker purge
+        'VAR_CUT_TIP_RETRACT_LENGTH': 52.5,
     },
     description='QIDI Box 1.0 (4 gates) · NFC per-pair RC522 · buffer · cut tip · Blobifier purge')
 

@@ -566,18 +566,20 @@ class TestEveryBootableProfile(unittest.TestCase):
         self.assertEqual(unit.p.extruder_homing_endstop, 'extruder')
         self.assertEqual(unit.filament_heater, 'heater_generic unit0_heater')
         self.assertEqual(unit.environment_sensor, 'temperature_sensor unit0_Env')
-        self.assertEqual(unit.toolhead_wrapper.p.toolhead_extruder_to_nozzle, 75)
-        self.assertEqual(unit.toolhead_wrapper.p.toolhead_sensor_to_nozzle, 78)
+        self.assertEqual(unit.toolhead_wrapper.p.toolhead_extruder_to_nozzle, 72)
+        self.assertEqual(unit.toolhead_wrapper.p.toolhead_sensor_to_nozzle, 62)
+        self.assertEqual(unit.toolhead_wrapper.p.toolhead_entry_to_extruder, 8)
         cutter = hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS').variables
-        self.assertTrue(cutter['cutter_before_extruder'])
-        self.assertEqual(cutter['blade_pos'], 80)
-        self.assertGreater(cutter['blade_pos'], unit.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
+        self.assertFalse(cutter['cutter_before_extruder'])
+        self.assertEqual(cutter['blade_pos'], 55)
+        self.assertEqual(cutter['retract_length'], 15)
+        self.assertEqual(cutter['pushback_length'], 0)
 
         model = hh.filament()
         self.assertEqual(model.layout['mmu_entry'], -400)
         self.assertEqual(model.layout['mmu_shared_exit'], 150)
-        self.assertEqual(model.layout['extruder'], 876)
-        self.assertEqual(model.layout['toolhead'], 897)
+        self.assertEqual(model.layout['extruder'], 892)
+        self.assertEqual(model.layout['toolhead'], 910)
         # Reproduce make console's startup preload of every gate. No other
         # filament may leave the shared sensor asserted after the selected gate
         # is ejected and preloaded again.

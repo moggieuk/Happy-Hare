@@ -81,7 +81,7 @@ except Exception:                                   # pragma: no cover - Windows
 TIP_AT_GATE = -40.0
 DEFAULT_TEMP = 220
 DEFAULT_PROFILE = 'ercf_vvd'
-BUILD_VOLUME = ((0., 0., 0.), (350., 350., 340.))   # Simulated travel of the toolhead
+BUILD_VOLUME = ((-2., -2., 0.), (350., 350., 340.)) # Simulated travel of the toolhead
 START_POSITION = (175., 175., 10.)
 PORT_ATTEMPTS = 20                              # Ports tried from the default when it is busy
 SERVE_EXAMPLE = "make console ARGS='--profile boxturtle2_ercf --serve 7131 --serve-host 0.0.0.0'"
