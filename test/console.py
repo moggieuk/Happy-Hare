@@ -596,6 +596,7 @@ class Console:
         self.cut_rng = random.Random((a.seed or 0) + 5)
         self.cut_fresh = False
         self.cutter_telemetry_unsubscribe = self.hh.mmu.movement_telemetry.subscribe(self._on_cutter_telemetry)
+        self.hh.printer.harness_filament.encoder_offset = self._encoder_offset
 
 
         if a.trace:
@@ -818,6 +819,13 @@ class Console:
     @staticmethod
     def _run_macro_body(macro, gcmd):
         macro.run_body(gcmd)
+
+    def _encoder_offset(self, gate):
+        # The encoder sits where the configuration says it is from the gate endstop
+        params = self.hh.mmu.mmu_unit(gate).p
+        if params.gate_homing_endstop in ('mmu_shared_exit', 'mmu_exit'):
+            return params.gate_homing_endstop, params.gate_endstop_to_encoder
+        return None
 
     def _on_cutter_telemetry(self, record):
         # Only the simulator changes geometry. The real command merely emits an
@@ -1366,8 +1374,8 @@ class Console:
     def _landmarks(self):
         """[(landmark, label)] in path order, one entry per distinct position."""
         by_pos = {}
-        for name, pos in self.fil.layout.items():
-            by_pos.setdefault(pos, []).append(name)
+        for name in self.fil.layout:
+            by_pos.setdefault(self.fil.landmark(name), []).append(name)
         return [(by_pos[pos][0],
                  '/'.join(sorted(self._LANDMARK_LABEL.get(name, name) for name in by_pos[pos])))
                 for pos in sorted(by_pos)]

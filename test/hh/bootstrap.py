@@ -967,9 +967,9 @@ class Session:
         trigger_handler. Poking _counts would leave that sensor permanently clear.
         """
         model = getattr(self.printer, 'harness_filament', None)
-        position = model.layout.get('mmu_encoder') if model else None
-        if position is None:
+        if model is None or 'mmu_encoder' not in model.layout:
             return
+        position = model.landmark('mmu_encoder', gate)
         travel = model.travel_over(position, start_tip, start_tail, delta)
         for encoder, counter in self._encoders():
             unit = self.mmu.mmu_unit(gate)

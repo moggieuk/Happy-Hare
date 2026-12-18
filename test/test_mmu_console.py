@@ -3538,6 +3538,23 @@ class TestCutBeforeTheExtruder(unittest.TestCase):
         self.assertEqual(console.hh.mmu.filament_pos, 0)
 
 
+class TestEncoderPosition(unittest.TestCase):
+    def test_an_encoder_configured_before_the_shared_exit_counts_filament_that_has_not_reached_the_exit(self):
+        with no_tty():
+            console = console_mod.Console(console_mod.parse_args(
+                ['--profile', 'qidi_plus4', '--no-serve', '--no-log', '--plain', '--header', 'off', '--pace', '0']))
+        self.addCleanup(console.close)
+        with no_tty():
+            console.boot()
+            console.run_command('MMU_TEST_CONFIG GATE_ENDSTOP_TO_ENCODER=-10')
+        mmu, fil = console.hh.mmu, console.fil
+        gate = mmu.gate_selected
+        exit_at = fil.landmark('mmu_shared_exit', gate)
+        counted = mmu.encoder(gate).get_distance()
+        fil.advance(gate, exit_at - 1. - fil.tip[gate])
+        self.assertGreater(mmu.encoder(gate).get_distance(), counted)
+
+
 class TestLiveFilamentPosition(unittest.TestCase):
     def test_the_live_position_advances_through_a_paced_move_and_ends_where_it_was_sent(self):
         with no_tty():

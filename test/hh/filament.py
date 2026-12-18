@@ -148,6 +148,8 @@ class FilamentPath:
         self.units = {}
         # {unit name: {landmark: position}} for units whose geometry differs from `layout`
         self.unit_layout = {}
+        # gate -> (endstop landmark, distance) placing the encoder from a gate's configuration, or None
+        self.encoder_offset = None
         self.tags = {}                  # gate -> Tag
         self.tag_window = tag_window
         self._set_sensor = set_sensor
@@ -307,6 +309,9 @@ class FilamentPath:
 
     def landmark(self, key, gate=None):
         """Position of a layout landmark as the unit owning `gate` has it."""
+        placed = self.encoder_offset(gate) if key == 'mmu_encoder' and self.encoder_offset else None
+        if placed:
+            return self.landmark(placed[0], gate) + placed[1]
         if gate is not None:
             for unit, (first, count) in self.units.items():
                 if first <= gate < first + count:
