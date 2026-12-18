@@ -57,8 +57,8 @@ class MmuController(MmuFilamentMovement):
         self.toolchange_purge_volume = 0.       # During toolchange, the total calculated purge volume
         self._slicer_purge_volume = 0.          # During toolchange, the slicer contributed part of purge volume
         self._material_purge_volume = 0.        # During toolchange, the material change contributed part of purge volume
-        self._purge_residual_length = 0.        # Toolhead residual filament counted in the last calculated purge volume
-        self._purge_fragment_length = 0.        # Cut fragment counted in the last calculated purge volume
+        self._purge_residual_length = 0.        # During toolchange, the toolhead residual counted in purge volume
+        self._purge_fragment_length = 0.        # During toolchange, the cut fragment counted in purge volume
         self._standalone_sync = False           # Used to indicate synced extruder intention whilst out of print
         self.klipper_idle_timeout = None        # Printer's own [idle_timeout], captured on connect
         self.homing = None                      # Active homing target for status subscribers
@@ -3845,13 +3845,15 @@ class MmuController(MmuFilamentMovement):
                     )
 
             # Determine purge volume for toolchange/load. Valid only during toolchange/load operation
-            self.toolchange_purge_volume, self._slicer_purge_volume, self._material_purge_volume = self._calc_purge_volume(self._last_tool, tool)
+            (self.toolchange_purge_volume, self._slicer_purge_volume, self._material_purge_volume,
+             self._purge_residual_length, self._purge_fragment_length) = self._calc_purge_volume(self._last_tool, tool)
 
             self.load_sequence(purge=purge)
             self._restore_tool_override(self.tool_selected) # Restore M220 and M221 overrides
 
         finally:
             self.toolchange_purge_volume = self._slicer_purge_volume = self._material_purge_volume = 0.
+            self._purge_residual_length = self._purge_fragment_length = 0.
 
 
     def _calc_purge_volume(self, from_tool, to_tool, from_material=None):
@@ -3861,7 +3863,8 @@ class MmuController(MmuFilamentMovement):
         the material recorded for the filament in its extruder
 
           Rtn:
-            Tuple (total purge volume, slicer portion of volume, material change portion of volume)
+            Tuple (total purge volume, slicer portion of volume, material change portion of volume,
+                   toolhead residual length, cut fragment length)
 
           TODO FIXME: This is no longer correct if switching between toolheads because
                       color in previous toolhead is not the last slicer color
@@ -3890,11 +3893,7 @@ class MmuController(MmuFilamentMovement):
             to_material = self.gate_material[to_gate] if to_gate >= 0 else ''
         wrapper = to_unit.extruder_wrapper
         remaining = wrapper.get_status(0)['extruder_filament_remaining']
-
-        # The load zeroes the cut fragment before the purge so keep what was counted for the purge report
-        self._purge_fragment_length = wrapper.filament_cut_fragment
-        self._purge_residual_length = remaining - wrapper.filament_cut_fragment
-
+        fragment = wrapper.filament_cut_fragment
         extruder = self.printer.lookup_object(wrapper.extruder_name(), None)
         filament_area = getattr(extruder, 'filament_area', None) or math.pi * (1.75 / 2) ** 2
 
@@ -3908,7 +3907,7 @@ class MmuController(MmuFilamentMovement):
         total = svolume + mvolume + filament_area * remaining
         total = max(total, self.p.purge_change_min_volume)
 
-        return total, svolume, mvolume
+        return total, svolume, mvolume, remaining - fragment, fragment
 
 
     # Primary method to unload current tool but retain selection

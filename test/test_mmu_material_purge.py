@@ -111,10 +111,10 @@ class MaterialPurgeTestCase(unittest.TestCase):
     def test_multiplier_scales_only_the_slicer_volume(self):
         mmu = self.hh.mmu
         self.slicer_volumes(200.)
-        total, slicer, _ = mmu._calc_purge_volume(0, 1)
+        total, slicer = mmu._calc_purge_volume(0, 1)[:2]
         self.assertEqual(slicer, 200.)
         self.hh.run_gcode('MMU_TEST_CONFIG purge_volume_multiplier=1.5')
-        scaled_total, scaled_slicer, _ = mmu._calc_purge_volume(0, 1)
+        scaled_total, scaled_slicer = mmu._calc_purge_volume(0, 1)[:2]
         self.assertEqual(scaled_slicer, 300.)
         self.assertAlmostEqual(scaled_total - total, 100.)
         self.assertEqual(mmu._calc_purge_volume(-1, 1)[1], 300.)
