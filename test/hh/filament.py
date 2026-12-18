@@ -629,6 +629,8 @@ class FilamentPath:
                 movement = available
             return movement, movement + self.unabsorbed[gate] - stored
         self.unabsorbed[gate] = 0.
+        if mode == 'extruder' and delta > 0 and self.tip[gate] < entry:
+            return 0., 0.       # The extruder feeds nothing it does not hold
         return delta, delta
 
     def _advance_buffer(self, gate, delta, start_tip, mode):

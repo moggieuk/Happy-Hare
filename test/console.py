@@ -828,7 +828,13 @@ class Console:
             return
         model = self.hh.printer.harness_filament
         # Severing changes only the attached endpoint, not encoder/buffer travel.
-        model.tip[gate] = min(model.tip[gate], model._nozzle_position(gate)-blade)
+        cut_at = model._nozzle_position(gate)-blade
+        if model.tip[gate] > cut_at:
+            # A filament the gear pulled taut springs back from the blade by that tension
+            buffered = any(gate in geometry['travel'] for geometry in model.buffers.values())
+            model.tip[gate] = cut_at + (0. if buffered else min(0., model.unabsorbed[gate]))
+            if not buffered:
+                model.unabsorbed[gate] = 0.
         model.sync(gate)
 
     def _weathered_gate_status(self):
