@@ -61,6 +61,8 @@ class MmuUnitParameters(TunableParametersBase):
             raise ValueError(
                 "gate_homing_endstop must be '%s' when require_bowden_move is 0 (got '%s')"
                 % (SENSOR_EXTRUDER_ENTRY, value))
+        # Refused before the endstop changes, so nothing is left half applied
+        self._validate_gate_endstop_to_encoder(getattr(self, 'gate_endstop_to_encoder', -1.), endstop=value)
 
     def _validate_gate_preload_endstop(self, value):
         # On a no-bowden unit mmu_shared_exit is only an alias for the extruder sensor, and
@@ -97,7 +99,6 @@ class MmuUnitParameters(TunableParametersBase):
             self._mmu_unit.calibrator.adjust_bowden_lengths_on_homing_change()
             # re-check values whose legal sign/direction depends on this endstop
             self._validate_gate_parking_distance(self.gate_parking_distance)
-            self._validate_gate_endstop_to_encoder(self.gate_endstop_to_encoder)
             if not self.gate_preload_endstop:
                 self._validate_gate_preload_parking_distance(self.gate_preload_parking_distance)
                 self._validate_nfc_preload_clear_distance(self.nfc_preload_clear_distance)
@@ -293,8 +294,8 @@ class MmuUnitParameters(TunableParametersBase):
 
     # An encoder per gate sits on its gate's own path, so before the point where the gates merge
 
-    def _validate_gate_endstop_to_encoder(self, value):
-        if (value >= 0 and self.gate_homing_endstop == SENSOR_SHARED_EXIT
+    def _validate_gate_endstop_to_encoder(self, value, endstop=None):
+        if (value >= 0 and (endstop or self.gate_homing_endstop) == SENSOR_SHARED_EXIT
                 and len(getattr(self._mmu_unit, 'encoders', ())) > 1):
             raise ValueError(
                 "gate_endstop_to_encoder must be negative with an encoder per gate and "

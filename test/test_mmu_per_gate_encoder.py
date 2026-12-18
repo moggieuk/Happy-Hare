@@ -314,13 +314,17 @@ class TestBeforeASharedExit(unittest.TestCase):
             hh.boot()
         self.assertIn('must be negative', str(cm.exception))
 
-    def test_switching_to_the_shared_exit_rechecks_the_distance(self):
+    def test_switching_to_the_shared_exit_is_refused_and_changes_nothing(self):
         hh = per_gate_session()
         self.addCleanup(hh.close)
+        unit = hh.mmu.mmu_unit(0)
         hh.run_gcode('MMU_TEST_CONFIG UNIT=0 gate_endstop_to_encoder=10')
-        with self.assertRaises(Exception) as cm:
-            hh.run_gcode('MMU_TEST_CONFIG UNIT=0 gate_homing_endstop=mmu_shared_exit')
-        self.assertIn('must be negative', str(cm.exception))
+        before = (unit.p.gate_homing_endstop, [unit.calibrator.get_bowden_length(g) for g in GATES])
+        for _ in range(2):
+            with self.assertRaises(Exception) as cm:
+                hh.run_gcode('MMU_TEST_CONFIG UNIT=0 gate_homing_endstop=mmu_shared_exit')
+            self.assertIn('must be negative', str(cm.exception))
+        self.assertEqual((unit.p.gate_homing_endstop, [unit.calibrator.get_bowden_length(g) for g in GATES]), before)
 
 
 class TestAnalogWheelPerGate(unittest.TestCase):
