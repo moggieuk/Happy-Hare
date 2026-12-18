@@ -831,23 +831,15 @@ class Console:
         model = self.hh.printer.harness_filament
         if record['event'] == 'release':
             # Freed by the blade, the end springs back by some of the tension: friction decides how much
-            sprung = round(self.cut_rng.uniform(0., model.taut[gate]), 1) if self.cut_fresh else 0.
+            if self.cut_fresh:
+                model.spring_back(gate, round(self.cut_rng.uniform(0., model.taut[gate]), 1))
             self.cut_fresh = False
-            model.taut[gate] -= sprung
-            model.tip[gate] -= sprung
-            model.sync(gate)
             return
         # Severing changes only the attached endpoint, not encoder/buffer travel.
         cut_at = model._nozzle_position(gate)-blade
         if model.tip[gate] > cut_at:
-            model.tip[gate] = cut_at
+            model.sever(gate, cut_at)
             self.cut_fresh = True
-            # An end the extruder no longer holds keeps the tension the gear pulled, until the gear returns it
-            buffered = any(gate in geometry['travel'] for geometry in model.buffers.values())
-            if cut_at < model._extruder_position(gate) and not buffered:
-                model.taut[gate] = max(0., -model.unabsorbed[gate])
-                model.unabsorbed[gate] = 0.
-        model.sync(gate)
 
     def _weathered_gate_status(self):
         """
