@@ -57,6 +57,8 @@ class MmuController(MmuFilamentMovement):
         self.toolchange_purge_volume = 0.       # During toolchange, the total calculated purge volume
         self._slicer_purge_volume = 0.          # During toolchange, the slicer contributed part of purge volume
         self._material_purge_volume = 0.        # During toolchange, the material change contributed part of purge volume
+        self._purge_residual_length = 0.        # During toolchange, the toolhead residual counted in purge volume
+        self._purge_fragment_length = 0.        # During toolchange, the cut fragment counted in purge volume
         self._standalone_sync = False           # Used to indicate synced extruder intention whilst out of print
         self.klipper_idle_timeout = None        # Printer's own [idle_timeout], captured on connect
         self.homing = None                      # Active homing target for status subscribers
@@ -3865,13 +3867,15 @@ class MmuController(MmuFilamentMovement):
                     )
 
             # Determine purge volume for toolchange/load. Valid only during toolchange/load operation
-            self.toolchange_purge_volume, self._slicer_purge_volume, self._material_purge_volume = self._calc_purge_volume(self._last_tool, tool)
+            (self.toolchange_purge_volume, self._slicer_purge_volume, self._material_purge_volume,
+             self._purge_residual_length, self._purge_fragment_length) = self._calc_purge_volume(self._last_tool, tool)
 
             self.load_sequence(purge=purge)
             self._restore_tool_override(self.tool_selected) # Restore M220 and M221 overrides
 
         finally:
             self.toolchange_purge_volume = self._slicer_purge_volume = self._material_purge_volume = 0.
+            self._purge_residual_length = self._purge_fragment_length = 0.
 
 
     def _calc_purge_volume(self, from_tool, to_tool, from_material=None):
@@ -3881,16 +3885,16 @@ class MmuController(MmuFilamentMovement):
         the material recorded for the filament in its extruder
 
           Rtn:
-            Tuple (total purge volume, slicer portion of volume, material change portion of volume)
+            Tuple (total purge volume, slicer portion of volume, material change portion of volume,
+                   toolhead residual length, cut fragment length)
 
           TODO FIXME: This is no longer correct if switching between toolheads because
                       color in previous toolhead is not the last slicer color
         """
         bypass = to_tool == TOOL_GATE_BYPASS
 
-        fil_diameter = 1.75
         svolume = 0.
-            
+
         slicer_purge_volumes = self.slicer_tool_map['purge_volumes']
         if slicer_purge_volumes and to_tool >= 0: # The slicer's volumes are per tool
             if from_tool >= 0: 
@@ -3898,7 +3902,8 @@ class MmuController(MmuFilamentMovement):
             else:   
                 # Assume worse case because we don't know from_tool
                 svolume = max(row[to_tool] for row in slicer_purge_volumes)
-                    
+            svolume *= self.p.purge_volume_multiplier
+
         # Always add volume of residual filament (cut fragment and bit always left in the hotend)
         if bypass:
             to_unit = self.mmu_unit()
@@ -3908,7 +3913,11 @@ class MmuController(MmuFilamentMovement):
             to_gate = self.ttg_map[to_tool] if to_tool >= 0 else self.gate_selected
             to_unit = self.mmu_unit(gate=to_gate)
             to_material = self.gate_material[to_gate] if to_gate >= 0 else ''
-        remaining = to_unit.extruder_wrapper.get_status(0)['extruder_filament_remaining']
+        wrapper = to_unit.extruder_wrapper
+        remaining = wrapper.get_status(0)['extruder_filament_remaining']
+        fragment = wrapper.filament_cut_fragment
+        extruder = self.printer.lookup_object(wrapper.extruder_name(), None)
+        filament_area = getattr(extruder, 'filament_area', None) or math.pi * (1.75 / 2) ** 2
 
         # Extra volume to flush out a different material
         if from_material is None:
@@ -3917,10 +3926,10 @@ class MmuController(MmuFilamentMovement):
         if self.gate_maps.is_material_change(from_material, to_material):
             mvolume = self.p.purge_material_change_volume
 
-        total = svolume + mvolume + math.pi * ((fil_diameter / 2) ** 2) * remaining
+        total = svolume + mvolume + filament_area * remaining
         total = max(total, self.p.purge_change_min_volume)
 
-        return total, svolume, mvolume
+        return total, svolume, mvolume, remaining - fragment, fragment
 
 
     # Primary method to unload current tool but retain selection

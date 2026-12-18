@@ -135,6 +135,47 @@ class Upgrades:
 
     def upgrade_4_2_to_4_3(self, cfg):
         self._upgrade_servo_cutter_blade_pos(cfg)
+        self._upgrade_purge_settings(cfg)
+
+    def _upgrade_purge_settings(self, cfg):
+        """
+        Blobifier purges the volume Happy Hare calculates, so its own copies of those settings go:
+        the modifier becomes purge_volume_multiplier and the rest have no equivalent.
+        _MMU_PURGE's extra length takes Blobifier's name for the same thing.
+        """
+        section = "gcode_macro _MMU_PURGE_VARS"
+        if cfg.has_option(section, "variable_extra_purge_length"):
+            cfg.rename_option(section, "variable_extra_purge_length", "variable_purge_length_addition")
+
+        section = "gcode_macro _BLOBIFIER_VARS"
+        if not cfg.has_section(section):
+            return
+
+        def take(option):
+            if not cfg.has_option(section, option):
+                return None
+            try:
+                value = float(cfg.get(section, option))
+            except (TypeError, ValueError):
+                value = None
+            cfg.remove_option(section, option)
+            return value
+
+        modifier = take("variable_purge_length_modifier")
+        if modifier is not None and modifier >= 0 and modifier != 1.0 and cfg.has_section("mmu_parameters"):
+            logging.warning("Blobifier: purge_length_modifier %g moved to purge_volume_multiplier in mmu_parameters",
+                            modifier)
+            cfg.set("mmu_parameters", "purge_volume_multiplier", "%g" % modifier)
+
+        residual = take("variable_include_extruder_residual")
+        if residual is not None and not residual:
+            logging.warning("Blobifier: include_extruder_residual removed. The toolhead_residual_filament and "
+                            "cut fragment are now always purged")
+
+        purge_length = take("variable_purge_length")
+        if purge_length is not None and purge_length != 150:
+            logging.warning("Blobifier: purge_length %g removed. Without a slicer purge volume Blobifier purges "
+                            "what Happy Hare calculates, use PURGE_LENGTH= to override", purge_length)
 
     def _upgrade_servo_cutter_blade_pos(self, cfg):
         """

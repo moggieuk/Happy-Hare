@@ -74,7 +74,8 @@ class MmuTestPurgeCommand(BaseCommand):
 
                 # Determine purge volume for test (mimic regular call to purge macro)
                 from_material = mmu.gate_material[mmu.ttg_map[last_tool]] if last_tool >= 0 else ""
-                mmu.toolchange_purge_volume, mmu._slicer_purge_volume, mmu._material_purge_volume = mmu._calc_purge_volume(
+                (mmu.toolchange_purge_volume, mmu._slicer_purge_volume, mmu._material_purge_volume,
+                 mmu._purge_residual_length, mmu._purge_fragment_length) = mmu._calc_purge_volume(
                     last_tool, next_tool, from_material=from_material
                 )
 
@@ -91,4 +92,5 @@ class MmuTestPurgeCommand(BaseCommand):
 
         finally:
             mmu.toolchange_purge_volume = mmu._slicer_purge_volume = mmu._material_purge_volume = 0.
+            mmu._purge_residual_length = mmu._purge_fragment_length = 0.
             mmu._last_tool, mmu._next_tool = _last_tool, _next_tool  # Restore real values

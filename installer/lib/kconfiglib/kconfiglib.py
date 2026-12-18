@@ -599,6 +599,10 @@ def expand_value_markup(kconf, text):
 # MMU_UNITS, KLIPPER_HOME, ...) cannot be renamed this way - that needs a
 # pass that rewrites the file itself.
 HH_RENAMED_SYMBOLS = {
+    # v4.3: _MMU_PURGE's extra length takes the name Blobifier uses for the same thing.
+    "VAR_PURGE_EXTRA_PURGE_LENGTH":          "VAR_PURGE_PURGE_LENGTH_ADDITION",
+    # v4.3: Blobifier's modifier became Happy Hare's purge matrix multiplier.
+    "VAR_BLOBIFIER_PURGE_LENGTH_MODIFIER":   "PARAM_PURGE_VOLUME_MULTIPLIER",
     # v4.x: the Blobifier stepper dropped its "STEPPER" infix so the TMC
     # driver definitions could be shared with the gear and selector steppers.
     # The infix was never consistent - the chip-identity symbols

@@ -329,6 +329,16 @@ menu "Purging"
     help
       % of extruder current (100%-150%) to use when purging (100 to disable feature)
 
+  config PARAM_PURGE_VOLUME_MULTIPLIER
+    float "Purge volume multiplier            " if !CHOICE_PURGE_MACRO_SLICER
+    default 1.0
+    default_when_hidden
+    help
+      Scales the purge volume taken from the purge volume matrix (from the
+      slicer or MMU_CALC_PURGE_VOLUMES) for each toolchange. The residual
+      filament, material change and minimum volumes are not scaled.
+      1.0 to disable.
+
   config PARAM_PURGE_MATERIAL_CHANGE_VOLUME
     float "Extra purge on material change     " if !CHOICE_PURGE_MACRO_SLICER
     default 0.0
