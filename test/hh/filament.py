@@ -588,8 +588,6 @@ class FilamentPath:
                 self._set_buffer_travel(geometry, gate, geometry['travel'][gate]+geometry['excess'][gate]+returned)
             self._advance_buffer(gate, delta-returned, start_tip, mode)
             movement = 0. if held else delta+takeup-returned
-            if mode == 'extruder' and delta > 0 and start_tip < self._extruder_position(gate):
-                movement = 0.       # The extruder feeds nothing it does not hold
             if mode == 'gear' and delta > 0 and not held:
                 movement = min(movement,max(0.,self._extruder_position(gate)-start_tip))
             self.tip[gate] += movement
