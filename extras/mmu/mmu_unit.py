@@ -542,6 +542,11 @@ class MmuUnit:
             logging.info("MMU: - No mmu_encoder specified")
             self.calibrator.mark_calibrated(CALIBRATED_ENCODER)
         self._check_encoder_capabilities(config)
+        # The encoders were not known when the parameters loaded
+        try:
+            self.p._validate_gate_endstop_to_encoder(self.p.gate_endstop_to_encoder)
+        except ValueError as e:
+            raise config.error("[%s] %s" % (config.get_name(), e))
 
         # Load optional sync-feedback mmu_buffer (can be a shared buffer so check for existence first)
         self.buffer = None

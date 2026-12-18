@@ -291,6 +291,42 @@ class TestConfig(unittest.TestCase):
         self.assertIsNot(unit.encoder_for(1), unit.encoder_for(2))
 
 
+class TestBeforeASharedExit(unittest.TestCase):
+    """An encoder per gate is on its gate's own path, so before a shared exit homing point."""
+
+    def test_the_qidi_default_puts_the_encoders_before_the_shared_exit(self):
+        hh = session('qidi_plus4_encoder_per_gate')
+        self.addCleanup(hh.close)
+        hh.boot()
+        p = hh.mmu.mmu_unit(0).p
+        self.assertEqual((p.gate_homing_endstop, p.gate_endstop_to_encoder), ('mmu_shared_exit', -50.))
+        with self.assertRaises(Exception) as cm:
+            hh.run_gcode('MMU_TEST_CONFIG UNIT=0 gate_endstop_to_encoder=10')
+        self.assertIn('must be negative', str(cm.exception))
+
+    def test_a_distance_past_the_shared_exit_is_a_config_error(self):
+        def edit(fc):
+            section = next(s for s in fc.sections() if fc.has_option(s, 'gate_endstop_to_encoder'))
+            fc.set(section, 'gate_endstop_to_encoder', '10')
+        hh = session('qidi_plus4_encoder_per_gate', config_edit=edit)
+        self.addCleanup(hh.close)
+        with self.assertRaises(Exception) as cm:
+            hh.boot()
+        self.assertIn('must be negative', str(cm.exception))
+
+    def test_switching_to_the_shared_exit_is_refused_and_changes_nothing(self):
+        hh = per_gate_session()
+        self.addCleanup(hh.close)
+        unit = hh.mmu.mmu_unit(0)
+        hh.run_gcode('MMU_TEST_CONFIG UNIT=0 gate_endstop_to_encoder=10')
+        before = (unit.p.gate_homing_endstop, [unit.calibrator.get_bowden_length(g) for g in GATES])
+        for _ in range(2):
+            with self.assertRaises(Exception) as cm:
+                hh.run_gcode('MMU_TEST_CONFIG UNIT=0 gate_homing_endstop=mmu_shared_exit')
+            self.assertIn('must be negative', str(cm.exception))
+        self.assertEqual((unit.p.gate_homing_endstop, [unit.calibrator.get_bowden_length(g) for g in GATES]), before)
+
+
 class TestAnalogWheelPerGate(unittest.TestCase):
     """The AD5X IFS arrangement: an analog wheel on every gate, each its own encoder."""
 

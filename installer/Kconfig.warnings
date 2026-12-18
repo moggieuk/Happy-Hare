@@ -64,7 +64,7 @@ config SW9
 config SHOW_PER_UNIT_WARNINGS
   bool
   depends on !MULTI_UNIT_ENTRY_POINT
-  @repeat var=i min=1 max=35@
+  @repeat var=i min=1 max=36@
     default y if W$(i)
   @endrepeat@
 
@@ -291,6 +291,11 @@ config W34
 config W35
     def_bool y if PARAM_NUM_GATES > $(max_gates)
 
+# An encoder per gate is on its gate's own path, so before a shared exit
+config W36
+    def_bool y if MMU_HAS_ENCODER && MMU_HAS_PER_GATE_ENCODERS && !MMU_SHARED_ENCODER && \
+        CHOICE_GATE_HOMING_ENDSTOP_SHARED_EXIT && PARAM_GATE_ENDSTOP_TO_ENCODER >= 0
+
 
 
 # -------------------------------------
@@ -349,5 +354,6 @@ if SHOW_PER_UNIT_WARNINGS || SHOW_SHARED_WARNINGS
     comment "Buffer name is blank or another unit's buffer name [Buffer config]"               if W33
     comment "Encoder name is blank or another unit's encoder name [Encoder config]"            if W34
     comment "More gates than the $(max_gates) menuconfig can configure: ./install.sh -g <gates>" if W35
+    comment "Per-gate encoders are before a shared exit: gate endstop to encoder must be < 0"  if W36
   endif
 endif
