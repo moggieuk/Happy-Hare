@@ -125,6 +125,36 @@ class TestUnload(Plus4Case):
         self.load()
         self.moves.clear()
 
+    def margin_warnings(self, hh=None):
+        return [line for line in (hh or self.hh).console if 'toolhead_unload_safety_margin' in line]
+
+    def test_bootup_warns_only_when_unload_margin_is_below_release_allowance(self):
+        self.assertEqual(self.margin_warnings(), [])
+        hh = session('qidi_plus4')
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True,
+                pre_bootup=lambda: setattr(hh.mmu.mmu_unit(0).p, 'toolhead_unload_safety_margin', 0.))
+        self.assertRegex(self.margin_warnings(hh)[0], r'at least \d+mm')
+
+    def test_lowering_unload_margin_at_runtime_warns(self):
+        self.hh.run_gcode('MMU_TEST_CONFIG UNIT=0 toolhead_unload_safety_margin=0')
+        self.assertTrue(self.margin_warnings())
+
+    def test_unload_margin_warning_follows_gate_speed_override(self):
+        self.unit.p.toolhead_unload_safety_margin = 0.7
+        self.mmu._warn_unload_margin_below_release_allowance(self.unit)
+        self.assertEqual(self.margin_warnings(), [])
+        self.mmu.gate_speed_override[0] = 150
+        self.mmu._warn_unload_margin_below_release_allowance(self.unit)
+        self.assertTrue(self.margin_warnings())
+
+    def test_unload_margin_warning_covers_a_hall_toolhead_sensor(self):
+        sensors = self.unit.toolhead_wrapper.sensors
+        sensors['toolhead'] = sensors.pop('extruder')
+        self.unit.p.toolhead_unload_safety_margin = 0.
+        self.mmu._warn_unload_margin_below_release_allowance(self.unit)
+        self.assertIn('toolhead sensor', self.margin_warnings()[0])
+
     def test_hall_sensor_reads_clear_after_unload(self):
         self.hh.run_gcode('MMU_UNLOAD')
         self.assertEqual(self.hh.errors, [])
