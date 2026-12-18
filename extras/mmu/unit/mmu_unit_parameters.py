@@ -97,6 +97,7 @@ class MmuUnitParameters(TunableParametersBase):
             self._mmu_unit.calibrator.adjust_bowden_lengths_on_homing_change()
             # re-check values whose legal sign/direction depends on this endstop
             self._validate_gate_parking_distance(self.gate_parking_distance)
+            self._validate_gate_endstop_to_encoder(self.gate_endstop_to_encoder)
             if not self.gate_preload_endstop:
                 self._validate_gate_preload_parking_distance(self.gate_preload_parking_distance)
                 self._validate_nfc_preload_clear_distance(self.nfc_preload_clear_distance)
@@ -290,6 +291,16 @@ class MmuUnitParameters(TunableParametersBase):
                 "is '%s' (got %.1f with endstop '%s')"
                 % (SENSOR_EXIT_PREFIX, value, self.gate_homing_endstop))
 
+    # An encoder per gate sits on its gate's own path, so before the point where the gates merge
+
+    def _validate_gate_endstop_to_encoder(self, value):
+        if (value >= 0 and self.gate_homing_endstop == SENSOR_SHARED_EXIT
+                and len(getattr(self._mmu_unit, 'encoders', ())) > 1):
+            raise ValueError(
+                "gate_endstop_to_encoder must be negative with an encoder per gate and "
+                "gate_homing_endstop '%s': the encoders are before the shared exit (got %.1f)"
+                % (SENSOR_SHARED_EXIT, value))
+
     def _validate_gate_preload_parking_distance(self, value):
         endstop = self.gate_preload_endstop or self.gate_homing_endstop # '' inherits gate_homing_endstop
         if value > 0 and endstop not in [SENSOR_EXIT_PREFIX, SENSOR_GATE_NONE]:
@@ -324,7 +335,7 @@ class MmuUnitParameters(TunableParametersBase):
         ParamSpec('gate_preload_attempts',            'int',       2, section="GATE HOMING", limits=dict(minval=1, maxval=20)),
         ParamSpec('gate_autoload',                    'int',       1, section="GATE HOMING", limits=dict(minval=0, maxval=1)),
 
-        ParamSpec('gate_endstop_to_encoder',          'float',   0.0, section="GATE HOMING",                                    guard=_guard_has_encoder),
+        ParamSpec('gate_endstop_to_encoder',          'float',   0.0, section="GATE HOMING", validator=_validate_gate_endstop_to_encoder, guard=_guard_has_encoder),
         ParamSpec('gate_post_encoder_clearance',      'float',   0.0, section="GATE HOMING",                                    guard=_guard_has_encoder),
         ParamSpec('gate_final_eject_distance',        'float',   0.0, section="GATE HOMING"),
 

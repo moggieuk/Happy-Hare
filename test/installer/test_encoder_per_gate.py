@@ -90,6 +90,19 @@ class TestClearance(unittest.TestCase):
         self.assertNotIn("gate_post_encoder_clearance", single)
 
 
+class TestBeforeASharedExit(unittest.TestCase):
+
+    def test_a_distance_past_a_shared_exit_is_warned(self):
+        syms = profiles.get("qidi_plus4_encoder_per_gate").syms
+        with cfg._env(dict(cfg._SINGLE_UNIT_ENV)):
+            default = cfg._kconfig("encoder_before_exit", syms)
+            past = cfg._kconfig("encoder_past_exit", dict(syms, PARAM_GATE_ENDSTOP_TO_ENCODER=10))
+        self.assertEqual(float(default.syms["PARAM_GATE_ENDSTOP_TO_ENCODER"].str_value), -50)
+        self.assertFalse(default.is_enabled("W36"))
+        self.assertTrue(past.is_enabled("W36"))
+        self.assertTrue(past.is_enabled("SHOW_PER_UNIT_WARNINGS"))
+
+
 class TestRefresh(_HardwareRefresh):
 
     def test_a_refresh_keeps_the_list_and_every_section(self):

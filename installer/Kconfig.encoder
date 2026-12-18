@@ -359,6 +359,7 @@ if MMU_HAS_ENCODER
 
     config PARAM_GATE_ENDSTOP_TO_ENCODER
       float "$(pad,36,Gate endstop to encoder distance)"
+      default -50 if MMU_HAS_PER_GATE_ENCODERS && !MMU_SHARED_ENCODER && CHOICE_GATE_HOMING_ENDSTOP_SHARED_EXIT
       default 10 if MMU_HAS_SENSOR_SHARED_EXIT || MMU_HAS_SENSOR_EXIT
       default 0
       help
@@ -368,7 +369,7 @@ if MMU_HAS_ENCODER
         seen by the encoder. If this is not set the encoder will always measure
         less that the actual movement. Set on every unit, including one that
         shares another unit's encoder, because each unit has its own gate endstop.
-        Use a negative value if the encoder is before the gate endstop.
+        Negative if the encoder is before the endstop, as one per gate has to be.
 
     config PARAM_ENCODER_MOVE_STEP_SIZE
       float "$(pad,36,Encoder small move step size)"
