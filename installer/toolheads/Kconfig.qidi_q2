@@ -14,4 +14,9 @@ if TOOLHEAD_TYPE_QIDI_Q2
     default 8
   config PARAM_TOOLHEAD_RESIDUAL_FILAMENT
     default 2
+
+  if MMU_HAS_TOOLHEAD_CUTTER
+    config VAR_CUT_TIP_BLADE_POS
+      default 55
+  endif
 endif
