@@ -613,6 +613,7 @@ class TestEveryBootableProfile(unittest.TestCase):
         cutter = hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS').variables
         self.assertTrue(cutter['cutter_before_extruder'])
         self.assertGreater(cutter['blade_pos'], unit.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
+        self.assertEqual(cutter['retract_length'], 50)
 
     def test_qidi_plus4_encoder_per_gate(self):
         """The same machine with an encoder on every gate, as menuconfig generates them."""
