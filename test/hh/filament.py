@@ -167,6 +167,7 @@ class FilamentPath:
         self._nozzle_position = lambda gate: float('inf')
         self._residual_filament = lambda gate: 0.
         self.unabsorbed = [0.] * num_gates
+        self.taut = [0.] * num_gates        # Tension left in a filament cut while the gear held it taut
 
     def configure_buffers(self, units, selected_gate=None, drive_mode=None, gripped=None):
         """Import the physical buffer travel configured for each MMU unit."""
@@ -617,6 +618,14 @@ class FilamentPath:
             self.unabsorbed[gate] += relative
             return (0. if mode == 'gear' else delta), delta
         entry = self._extruder_position(gate)
+        returned = 0.
+        if mode == 'gear':
+            # Feeding returns the tension before the end moves; pulling starts afresh
+            returned = min(delta, self.taut[gate]) if delta > 0 else 0.
+            self.taut[gate] = self.taut[gate] - returned if delta > 0 else 0.
+            delta -= returned
+            if not delta:
+                return 0., returned
         if mode == 'gear' and self.tail[gate] <= entry and self.tip[gate] <= entry:
             # Compression against stationary gears is released before withdrawing.
             stored = max(0., self.unabsorbed[gate]) if self.tip[gate] >= entry else 0.
@@ -627,11 +636,11 @@ class FilamentPath:
             else:
                 self.unabsorbed[gate] = 0.
                 movement = available
-            return movement, movement + self.unabsorbed[gate] - stored
+            return movement, returned + movement + self.unabsorbed[gate] - stored
         self.unabsorbed[gate] = 0.
         if mode == 'extruder' and delta > 0 and self.tip[gate] < entry:
             return 0., 0.       # The extruder feeds nothing it does not hold
-        return delta, delta
+        return delta, returned + delta
 
     def _advance_buffer(self, gate, delta, start_tip, mode):
         """Store relative gear/extruder travel in a buffer."""
