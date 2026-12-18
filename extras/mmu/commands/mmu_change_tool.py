@@ -247,17 +247,23 @@ class MmuChangeToolCommand(BaseCommand):
                         # Load attempts
                         attempts = 2 if mmu.p.retry_tool_change_on_error and (mmu.is_printing() or standalone) else 1 # TODO Replace with inattention timer
                         try:
+                            unload_form_tip = do_form_tip
                             for i in range(attempts):
                                 try:
                                     with mmu._wrap_residual_heating(do_purge):
                                         if mmu.filament_pos != FILAMENT_POS_UNLOADED:
-                                            mmu._unload_tool(form_tip=do_form_tip, prev_tool=prev_tool)
+                                            mmu._unload_tool(form_tip=unload_form_tip, prev_tool=prev_tool)
                                         mmu._select_and_load_tool(tool, purge=do_purge)
                                     break
                                 except MmuError as ee:
                                     if i == attempts - 1:
                                         raise ee.with_context("Occurred when changing tool: %s" % mmu._last_toolchange) from ee
                                     mmu.log_error("%s.\nOccurred when changing tool: %s. Retrying..." % (str(ee), mmu._last_toolchange))
+                                    # Filament that failed before the extruder gears has no tip the extruder could form or
+                                    # a cutter should take. An entry sensor above the gears can make recovery report it in
+                                    # the extruder, and a cutter before the gears would then cut it loose in the gap
+                                    if mmu.filament_pos < FILAMENT_POS_EXTRUDER_ENTRY:
+                                        unload_form_tip = FORM_TIP_NONE
                                     # Try again but recover_filament_pos will ensure conservative treatment of unload
                                     mmu.recover_filament_pos()
 
