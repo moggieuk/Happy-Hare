@@ -3502,6 +3502,42 @@ class TestToolheadMovesArePaced(unittest.TestCase):
         self.assertEqual(toolhead.moves[-1][1], 200.)
 
 
+class TestCutBeforeTheExtruder(unittest.TestCase):
+    def test_the_tension_pulled_before_the_cut_leaves_the_filament_end_at_the_blade(self):
+        """The gear tensions the filament for the cut and returns it after, so the cut check clears the hall sensor."""
+        with no_tty():
+            console = console_mod.Console(console_mod.parse_args(
+                ['--profile', 'qidi_plus4', '--no-serve', '--no-log', '--plain', '--header', 'off', '--pace', '0']))
+        self.addCleanup(console.close)
+        with no_tty():
+            console.boot()
+            console.run_command('MMU_LOAD')
+            console.run_command('MMU_UNLOAD')
+        self.assertEqual(console.hh.errors, [])
+        self.assertEqual(console.hh.mmu.filament_pos, 0)
+
+
+    def test_a_cut_end_that_springs_clear_of_the_hall_sensor_is_recorded_after_the_cut(self):
+        with no_tty():
+            console = console_mod.Console(console_mod.parse_args(
+                ['--profile', 'qidi_plus4', '--no-serve', '--no-log', '--plain', '--header', 'off', '--pace', '0']))
+        self.addCleanup(console.close)
+        with no_tty():
+            console.boot()
+            console.run_command('MMU_LOAD')
+            from extras.mmu.telemetry.capture import TelemetryCapture
+            capture = TelemetryCapture(console.hh.mmu)
+            self.addCleanup(capture.close)
+            console.cut_rng = SimpleNamespace(uniform=lambda low, high: high)
+            console.run_command('MMU_UNLOAD')
+        records = capture.read(limit=1000)['records']
+        cut = next(i for i, r in enumerate(records) if r['event'] == 'cut')
+        cleared = next(i for i, r in enumerate(records) if r['event'] == 'state_delta' and any(
+            c['path'][-2:] == ['default:extruder', 'triggered'] and c['value'] is False for c in r['changes']))
+        self.assertGreater(cleared, cut)
+        self.assertEqual(console.hh.mmu.filament_pos, 0)
+
+
 class TestLiveFilamentPosition(unittest.TestCase):
     def test_the_live_position_advances_through_a_paced_move_and_ends_where_it_was_sent(self):
         with no_tty():

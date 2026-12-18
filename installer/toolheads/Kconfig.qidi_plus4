@@ -61,12 +61,13 @@ if TOOLHEAD_TYPE_QIDI_PLUS4
 
   # Cutter: blade 20mm before the gears, so the pushback must carry the fragment 23mm
   # (CUT_PUSHBACK_CLEARANCE past the gears) and the retract must cover the pushback.
+  # The retract leaves the tip 22mm below the gears, for a fragment of about 42mm.
   # QIDI presses twice (Y4.5 then Y4.3, 0.5s each); here both presses go to Y4.3
   if MMU_HAS_TOOLHEAD_CUTTER
     config VAR_CUT_TIP_BLADE_POS
       default 92
     config VAR_CUT_TIP_RETRACT_LENGTH
-      default 30
+      default 50
     config VAR_CUT_TIP_PUSHBACK_LENGTH
       default 25
     config VAR_CUT_TIP_ITERATIONS

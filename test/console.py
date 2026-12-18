@@ -593,6 +593,8 @@ class Console:
             self.hh.printer.add_object('fan', types.SimpleNamespace(get_status=lambda eventtime=None: {'speed': 0.}))
         # These bodies are toolhead moves: paced, each takes the time its own speeds give it
         self.hh.printer.harness_pace_toolhead = True
+        self.cut_rng = random.Random((a.seed or 0) + 5)
+        self.cut_fresh = False
         self.cutter_telemetry_unsubscribe = self.hh.mmu.movement_telemetry.subscribe(self._on_cutter_telemetry)
 
 
@@ -820,16 +822,24 @@ class Console:
     def _on_cutter_telemetry(self, record):
         # Only the simulator changes geometry. The real command merely emits an
         # ordered annotation and never waits for or modifies printer movement.
-        if record['event'] != 'cut' or record.get('cutter') != 'toolhead':
+        if record['event'] not in ('cut', 'release') or record.get('cutter') != 'toolhead':
             return
         blade = record.get('blade_pos')
         gate = record['gate']
         if blade is None or gate < 0:
             return
         model = self.hh.printer.harness_filament
+        if record['event'] == 'release':
+            # Freed by the blade, the end springs back by some of the tension: friction decides how much
+            if self.cut_fresh:
+                model.spring_back(gate, round(self.cut_rng.uniform(0., model.taut[gate]), 1))
+            self.cut_fresh = False
+            return
         # Severing changes only the attached endpoint, not encoder/buffer travel.
-        model.tip[gate] = min(model.tip[gate], model._nozzle_position(gate)-blade)
-        model.sync(gate)
+        cut_at = model._nozzle_position(gate)-blade
+        if model.tip[gate] > cut_at:
+            model.sever(gate, cut_at)
+            self.cut_fresh = True
 
     def _weathered_gate_status(self):
         """
