@@ -162,7 +162,7 @@ class Upgrades:
             return value
 
         modifier = take("variable_purge_length_modifier")
-        if modifier is not None and modifier > 0 and modifier != 1.0 and cfg.has_section("mmu_parameters"):
+        if modifier is not None and modifier >= 0 and modifier != 1.0 and cfg.has_section("mmu_parameters"):
             logging.warning("Blobifier: purge_length_modifier %g moved to purge_volume_multiplier in mmu_parameters",
                             modifier)
             cfg.set("mmu_parameters", "purge_volume_multiplier", "%g" % modifier)

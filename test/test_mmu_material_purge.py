@@ -118,6 +118,9 @@ class MaterialPurgeTestCase(unittest.TestCase):
         self.assertEqual(scaled_slicer, 300.)
         self.assertAlmostEqual(scaled_total - total, 100.)
         self.assertEqual(mmu._calc_purge_volume(-1, 1)[1], 300.)
+        self.hh.run_gcode('MMU_TEST_CONFIG purge_volume_multiplier=0')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(mmu._calc_purge_volume(0, 1)[1], 0.)
 
     def test_residual_volume_follows_the_extruder_filament_diameter(self):
         mmu = self.hh.mmu
