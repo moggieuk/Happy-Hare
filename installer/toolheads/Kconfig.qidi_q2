@@ -15,8 +15,6 @@ if TOOLHEAD_TYPE_QIDI_Q2
   config PARAM_TOOLHEAD_RESIDUAL_FILAMENT
     default 2
 
-  # The built-in cutter's blade is inside the extruder, below the gears. QIDI's stock
-  # gcode_macro.cfg presses it in CUT_FILAMENT_1; the blade distance is Bunny-Box's Q2 value
   if MMU_HAS_TOOLHEAD_CUTTER
     config VAR_CUT_TIP_BLADE_POS
       default 55
