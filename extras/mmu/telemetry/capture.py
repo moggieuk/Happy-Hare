@@ -188,6 +188,7 @@ class ReplayState:
                 extruder=plain(dict(name=unit.extruder_wrapper.name,
                               retracted_length=unit.extruder_wrapper.retracted_length,
                               target_temperature=mmu.printer.lookup_object(unit.extruder_wrapper.name).get_heater().target_temp,
+                              nozzle_diameter=getattr(mmu.printer.lookup_object(unit.extruder_wrapper.name), 'nozzle_diameter', None),
                               **unit.extruder_wrapper.get_status(now))),
                 encoder=None if encoder is None else encoder_state(encoder),
                 # Only with an encoder per gate: every wheel, by name

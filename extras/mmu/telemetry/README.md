@@ -385,7 +385,8 @@ separate notification. The persisted per-extruder `retracted_length` is part of 
 changes arrive as `state_delta` records, as do changes to the extruder heater's `target_temperature`
 (with the next event; a heater change is not an event of its own). Extrusion totals remain cumulative across releases. Startup snapshots include `filament` context with the
 configured residual, persisted per-extruder fragment length and retained color,
-the selected gate color and persisted `retracted_length`. Missing sensors supply no positional evidence.
+the selected gate color and persisted `retracted_length`. Each unit's `extruder` also carries Klipper's
+`nozzle_diameter`, `null` where the extruder has none. Missing sensors supply no positional evidence.
 
 State records share the same versioned stream and sequence numbers:
 
