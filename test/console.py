@@ -842,8 +842,9 @@ class Console:
         if model.tip[gate] > cut_at:
             model.tip[gate] = cut_at
             self.cut_fresh = True
-            # The tension the gear pulled stays in the bowden until the gear returns it
-            if not any(gate in geometry['travel'] for geometry in model.buffers.values()):
+            # An end the extruder no longer holds keeps the tension the gear pulled, until the gear returns it
+            buffered = any(gate in geometry['travel'] for geometry in model.buffers.values())
+            if cut_at < model._extruder_position(gate) and not buffered:
                 model.taut[gate] = max(0., -model.unabsorbed[gate])
                 model.unabsorbed[gate] = 0.
         model.sync(gate)
