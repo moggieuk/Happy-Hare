@@ -131,6 +131,11 @@ class TestTelemetryCapture(unittest.TestCase):
                 self.assertEqual(facts['printer']['mmu_machine']['units'][unit.name]
                                  ['has_per_gate_heaters'], expected)
 
+    def test_extruder_nozzle_diameter_is_captured(self):
+        self.hh.mmu.printer.lookup_object('extruder').nozzle_diameter = 0.6
+        baseline = self.capture().read()['records'][0]['state']
+        self.assertEqual(baseline['printer']['mmu_machine']['units']['unit0']['extruder']['nozzle_diameter'], 0.6)
+
     def test_extruder_target_temperature_is_captured(self):
         heater = self.hh.mmu.printer.lookup_object('extruder').get_heater()
         capture = self.capture()
