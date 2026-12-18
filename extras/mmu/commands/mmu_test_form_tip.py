@@ -99,7 +99,7 @@ class MmuTestFormTipCommand(BaseCommand):
                 param = param[9:]
             if param in gcode_vars.variables:
                 gcode_vars.variables[param] = self._fix_type(value)
-            elif param not in ["reset", "show", "run"]:
+            elif param not in ["reset", "show", "run", "extruder_only"]:
                 mmu.log_error("Variable '%s' is not defined for '%s' macro" % (param, mmu.p.form_tip_macro))
 
         # Actually run the macro in test mode (then eject) unless strangely run from a print job
