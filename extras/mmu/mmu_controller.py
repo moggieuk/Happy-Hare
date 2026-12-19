@@ -679,6 +679,25 @@ class MmuController(MmuFilamentMovement):
         return min(float(cut_vars.get('pushback_length', 0)), effective_retract)
 
 
+    def cut_fragment_position(self, park_pos, pushback, extruder_only=False):
+        """
+        Cut end of the fragment after the pushback, in mm from the nozzle, or None when it isn't known
+
+        Args:
+            park_pos: Distance of the upstream filament end from the nozzle reported by the cut.
+            pushback: cut_pushback_length(live=True) as read before the cut.
+            extruder_only: The gear didn't follow the extruder.
+        """
+        cut_vars = self.cut_tip_vars()
+        if cut_vars is None:
+            return None
+        if self.cutter_before_extruder():
+            # Without the gear following, the pushback may not have carried the fragment clear of the gears
+            return None if extruder_only else park_pos - pushback
+        # The filament end is a rip above the fragment when the pushback starts
+        return park_pos - max(pushback, float(cut_vars.get('rip_length', 0)))
+
+
     def cut_pushback_error(self, live=False):
         """
         With the blade before the extruder the pushback must carry the cut fragment past the gears,

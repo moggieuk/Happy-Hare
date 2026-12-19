@@ -33,7 +33,7 @@ class MmuExtruderWrapper():
 
         self.connected_units = [mmu_unit]       # mmu_unit is just the first to load, not necessarily all
 
-        self.cut_fragment_position = None        # Estimated cut end of a verified cut fragment, mm from nozzle
+        self.cut_fragment_position = None        # Estimated cut end of the cut fragment, mm from nozzle
         self.filament_cut_fragment = 0.          # Filament left in the hotend by a tip cut (excludes calibrated residual)
         self.filament_remaining_color = ''   # Color of remaining filament, empty if unknown
         self.filament_remaining_material = ""   # Material last fully loaded and purged into the extruder
