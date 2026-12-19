@@ -532,10 +532,29 @@ class Analysis(object):
         # state's are mapped apart from the others
         self._entry_map = None
         trials = {}
-        for name in {ref[0] for key, ref in symbols.items() if ref and key in after and key not in self.live}:
+        names = {ref[0] for key, ref in symbols.items()
+                 if ref and key in after and key not in self.live}
+        # A new branch may expose ordinary inputs, not only hidden values set
+        # through another choice. Import those inputs together, so selecting
+        # the branch cannot restore defaults over its other hand-edited values.
+        entries, may_match = [], set()
+        for name in sorted(names):
             sym = self.kconf.syms.get(name)
-            if sym is not None and why_not_settable(sym, sym.str_value) == HIDDEN:
-                trials[name] = self._choice_trials(sym, where)
+            keys = where.get(name, [])
+            values = {(self.theirs.get(key) or '').strip() for key in keys}
+            if sym is None or len(values) != 1:
+                continue
+            value = kconfig_value(sym, values.pop(), symbols[keys[0]][1])
+            if why_not_settable(sym, value) is None:
+                entries.append((sym, value))
+                may_match.update(keys)
+        for name in sorted(names):
+            sym = self.kconf.syms.get(name)
+            if sym is not None:
+                if why_not_settable(sym, sym.str_value) == HIDDEN:
+                    trials[name] = self._choice_trials(sym, where)
+                elif any(entry is sym for entry, _ in entries):
+                    trials[name] = (member.choice, [(entries, may_match)])
         self._entry_map = None
         self._reset_trial()
         return after, symbols, trials

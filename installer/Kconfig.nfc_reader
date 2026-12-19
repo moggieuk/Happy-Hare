@@ -23,6 +23,7 @@
 #   PARAM_NFC_READER
 #   PARAM_NFC_READER_TYPE
 #   PARAM_NFC_READER_INTERFACE   (i2c | spi | uart - what the template dispatches on)
+#   PARAM_NFC_READER_UART_SOURCE (serial | mcu - UART byte source)
 #
 #   PIN_NFC_READER_CS            (if spi interface)
 #   PARAM_NFC_READER_SPI_BUS     (if spi interface)
@@ -43,6 +44,8 @@
 #
 #   PARAM_NFC_READER_SERIAL      (if uart interface - a plain path string)
 #   PARAM_NFC_READER_BAUD        (if uart interface)
+#   PARAM_NFC_READER_UART_MCU    (if MCU uart - externally defined MCU name)
+#   PARAM_NFC_READER_UART_CHANNEL (if MCU uart - bridge channel 0..3)
 #
 #   PIN_NFC_READER_VEN           (if pn7160 type)
 #   PIN_NFC_READER_IRQ           (if pn7160 type)
@@ -138,11 +141,20 @@ if MMU_HAS_NFC_READER
           bool "PN532 [[DIM]]/ UART[[/DIM]]"
           help
             PN532 in HSU mode on a USB serial adapter. One reader per adapter -
-            for more than one, use "PN532 / I2C" with software I2C instead (a
-            separate bit-banged bus per reader, no extra hardware).
+            for more than one, use separate adapters, software I2C buses, or
+            an MCU UART bridge ("PN532 / MCU UART").
 
             An unplugged adapter does not stop Klipper starting; reconnect it
             and run MMU_RFID_INIT to recover.
+
+        config CHOICE_NFC_READER_TYPE_PN532_MCU_UART
+          bool "PN532 [[DIM]]/ MCU UART[[/DIM]]"
+          help
+            PN532 in HSU mode on an RFID-UART-HUB MCU UART channel.
+            Requires bridge firmware with RX push; ordinary Klipper firmware
+            does not provide these UART commands. UART speed is fixed at 115200.
+            Define the HUB's [mcu NAME] separately using CAN or native USB.
+            Select that MCU name and channel below; HH does not create the MCU.
 
         config CHOICE_NFC_READER_TYPE_PN532_SPI
           bool "PN532 [[DIM]]/ SPI[[/DIM]]"
@@ -163,14 +175,21 @@ if MMU_HAS_NFC_READER
         default "pn5180" if CHOICE_NFC_READER_TYPE_PN5180
         default "pn532"  if CHOICE_NFC_READER_TYPE_PN532
         default "pn532"  if CHOICE_NFC_READER_TYPE_PN532_UART
+        default "pn532"  if CHOICE_NFC_READER_TYPE_PN532_MCU_UART
         default "pn532"  if CHOICE_NFC_READER_TYPE_PN532_SPI
         default "pn7160" if CHOICE_NFC_READER_TYPE_PN7160
 
       config PARAM_NFC_READER_INTERFACE
         string
         default "uart" if CHOICE_NFC_READER_TYPE_PN532_UART
+        default "uart" if CHOICE_NFC_READER_TYPE_PN532_MCU_UART
         default "spi"  if CHOICE_NFC_READER_TYPE_RC522 || CHOICE_NFC_READER_TYPE_PN5180 || CHOICE_NFC_READER_TYPE_PN532_SPI
         default "i2c"
+
+      config PARAM_NFC_READER_UART_SOURCE
+        string
+        default "mcu" if CHOICE_NFC_READER_TYPE_PN532_MCU_UART
+        default "serial"
 
       if CHOICE_NFC_READER_TYPE_PN532_UART
         config PARAM_NFC_READER_SERIAL
@@ -190,6 +209,23 @@ if MMU_HAS_NFC_READER
           help
             Serial speed. Leave at 115200: that is what the PN532 powers up at, and
             raising it needs a SetSerialBaudRate command the driver does not send.
+      endif
+
+      if CHOICE_NFC_READER_TYPE_PN532_MCU_UART
+        config PARAM_NFC_READER_UART_MCU
+          string "UART bridge MCU name"
+          default "rfid"
+          help
+            Name from the externally defined [mcu NAME] section, e.g. rfid.
+            Use mcu for the primary MCU. It must run the UART bridge firmware.
+
+        config PARAM_NFC_READER_UART_CHANNEL
+          int "UART bridge channel "
+          default 0
+          range 0 3
+          help
+            Physical connectors 1..4 correspond to channels 0..3.
+            Define each (MCU, channel) once. Shared gates reference the same reader.
       endif
 
       if CHOICE_NFC_READER_TYPE_RC522 || CHOICE_NFC_READER_TYPE_PN5180 || CHOICE_NFC_READER_TYPE_PN532_SPI
@@ -374,6 +410,14 @@ if MMU_HAS_NFC_READER
                    bus off the MMU MCU with no extra hardware. Pick UART per gate only if you
                    actually have the adapters.
 
+               config CHOICE_NFC_READER_TYPE_PN532_MCU_UART_$(i)
+                 bool "PN532 [[DIM]]/ MCU UART[[/DIM]]"
+                 help
+                   PN532 in HSU mode on an RFID-UART-HUB MCU UART channel.
+                   Requires bridge firmware with RX push, fixed at 115200 baud.
+                   Define [mcu NAME] separately using CAN or native USB.
+                   Multiple readers can use different channels of the same HUB.
+
                config CHOICE_NFC_READER_TYPE_PN532_SPI_$(i)
                  bool "PN532 [[DIM]]/ SPI[[/DIM]]"
                  help
@@ -392,14 +436,21 @@ if MMU_HAS_NFC_READER
                default "pn5180" if CHOICE_NFC_READER_TYPE_PN5180_$(i)
                default "pn532"  if CHOICE_NFC_READER_TYPE_PN532_$(i)
                default "pn532"  if CHOICE_NFC_READER_TYPE_PN532_UART_$(i)
+               default "pn532"  if CHOICE_NFC_READER_TYPE_PN532_MCU_UART_$(i)
                default "pn532"  if CHOICE_NFC_READER_TYPE_PN532_SPI_$(i)
                default "pn7160" if CHOICE_NFC_READER_TYPE_PN7160_$(i)
 
              config PARAM_NFC_READER_INTERFACE_$(i)
                string
                default "uart" if CHOICE_NFC_READER_TYPE_PN532_UART_$(i)
+               default "uart" if CHOICE_NFC_READER_TYPE_PN532_MCU_UART_$(i)
                default "spi"  if CHOICE_NFC_READER_TYPE_RC522_$(i) || CHOICE_NFC_READER_TYPE_PN5180_$(i) || CHOICE_NFC_READER_TYPE_PN532_SPI_$(i)
                default "i2c"
+
+             config PARAM_NFC_READER_UART_SOURCE_$(i)
+               string
+               default "mcu" if CHOICE_NFC_READER_TYPE_PN532_MCU_UART_$(i)
+               default "serial"
 
              if CHOICE_NFC_READER_TYPE_PN532_UART_$(i)
                config PARAM_NFC_READER_SERIAL_$(i)
@@ -418,6 +469,25 @@ if MMU_HAS_NFC_READER
                  help
                    Serial speed. Leave at 115200: that is what the PN532 powers up at,
                    and raising it needs a command the driver does not send.
+             endif
+
+             if CHOICE_NFC_READER_TYPE_PN532_MCU_UART_$(i)
+               config PARAM_NFC_READER_UART_MCU_$(i)
+                 string "$(pad,$(nfc_gate_pad),Gate $(i) UART MCU name)"
+                 default "rfid"
+                 help
+                   Name from an externally defined [mcu NAME] with bridge firmware.
+                   The same MCU may serve multiple gates using different channels.
+
+               config PARAM_NFC_READER_UART_CHANNEL_$(i)
+                 int "$(pad,$(nfc_gate_pad),Gate $(i) UART channel)"
+                 default $(i) if $(i) < 4
+                 default 0
+                 range 0 3
+                 help
+                   Physical connectors 1..4 correspond to channels 0..3.
+                   A HUB provides four ports. Add another HUB for further readers,
+                   then select its MCU name and channel; do not reuse a port.
              endif
 
             if CHOICE_NFC_READER_TYPE_RC522_$(i) || CHOICE_NFC_READER_TYPE_PN5180_$(i) || CHOICE_NFC_READER_TYPE_PN532_SPI_$(i)
