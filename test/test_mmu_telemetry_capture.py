@@ -278,19 +278,19 @@ class TestTelemetryCapture(unittest.TestCase):
         machine = lambda: self.State(self.hh.mmu)()['printer']['mmu_machine']
         self.assertIsNone(machine()['mmu_cutter'])
         self.hh.mmu.has_mmu_cutter = True
-        self.assertEqual(machine()['mmu_cutter'], {'blade_pos': None})  # No servo cutter variables on this profile
+        self.assertEqual(machine()['mmu_cutter'], {'blade_pos': None, 'cut_length': None})  # No servo cutter variables on this profile
 
     def test_the_servo_cutter_variables_are_with_the_macros(self):
         mmu = self.hh.mmu
         mmu.has_mmu_cutter = True
-        cutter = self.hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS')
+        cutter = mock.Mock(variables=dict(blade_pos=35, cut_length=10))
         lookup = self.hh.printer.lookup_object
         self.hh.printer.lookup_object = lambda name, *default: (
             cutter if name == 'gcode_macro _MMU_SERVO_CUTTER_VARS' else lookup(name, *default))
         self.addCleanup(setattr, self.hh.printer, 'lookup_object', lookup)
         state = self.State(mmu)()
-        self.assertEqual(state['macros']['_MMU_SERVO_CUTTER_VARS']['blade_pos'], cutter.variables['blade_pos'])
-        self.assertEqual(state['printer']['mmu_machine']['mmu_cutter'], {'blade_pos': cutter.variables['blade_pos']})
+        self.assertEqual(state['macros']['_MMU_SERVO_CUTTER_VARS'], {'blade_pos': 35, 'cut_length': 10})
+        self.assertEqual(state['printer']['mmu_machine']['mmu_cutter'], {'blade_pos': 35, 'cut_length': 10})
 
     def test_the_blobifier_approach_shaker_and_heights_are_with_the_macros(self):
         blobifier = mock.Mock(variables=dict(brush_clearance_x=20, purge_start=0.2, enable_shaker=1, shaker_arm_z=2))
