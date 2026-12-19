@@ -230,6 +230,11 @@ path of a park, a tip cut against its pin, a purge and a wipe.
   `_MMU_CUT_TIP_VARS`, `_BLOBIFIER_VARS` and `_MMU_PARK` where those macros exist.
   `_MMU_PARK` holds the parking variables of the macro named by `park_macro` when that
   replaces it.
+- `macros` also holds, under the tip-forming macro named by `form_tip_macro` and its `_VARS`
+  macro, the dimensions a client draws the tip from, each only where the macro defines it:
+  `blade_pos`, `cutter_before_extruder`, `retract_length`, `pushback_length`, `rip_length`,
+  `cooling_tube_position` and `cooling_tube_length`. `SET_GCODE_VARIABLE` on one of them is a
+  `state_delta`, as it is for the position variables.
 
 ### Bypass
 

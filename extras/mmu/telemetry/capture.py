@@ -93,7 +93,7 @@ class ReplayState:
                            'gate_spool_id', 'gate_speed_override', 'gate_spool_rfid', 'gate_td1_color', 'ttg_map',
                            'endless_spool_groups')
     GATE_FLOAT_ATTRIBUTES = ('gate_td', 'gate_initial_weight', 'gate_remaining_weight')
-    MACRO_VARIABLES = ('blade_pos', 'cutter_before_extruder',
+    MACRO_VARIABLES = ('blade_pos', 'cutter_before_extruder', 'retract_length', 'pushback_length', 'rip_length',
                        'cooling_tube_position', 'cooling_tube_length')
     # Where the toolhead is sent during MMU commands, and what parking has saved
     POSITION_VARIABLES = {
