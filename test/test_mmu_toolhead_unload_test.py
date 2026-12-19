@@ -252,6 +252,19 @@ class TestFragmentCoversToolheadSensor(UnloadTestCase):
         self.assertEqual(mmu.filament_pos, FILAMENT_POS_UNLOADED)
         self.assertTrue(any('Cut fragment covers toolhead sensor' in d for d in self.debug))
 
+    def test_good_cut_passes_when_checking_the_sensor_ejects_the_filament(self):
+        self.unit.p.toolhead_unload_safety_margin = 20. # Longer than the encoder step, so the exit move is validated
+        advance = self.fil.advance
+
+        def gripped(gate, delta, reason='', motor_mode=None):
+            # The extruder alone can't pull back a filament end that has left its gears
+            if (motor_mode or self.fil._motion_mode(gate, reason)) == 'extruder' and delta < 0:
+                delta = max(delta, -max(0., self.fil.tip[gate] - self.fil._extruder_position(gate)))
+            return advance(gate, delta, reason, motor_mode)
+
+        self.fil.advance = gripped
+        self.test_good_cut_unloads_past_the_fragment()
+
 
 class TestEncoderCheck(UnloadTestCase):
     """Without toolhead sensors the parameter decides what the existing encoder check does."""

@@ -2316,6 +2316,7 @@ class MmuFilamentMovement:
                 # NEXT BEST: With toolhead sensor we first home to toolhead sensor.
                 # Optionally synced
                 # -------------------------------------------------------------------------------
+                probed = probe_measured = probe_delta = 0. # Travel that found the sensor covered by the fragment
                 if self.sensor_manager.has_sensor(SENSOR_TOOLHEAD):
                     actual = None
                     if not self.sensor_manager.check_sensor(SENSOR_TOOLHEAD):
@@ -2343,7 +2344,7 @@ class MmuFilamentMovement:
                             )))
                         if hlength > 0 or not reads_fragment:
                             self.log_debug(f"Reverse homing up to {hlength:.1f}mm off toolhead sensor{' (synced)' if synced else ''}")
-                            actual, fhomed, _, _ = self.move_filament(
+                            actual, fhomed, probe_measured, probe_delta = self.move_filament(
                                 "Reverse homing off toolhead sensor",
                                 -hlength,
                                 motor=motor,
@@ -2353,6 +2354,7 @@ class MmuFilamentMovement:
 
                     if not fhomed and reads_fragment:
                         self.log_debug("Cut fragment covers toolhead sensor, unloading without homing off it")
+                        probed = abs(actual or 0.)
                     elif not fhomed:
                         raise MmuError(
                             "Filament did not clear the toolhead sensor after moving %.1fmm" % actual,
@@ -2394,6 +2396,11 @@ class MmuFilamentMovement:
                     motor=motor,
                     wait=True,
                 )
+                if probed:
+                    # That travel is part of the exit the validation below looks at
+                    length += probed
+                    measured += probe_measured
+                    delta += probe_delta
 
                 # Best guess of filament position is right at extruder entrance or just beyond if synced
                 if not synced:
