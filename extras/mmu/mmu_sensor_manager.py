@@ -121,14 +121,16 @@ class MmuSensorManager:
             unit_sensors.update(unit_toolhead_sensors)
             self.unit_sensors.append(unit_sensors)
 
-            if mmu_unit == self.mmu_machine.unit_with_bypass:
+            # A bypass that no unit owns still passes the toolhead's sensors
+            unit_with_bypass = self.mmu_machine.unit_with_bypass
+            if mmu_unit == unit_with_bypass or (unit_with_bypass is None and not self.bypass_sensors_map):
                 self.bypass_sensors_map.update(unit_toolhead_sensors)
 
         # If bypass on type-A with shared exit then that would also be seen by bypass
         unit_with_bypass = self.mmu_machine.unit_with_bypass
         if unit_with_bypass is not None:
             extra_bypass_sensors = collect_sensors([
-                (mmu_unit.sensors.shared_exit_sensor, SENSOR_SHARED_EXIT),
+                (unit_with_bypass.sensors.shared_exit_sensor, SENSOR_SHARED_EXIT),
             ])
             self.bypass_sensors_map.update(extra_bypass_sensors)
 
