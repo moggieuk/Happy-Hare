@@ -72,6 +72,31 @@ class BypassRecoveryTestCase(unittest.TestCase):
         hh.run_gcode('MMU_RECOVER')
         self.assertEqual(mmu.filament_pos, 0)
 
+    def test_bypass_tool_with_unknown_gate_recovers_as_bypass(self):
+        hh = self.boot()
+        mmu = hh.mmu
+        mmu._set_gate_selected(-1)
+        mmu.set_filament_pos_state(-1)
+        mmu.sensor_manager.get_sensor_obj('extruder').runout_helper.filament_present = True
+        hh.run_gcode('MMU_RECOVER')
+        self.assertEqual(hh.errors, [])
+        self.assertEqual(mmu.gate_selected, -2)
+        self.assertEqual(mmu.filament_pos, 0)
+
+    def test_bootup_in_bypass_is_quiet(self):
+        hh = self.boot()
+        mmu = hh.mmu
+        for name in ('extruder', 'toolhead'):
+            sensor = mmu.sensor_manager.get_sensor_obj(name)
+            if sensor:
+                sensor.runout_helper.sensor_enabled = False
+        mmu.set_filament_pos_state(0)
+        seen = len(hh.console)
+        hh.run_gcode('__MMU_BOOTUP')
+        output = '\n'.join(hh.console[seen:])
+        self.assertNotIn('Attempting to recover', output)
+        self.assertNotIn('Making assumption', output)
+
     def test_explicit_loaded_override_still_works(self):
         hh = self.boot()
         hh.run_gcode('MMU_RECOVER BYPASS=1 LOADED=1')
@@ -124,6 +149,31 @@ class BypassUnitTestCase(unittest.TestCase):
         self.assertEqual(hh.errors, [])
         self.assert_bypass_unit(hh, 0)
         self.assertNotIn('mmu_shared_exit', hh.mmu.sensor_manager.active_sensors_map)
+
+    def test_standalone_bypass_is_independent_of_the_first_units_selector(self):
+        from extras.mmu.mmu_constants import CALIBRATED_SELECTOR
+        hh = self.boot()
+        mmu = hh.mmu
+        mmu.select_gate(9)
+        first = mmu.mmu_machine.units[0]
+        first.selector.is_homed = False
+        first.calibrator.calibration_status &= ~CALIBRATED_SELECTOR
+        hh.run_gcode('MMU_SELECT_BYPASS')
+        self.assertEqual(hh.errors, [])
+        self.assertEqual(mmu.gate_selected, -2)
+        self.assertFalse(first.selector.is_homed)
+        self.assertFalse(mmu._unit_owns_selection(first, -2))
+
+    def test_integrated_bypass_homes_its_owners_selector(self):
+        hh = self.boot(owner=0)
+        mmu = hh.mmu
+        mmu.select_gate(9)
+        first = mmu.mmu_machine.units[0]
+        first.selector.is_homed = False
+        hh.run_gcode('MMU_SELECT_BYPASS')
+        self.assertEqual(hh.errors, [])
+        self.assertTrue(first.selector.is_homed)
+        self.assertTrue(mmu._unit_owns_selection(first, -2))
 
     def test_sensorless_first_unit_does_not_borrow_second_toolheads_sensors(self):
         hh = self.boot(first_has_sensors=False)

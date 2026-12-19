@@ -92,6 +92,9 @@ class MmuRecoverCommand(BaseCommand):
 
             elif tool == TOOL_GATE_UNKNOWN and mmu.tool_selected == TOOL_GATE_BYPASS and loaded == -1:
                 # Use the same bypass recovery as startup and explicit BYPASS=1.
+                if mmu.gate_selected != TOOL_GATE_BYPASS:
+                    mmu.selector(TOOL_GATE_BYPASS).restore_gate(TOOL_GATE_BYPASS)
+                    mmu._set_gate_selected(TOOL_GATE_BYPASS)
                 mmu.recover_filament_pos(strict=strict, message=True, silent=True)
                 mmu.set_filament_direction(DIRECTION_UNKNOWN)
                 return

@@ -4016,7 +4016,7 @@ class MmuFilamentMovement:
             loaded = ts is True or (
                 ts is None and es is True and self.filament_pos == FILAMENT_POS_LOADED
             )
-            if ts is None and es is None and not reads_fragment:
+            if message and ts is None and es is None and not reads_fragment:
                 self.log_warning("Warning: Making assumption that bypass is unloaded because no toolhead sensors are present")
             self.set_filament_pos_state(FILAMENT_POS_LOADED if loaded else FILAMENT_POS_UNLOADED, silent=silent)
             return

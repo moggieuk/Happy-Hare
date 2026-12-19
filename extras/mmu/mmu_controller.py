@@ -433,7 +433,7 @@ class MmuController(MmuFilamentMovement):
                 # A toolhead sensor resting on the cut fragment says nothing about the filament
                 reads_fragment = self._toolhead_sensor_reads_fragment()
                 if self.gate_selected == TOOL_GATE_BYPASS:
-                    self.recover_filament_pos(can_heat=False, message=True, silent=True)
+                    self.recover_filament_pos(can_heat=False, silent=True)
                 elif (reads_fragment and self.filament_pos == FILAMENT_POS_UNLOADED
                         and not self.sensor_manager.check_any_sensors_in_path(exclude=SENSOR_TOOLHEAD)):
                     self.log_debug("Keeping unloaded state because the cut fragment covers the toolhead sensor")
@@ -3987,13 +3987,13 @@ class MmuController(MmuFilamentMovement):
 
 
     def _unit_owns_selection(self, mmu_unit, gate):
-        """Whether a real gate or the resolved bypass belongs to mmu_unit."""
+        """Whether a real gate or an integrated bypass belongs to mmu_unit."""
         if mmu_unit.owns_gate(gate):
             return True
         if gate == TOOL_GATE_BYPASS:
-            # Bypass is a machine-wide sentinel: resolve its configured owner or
-            # the first unit for standalone bypass, just as motion and sensors do.
-            return mmu_unit is self.mmu_unit(gate)
+            # Only an integrated bypass is a selector position. A standalone one borrows
+            # the first unit's extruder and sensors but is independent of every selector.
+            return mmu_unit is self.mmu_machine.unit_with_bypass
         return False
 
 
@@ -4050,7 +4050,9 @@ class MmuController(MmuFilamentMovement):
         # Keep homing outside the selection error handler. home_unit() preserves the owning
         # gate when an unload fails and invalidates it itself when selector homing fails; the
         # blanket unselect below would otherwise erase the recovery identity in the first case.
-        if gate != self.gate_selected and not selector.is_homed and not mmu_unit.selector_held:
+        # A standalone bypass is no selector position, so it needs no unit homed
+        standalone_bypass = gate == TOOL_GATE_BYPASS and self.mmu_machine.unit_with_bypass is None
+        if gate != self.gate_selected and not selector.is_homed and not mmu_unit.selector_held and not standalone_bypass:
             self.log_info(f"MMU selector for gate {gate} not homed, will home before continuing")
             self.home_unit(mmu_unit, reselect=False)
 
