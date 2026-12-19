@@ -316,6 +316,19 @@ class TestEncoderCheck(UnloadTestCase):
         self.assertTrue(any('Encoder not sensing any movement' in e for e in self.hh.errors), self.hh.errors)
 
 
+class TestOvershoot(UnloadTestCase):
+    PROFILE = 'ercf_vvd'
+    DISABLE_SENSORS = ('extruder', 'toolhead')
+
+    def test_position_beyond_the_gears_adds_nothing_to_the_overshoot(self):
+        mmu = self.hh.mmu
+        mmu.reset_sync_gear_to_extruder(True, force_grip=True)
+        mmu.drive().set_filament_position(-(self.unit.toolhead_wrapper.p.toolhead_extruder_to_nozzle + 10.))
+        synced, overshoot, _ = mmu._unload_extruder(validate=False)
+        self.assertTrue(synced)
+        self.assertEqual(overshoot, self.unit.p.toolhead_unload_safety_margin)
+
+
 class TestThreshold(UnloadTestCase):
     """The threshold rules, driven directly."""
 

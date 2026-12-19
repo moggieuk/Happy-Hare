@@ -2390,7 +2390,7 @@ class MmuFilamentMovement:
                     f"{' (synced)' if synced else ''}"
                 )
                 # Checking a covered toolhead sensor can already have taken the filament end past the gears
-                beyond_gears = max(0., -self.drive().get_filament_position() - u.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
+                beyond_gears = max(0., -self.drive().get_filament_position() - u.toolhead_wrapper.p.toolhead_extruder_to_nozzle) if covered else 0.
                 _, _, measured, delta = self.move_filament(
                     "Unloading extruder",
                     -length,
