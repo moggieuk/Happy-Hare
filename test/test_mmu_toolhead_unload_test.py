@@ -270,6 +270,7 @@ class TestFragmentCoversToolheadSensor(UnloadTestCase):
 
     def test_good_cut_passes_with_the_filament_end_left_at_the_gears(self):
         self.LONG_FRAGMENT += 5. # Leaves the end 0.1mm inside the gears: too little travel for the encoder to see
+        self.unit.p.toolhead_unload_safety_margin = 20.
         self.limit_extruder_grip()
         self.test_good_cut_unloads_past_the_fragment()
 
