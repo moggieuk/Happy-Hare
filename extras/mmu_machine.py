@@ -168,7 +168,9 @@ class MmuMachine:
         if gate >= 0 and gate < self.num_gates:
             return self.unit_by_gate[gate]
         if gate == TOOL_GATE_BYPASS:
-            return self.unit_with_bypass
+            # A standalone bypass has no configurable extruder of its own. Use
+            # unit 0 consistently for its drive, toolhead, sensors and heating.
+            return self.unit_with_bypass or self.units[0]
         return None
 
 

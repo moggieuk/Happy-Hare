@@ -91,15 +91,8 @@ class MmuRecoverCommand(BaseCommand):
                 mmu.gate_maps.ensure_ttg_match()
 
             elif tool == TOOL_GATE_UNKNOWN and mmu.tool_selected == TOOL_GATE_BYPASS and loaded == -1:
-                # This is to be able to get out of "stuck in bypass" state
-                ts = mmu.sensor_manager.check_sensor(SENSOR_TOOLHEAD)
-                es = mmu.sensor_manager.check_sensor(SENSOR_EXTRUDER_ENTRY)
-                if ts or es:  # TODO use check_all_sensors() call when sensor_manager is fixed
-                    mmu.set_filament_pos_state(FILAMENT_POS_LOADED, silent=True)
-                else:
-                    if es is None and ts is None:
-                        mmu.log_warning("Warning: Making assumption that bypass is unloaded because no toolhead sensors are present")
-                    mmu.set_filament_pos_state(FILAMENT_POS_UNLOADED, silent=True)
+                # Use the same bypass recovery as startup and explicit BYPASS=1.
+                mmu.recover_filament_pos(strict=strict, message=True, silent=True)
                 mmu.set_filament_direction(DIRECTION_UNKNOWN)
                 return
 

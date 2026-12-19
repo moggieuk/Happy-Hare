@@ -432,7 +432,9 @@ class MmuController(MmuFilamentMovement):
                 # Sanity check filament pos based only on non-intrusive tests and recover if necessary
                 # A toolhead sensor resting on the cut fragment says nothing about the filament
                 reads_fragment = self._toolhead_sensor_reads_fragment()
-                if (reads_fragment and self.filament_pos == FILAMENT_POS_UNLOADED
+                if self.gate_selected == TOOL_GATE_BYPASS:
+                    self.recover_filament_pos(can_heat=False, message=True, silent=True)
+                elif (reads_fragment and self.filament_pos == FILAMENT_POS_UNLOADED
                         and not self.sensor_manager.check_any_sensors_in_path(exclude=SENSOR_TOOLHEAD)):
                     self.log_debug("Keeping unloaded state because the cut fragment covers the toolhead sensor")
                 elif not reads_fragment and self.sensor_manager.check_all_sensors_after(
@@ -3985,12 +3987,12 @@ class MmuController(MmuFilamentMovement):
 
 
     def _unit_owns_selection(self, mmu_unit, gate):
-        """Whether a real gate or the active unit's bypass belongs to mmu_unit."""
+        """Whether a real gate or the resolved bypass belongs to mmu_unit."""
         if mmu_unit.owns_gate(gate):
             return True
         if gate == TOOL_GATE_BYPASS:
-            # Bypass is a machine-wide sentinel. unit_selected supplies its otherwise
-            # missing ownership; manages_gate() cannot distinguish multiple bypass units.
+            # Bypass is a machine-wide sentinel: resolve its configured owner or
+            # the first unit for standalone bypass, just as motion and sensors do.
             return mmu_unit is self.mmu_unit(gate)
         return False
 

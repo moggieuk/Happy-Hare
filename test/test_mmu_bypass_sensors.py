@@ -22,3 +22,299 @@ class BypassSensorsTestCase(unittest.TestCase):
         self.assertTrue(toolhead)
         hh.mmu.select_bypass()
         self.assertEqual(set(hh.mmu.sensor_manager.get_status()), toolhead)
+
+
+class BypassRecoveryTestCase(unittest.TestCase):
+    def boot(self, profile='qidi_plus4'):
+        hh = session(profile)
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True)
+        self.assertEqual(hh.errors, [])
+        hh.mmu.select_bypass()
+        return hh
+
+    def test_entry_only_insertion_does_not_claim_a_completed_load(self):
+        for command in ('MMU_RECOVER', 'MMU_RECOVER BYPASS=1'):
+            with self.subTest(command=command):
+                hh = self.boot()
+                mmu = hh.mmu
+                mmu.set_filament_pos_state(-1)
+                mmu.sensor_manager.get_sensor_obj('extruder').runout_helper.filament_present = True
+                hh.run_gcode(command)
+                self.assertEqual(hh.errors, [])
+                self.assertEqual(mmu.filament_pos, 0)
+
+    def test_automatic_recovery_of_entry_only_insertion(self):
+        hh = self.boot()
+        mmu = hh.mmu
+        mmu.set_filament_pos_state(-1)
+        mmu.sensor_manager.get_sensor_obj('extruder').runout_helper.filament_present = True
+        mmu.recover_filament_pos(can_heat=False)
+        self.assertEqual(mmu.filament_pos, 0)
+
+    def test_bootup_does_not_promote_entry_only_insertion_to_loaded(self):
+        hh = self.boot()
+        mmu = hh.mmu
+        mmu.set_filament_pos_state(0)
+        mmu.sensor_manager.get_sensor_obj('extruder').runout_helper.filament_present = True
+        hh.run_gcode('__MMU_BOOTUP')
+        self.assertEqual(hh.errors, [])
+        self.assertEqual(mmu.filament_pos, 0)
+
+    def test_entry_only_keeps_a_previously_completed_load(self):
+        hh = self.boot()
+        mmu = hh.mmu
+        mmu.set_filament_pos_state(10)
+        mmu.sensor_manager.get_sensor_obj('extruder').runout_helper.filament_present = True
+        hh.run_gcode('MMU_RECOVER')
+        self.assertEqual(mmu.filament_pos, 10)
+        mmu.sensor_manager.get_sensor_obj('extruder').runout_helper.filament_present = False
+        hh.run_gcode('MMU_RECOVER')
+        self.assertEqual(mmu.filament_pos, 0)
+
+    def test_explicit_loaded_override_still_works(self):
+        hh = self.boot()
+        hh.run_gcode('MMU_RECOVER BYPASS=1 LOADED=1')
+        self.assertEqual(hh.mmu.filament_pos, 10)
+        hh.run_gcode('MMU_RECOVER LOADED=0')
+        self.assertEqual(hh.mmu.filament_pos, 0)
+
+
+class BypassUnitTestCase(unittest.TestCase):
+    def boot(self, owner=None, first_has_sensors=True):
+        from test.hh.bootstrap import PRINTER_STUB
+        from test.hh.profiles import EXTRA_EXTRUDER_STUB
+
+        def edit(fc):
+            for index in (0, 1):
+                fc.set('mmu_unit unit%d' % index, 'show_bypass', str(int(owner == index)))
+            fc.add_section('mmu_toolhead second')
+            for key, value in fc.items('mmu_toolhead default'):
+                fc.set('mmu_toolhead second', key, value)
+            fc.set('mmu_toolhead second', 'extruder_switch_pin', 'unit1:bypass_entry')
+            fc.set('mmu_toolhead second', 'toolhead_switch_pin', 'unit1:bypass_toolhead')
+            fc.set('mmu_unit unit1', 'toolhead', 'second')
+            if not first_has_sensors:
+                fc.remove_option('mmu_toolhead default', 'extruder_switch_pin')
+                fc.remove_option('mmu_toolhead default', 'toolhead_switch_pin')
+
+        hh = session('ercf_vvd_dual_extruder', config_edit=edit,
+                     printer_stub=PRINTER_STUB + EXTRA_EXTRUDER_STUB)
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True)
+        self.assertEqual(hh.errors, [])
+        return hh
+
+    def assert_bypass_unit(self, hh, index):
+        mmu = hh.mmu
+        unit = mmu.mmu_machine.units[index]
+        self.assertIs(mmu.mmu_unit(), unit)
+        self.assertEqual(mmu.unit_selected, index)
+        self.assertIs(mmu.drive(), unit.drive_obj(-2))
+        self.assertEqual(mmu.mmu_unit().extruder_name(), 'extruder' if index == 0 else 'extruder1')
+        sm = mmu.sensor_manager
+        for name, sensor in unit.toolhead_wrapper.sensors.items():
+            self.assertIs(sm.get_sensor_obj(name), sensor)
+            self.assertEqual(sm.get_qualified_endstop_name(name), '%s:%s' % (unit.toolhead_wrapper.name, name))
+
+    def test_standalone_bypass_returns_to_first_units_extruder_and_sensors(self):
+        hh = self.boot()
+        hh.mmu.select_gate(9)
+        hh.run_gcode('MMU_SELECT BYPASS=1')
+        self.assertEqual(hh.errors, [])
+        self.assert_bypass_unit(hh, 0)
+        self.assertNotIn('mmu_shared_exit', hh.mmu.sensor_manager.active_sensors_map)
+
+    def test_sensorless_first_unit_does_not_borrow_second_toolheads_sensors(self):
+        hh = self.boot(first_has_sensors=False)
+        hh.mmu.select_bypass()
+        self.assert_bypass_unit(hh, 0)
+        self.assertEqual(hh.mmu.sensor_manager.active_sensors_map, {})
+
+    def test_owned_bypass_uses_its_owners_extruder_and_sensors(self):
+        for owner in (0, 1):
+            with self.subTest(owner=owner):
+                hh = self.boot(owner=owner)
+                hh.mmu.select_gate(9 if owner == 0 else 0)
+                hh.mmu.select_bypass()
+                self.assert_bypass_unit(hh, owner)
+                shared = hh.mmu.mmu_machine.units[owner].sensors.shared_exit_sensor
+                self.assertIs(hh.mmu.sensor_manager.get_sensor_obj('mmu_shared_exit'), shared)
+
+
+class BypassSequenceTestCase(unittest.TestCase):
+    """Real command/sequence code with motion scripted at move_filament.
+
+    The harness filament model has no bypass lane. Script only that boundary;
+    assert motor choices, sensor transitions, distances, final states and errors.
+    """
+    def setUp(self):
+        from unittest import mock
+
+        def edit(fc):
+            fc.set('mmu_unit unit0', 'show_bypass', '0')
+
+        self.hh = session('ercf_vvd', config_edit=edit)
+        self.addCleanup(self.hh.close)
+        self.hh.boot(calibrate=True)
+        self.assertEqual(self.hh.errors, [])
+        self.mmu = self.hh.mmu
+        self.mmu.select_bypass()
+        self.hh.heat_extruder(220)
+        self.mmu.set_filament_pos_state(0)
+        self.sm = self.mmu.sensor_manager
+        self.set_sensor('extruder', False)
+        self.set_sensor('toolhead', False)
+        self.homing_succeeds = True
+        self.moves = []
+        patcher = mock.patch.object(self.mmu, 'move_filament', side_effect=self.move)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def set_sensor(self, name, present):
+        self.sm.get_sensor_obj(name).runout_helper.filament_present = present
+
+    def move(self, trace, distance, **kwargs):
+        self.moves.append((trace, distance, kwargs))
+        homing = kwargs.get('homing_move', 0)
+        tw = self.mmu.mmu_unit().toolhead_wrapper.p
+        actual = distance
+        if homing and self.homing_succeeds:
+            self.set_sensor(kwargs['endstop_name'], homing > 0)
+            if homing > 0:
+                actual = tw.toolhead_extruder_to_nozzle - tw.toolhead_sensor_to_nozzle
+            else:
+                actual = -tw.toolhead_sensor_to_nozzle - self.mmu.drive().get_filament_position()
+        self.mmu.drive().set_filament_position(self.mmu.drive().get_filament_position() + actual)
+        return actual, bool(homing and self.homing_succeeds), 0., abs(actual)
+
+    def assert_extruder_only(self):
+        self.assertTrue(self.moves)
+        self.assertTrue(all(kw.get('motor') == 'extruder' for _, _, kw in self.moves), self.moves)
+        self.assertFalse(any(kw.get('endstop_name') == 'extruder' for _, _, kw in self.moves), self.moves)
+
+    def test_load_homes_then_feeds_remaining_nozzle_distance(self):
+        self.set_sensor('extruder', True)
+        self.hh.run_gcode('MMU_RECOVER')
+        self.hh.run_gcode('MMU_LOAD SKIP_PURGE=1')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, 10)
+        self.assert_extruder_only()
+        self.assertEqual([m[0] for m in self.moves], ['Homing to toolhead sensor', 'Loading filament to nozzle'])
+        self.assertEqual(self.moves[0][2]['homing_move'], 1)
+        tw = self.mmu.mmu_unit().toolhead_wrapper.p
+        self.assertAlmostEqual(self.moves[1][1], tw.toolhead_sensor_to_nozzle - tw.toolhead_residual_filament - tw.toolhead_ooze_reduction)
+
+    def test_entry_only_recovery_can_be_followed_by_loading(self):
+        self.sm.get_sensor_obj('toolhead').runout_helper.sensor_enabled = False
+        self.set_sensor('extruder', True)
+        self.hh.run_gcode('MMU_RECOVER')
+        self.hh.run_gcode('MMU_LOAD SKIP_PURGE=1')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, 10)
+        self.assertEqual([m[0] for m in self.moves], ['Loading filament to nozzle'])
+        self.assert_extruder_only()
+
+    def test_missed_load_homing_leaves_unknown_and_can_recover_for_retry(self):
+        self.homing_succeeds = False
+        self.hh.run_gcode('MMU_LOAD SKIP_PURGE=1')
+        self.assertTrue(any('did not reach the toolhead sensor' in e for e in self.hh.errors))
+        self.assertEqual(self.mmu.filament_pos, -1)
+        self.assertEqual(len(self.moves), 1)
+        self.assert_extruder_only()
+        self.set_sensor('extruder', True)
+        self.hh.run_gcode('MMU_RECOVER')
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.homing_succeeds = True
+        previous_errors = self.hh.errors
+        self.hh.run_gcode('MMU_LOAD SKIP_PURGE=1')
+        self.assertEqual(self.hh.errors, previous_errors)
+        self.assertEqual(self.mmu.filament_pos, 10)
+
+    def test_unexpected_covered_toolhead_rejects_load_without_motion(self):
+        self.set_sensor('toolhead', True)
+        self.hh.run_gcode('MMU_LOAD SKIP_PURGE=1')
+        self.assertTrue(any('sensor malfunction' in e for e in self.hh.errors))
+        self.assertEqual(self.moves, [])
+        self.assertEqual(self.mmu.filament_pos, -1)
+
+    def test_unload_reverse_homes_then_exits_gears_and_requests_manual_removal(self):
+        self.set_sensor('extruder', True)
+        self.set_sensor('toolhead', True)
+        self.mmu.set_filament_pos_state(10)
+        self.hh.run_gcode('MMU_UNLOAD SKIP_TIP=1')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.assert_extruder_only()
+        self.assertEqual([m[0] for m in self.moves], ['Reverse homing off toolhead sensor', 'Unloading extruder'])
+        self.assertEqual(self.moves[0][2]['homing_move'], -1)
+        self.assertTrue(any('Please pull the filament out' in line for line in self.hh.console))
+        # The manually removable tail can still cover the entry sensor.
+        self.hh.run_gcode('MMU_RECOVER')
+        self.assertEqual(self.mmu.filament_pos, 0)
+
+    def test_entry_only_unload_does_not_try_to_pull_clear_of_upstream_sensor(self):
+        self.sm.get_sensor_obj('toolhead').runout_helper.sensor_enabled = False
+        self.set_sensor('extruder', True)
+        self.mmu.set_filament_pos_state(10)
+        self.hh.run_gcode('MMU_UNLOAD SKIP_TIP=1')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.assertEqual([m[0] for m in self.moves], ['Unloading extruder'])
+        self.assert_extruder_only()
+        self.hh.run_gcode('MMU_RECOVER')
+        self.assertEqual(self.mmu.filament_pos, 0)
+
+    def test_missed_unload_homing_does_not_claim_success(self):
+        self.set_sensor('toolhead', True)
+        self.mmu.set_filament_pos_state(10)
+        self.homing_succeeds = False
+        self.hh.run_gcode('MMU_UNLOAD SKIP_TIP=1')
+        self.assertTrue(any('did not clear the toolhead sensor' in e for e in self.hh.errors))
+        self.assertNotEqual(self.mmu.filament_pos, 0)
+        self.assertEqual(len(self.moves), 1)
+        self.assert_extruder_only()
+        self.assertFalse(any('Please pull the filament out' in line for line in self.hh.console))
+
+    def test_recovery_respects_toolhead_presence_and_absence(self):
+        self.set_sensor('extruder', True)
+        self.set_sensor('toolhead', True)
+        self.hh.run_gcode('MMU_RECOVER')
+        self.assertEqual(self.mmu.filament_pos, 10)
+        self.set_sensor('toolhead', False)
+        self.hh.run_gcode('MMU_RECOVER')
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.assertEqual(self.moves, [])
+
+    def test_cut_fragment_does_not_recover_as_loaded_filament(self):
+        self.set_sensor('toolhead', True)
+        tw = self.mmu.mmu_unit().toolhead_wrapper.p
+        self.mmu.mmu_unit().extruder_wrapper.set_filament_cut_fragment(
+            10., '', position=tw.toolhead_sensor_to_nozzle + 5.)
+        self.hh.run_gcode('MMU_RECOVER')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, 0)
+
+    def test_tip_cutting_remains_extruder_only(self):
+        from unittest import mock
+        self.set_sensor('toolhead', True)
+        self.mmu.set_filament_pos_state(10)
+        with mock.patch.object(self.mmu, '_do_form_tip', return_value=(10., 10., True)) as tip, \
+                mock.patch.object(self.mmu, 'form_tip_standalone', wraps=self.mmu.form_tip_standalone) as form:
+            self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.hh.errors, [])
+        tip.assert_called_once()
+        form.assert_called_once_with(extruder_only=True)
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.assert_extruder_only()
+
+    @unittest.expectedFailure
+    def test_unload_with_clear_toolhead_finishes_as_unloaded(self):
+        # Existing sequence bug exposed by bypass sensors: tip forming changes the
+        # forced IN_EXTRUDER state to IN_BOWDEN, then extruder-only unload rejects it.
+        # No gear may move and no tip should form when the toolhead is already empty.
+        self.mmu.set_filament_pos_state(10)
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.assertEqual(self.moves, [])

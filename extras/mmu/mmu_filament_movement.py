@@ -4003,12 +4003,25 @@ class MmuFilamentMovement:
 
         ts = self.sensor_manager.check_sensor(SENSOR_TOOLHEAD)
         es = self.sensor_manager.check_sensor(SENSOR_EXTRUDER_ENTRY)
-        gs = self.sensor_manager.check_sensor(self.sensor_manager.get_qualified_endstop_name(u.p.gate_homing_endstop))
-
         # A toolhead sensor resting on the cut fragment says nothing about the filament
         reads_fragment = self._toolhead_sensor_reads_fragment()
         if reads_fragment:
             ts = None
+
+        if self.gate_selected == TOOL_GATE_BYPASS:
+            # Entry coverage alone does not prove that a manually fed filament has
+            # reached the gears/nozzle. Keep a confirmed load on entry-only machines,
+            # but otherwise leave bypass ready for MMU_LOAD. A clear toolhead sensor
+            # overrides an old loaded state. Never probe the MMU gear/encoder here.
+            loaded = ts is True or (
+                ts is None and es is True and self.filament_pos == FILAMENT_POS_LOADED
+            )
+            if ts is None and es is None and not reads_fragment:
+                self.log_warning("Warning: Making assumption that bypass is unloaded because no toolhead sensors are present")
+            self.set_filament_pos_state(FILAMENT_POS_LOADED if loaded else FILAMENT_POS_UNLOADED, silent=silent)
+            return
+
+        gs = self.sensor_manager.check_sensor(self.sensor_manager.get_qualified_endstop_name(u.p.gate_homing_endstop))
 
         filament_detected = self.sensor_manager.check_any_sensors_in_path(exclude=SENSOR_TOOLHEAD if reads_fragment else None)
         looks_loaded = self.sensor_manager.check_all_sensors_in_path()

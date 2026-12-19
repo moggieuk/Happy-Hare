@@ -121,9 +121,8 @@ class MmuSensorManager:
             unit_sensors.update(unit_toolhead_sensors)
             self.unit_sensors.append(unit_sensors)
 
-            # A bypass that no unit owns still passes the toolhead's sensors
-            unit_with_bypass = self.mmu_machine.unit_with_bypass
-            if mmu_unit == unit_with_bypass or (unit_with_bypass is None and not self.bypass_sensors_map):
+            # Match the bypass drive/toolhead even if that toolhead has no sensors.
+            if mmu_unit is self.mmu_machine.get_mmu_unit_by_gate(TOOL_GATE_BYPASS):
                 self.bypass_sensors_map.update(unit_toolhead_sensors)
 
         # If bypass on type-A with shared exit then that would also be seen by bypass
