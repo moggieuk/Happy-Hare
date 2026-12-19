@@ -226,6 +226,22 @@ class TestFragmentCoversToolheadSensor(UnloadTestCase):
         self.assertTrue(any('may not have been cut' in e for e in self.hh.errors), self.hh.errors)
         self.assertEqual(self.hh.mmu.filament_pos, FILAMENT_POS_HOMED_TS)
 
+    def test_missed_cut_that_also_slipped_pauses_at_the_sensor(self):
+        self.tip_effect(self.LONG_FRAGMENT, missed=True)
+        effects = self.hh.printer.harness_macro_effects
+        name = self.hh.mmu._macro_name(self.hh.mmu.p.form_tip_macro)
+        effect = effects[name]
+
+        def slipped(macro, gcmd):
+            effect(macro, gcmd)
+            gate = self.hh.mmu.gate_selected
+            self.fil.place(gate, self.fil.tip[gate] + 15.) # The filament was retracted 15mm less than the motor moved
+
+        effects[name] = slipped
+        self.unload()
+        self.assertTrue(any('may not have been cut' in e for e in self.hh.errors), self.hh.errors)
+        self.assertEqual(self.hh.mmu.filament_pos, FILAMENT_POS_HOMED_TS)
+
     def test_good_cut_unloads_past_the_fragment(self):
         self.tip_effect(self.LONG_FRAGMENT)
         # The model has no fragment, so hold the sensor down while the filament end is pulled back
@@ -273,13 +289,6 @@ class TestFragmentCoversToolheadSensor(UnloadTestCase):
         self.unit.p.toolhead_unload_safety_margin = 20.
         self.limit_extruder_grip()
         self.test_good_cut_unloads_past_the_fragment()
-
-    def test_good_cut_passes_with_the_fragment_pushed_out_of_reach_of_uncut_filament(self):
-        # Fragment [20.5, 56.5] over a sensor at 25, which uncut filament from 49 up can't reach: nothing to check
-        self.hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS').variables['pushback_length'] = 40
-        self.unit.toolhead_wrapper.p.toolhead_sensor_to_nozzle = 25.
-        self.test_good_cut_passes_with_the_filament_end_left_at_the_gears()
-        self.assertFalse(any('Reverse homing' in d for d in self.debug))
 
 
 class TestEncoderCheck(UnloadTestCase):

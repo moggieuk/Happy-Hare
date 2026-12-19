@@ -172,7 +172,7 @@ class TestFragmentLeftOnToolheadSensor(AfterExtruderGoldenCase):
     DISABLE_SENSORS = ('extruder',)
     test_unload_then_load_is_unchanged = None
 
-    def test_unload_ignores_the_covered_sensor(self):
+    def test_unload_passes_the_covered_sensor(self):
         self.mmu.mmu_unit(0).toolhead_wrapper.p.toolhead_sensor_to_nozzle = 20. # Under the fragment [18.5, 23.5]
         # The model has no fragment, so press the sensor as the extruder unload starts
         unload_extruder = self.mmu._unload_extruder
@@ -180,7 +180,6 @@ class TestFragmentLeftOnToolheadSensor(AfterExtruderGoldenCase):
         self.hh.run_gcode('MMU_UNLOAD')
         self.assertEqual(self.hh.errors, [])
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_UNLOADED)
-        self.assertNotIn('Reverse homing off toolhead sensor', [m[0] for m in self.moves])
 
 
 del AfterExtruderGoldenCase

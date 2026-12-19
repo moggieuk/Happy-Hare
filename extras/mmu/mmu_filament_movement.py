@@ -2335,25 +2335,17 @@ class MmuFilamentMovement:
                             - u.toolhead_wrapper.p.toolhead_ooze_reduction
                             - self.park_retracted_length()
                         )
-                        if reads_fragment and cut_fragment > 0:
-                            # Only as far as an uncut filament needs to clear the sensor. A fragment stays on it
-                            hlength = min(hlength, max(0., (
-                                u.toolhead_wrapper.p.toolhead_sensor_to_nozzle
-                                - park_pos
-                                + cut_fragment
-                                + u.p.toolhead_unload_safety_margin
-                            )))
-                        if hlength > 0 or not reads_fragment:
-                            self.log_debug(f"Reverse homing up to {hlength:.1f}mm off toolhead sensor{' (synced)' if synced else ''}")
-                            actual, fhomed, probe_measured, probe_delta = self.move_filament(
-                                "Reverse homing off toolhead sensor",
-                                -hlength,
-                                motor=motor,
-                                homing_move=-1,
-                                endstop_name=SENSOR_TOOLHEAD,
-                            )
+                        self.log_debug(f"Reverse homing up to {hlength:.1f}mm off toolhead sensor{' (synced)' if synced else ''}")
+                        actual, fhomed, probe_measured, probe_delta = self.move_filament(
+                            "Reverse homing off toolhead sensor",
+                            -hlength,
+                            motor=motor,
+                            homing_move=-1,
+                            endstop_name=SENSOR_TOOLHEAD,
+                        )
 
                     if not fhomed and reads_fragment:
+                        # Uncut filament would have cleared the sensor in that distance, however far it slipped
                         self.log_debug("Cut fragment covers toolhead sensor, unloading without homing off it")
                         covered = True
                         probed = abs(actual or 0.)
