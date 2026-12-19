@@ -274,6 +274,13 @@ class TestFragmentCoversToolheadSensor(UnloadTestCase):
         self.limit_extruder_grip()
         self.test_good_cut_unloads_past_the_fragment()
 
+    def test_good_cut_passes_with_the_fragment_pushed_out_of_reach_of_uncut_filament(self):
+        # Fragment [20.5, 56.5] over a sensor at 25, which uncut filament from 49 up can't reach: nothing to check
+        self.hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS').variables['pushback_length'] = 40
+        self.unit.toolhead_wrapper.p.toolhead_sensor_to_nozzle = 25.
+        self.test_good_cut_passes_with_the_filament_end_left_at_the_gears()
+        self.assertFalse(any('Reverse homing' in d for d in self.debug))
+
 
 class TestEncoderCheck(UnloadTestCase):
     """Without toolhead sensors the parameter decides what the existing encoder check does."""

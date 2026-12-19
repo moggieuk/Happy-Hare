@@ -2316,7 +2316,8 @@ class MmuFilamentMovement:
                 # NEXT BEST: With toolhead sensor we first home to toolhead sensor.
                 # Optionally synced
                 # -------------------------------------------------------------------------------
-                probed = probe_measured = probe_delta = 0. # Travel that found the sensor covered by the fragment
+                covered = False # Toolhead sensor found to be under the cut fragment
+                probed = probe_measured = probe_delta = 0. # Travel that checked it
                 if self.sensor_manager.has_sensor(SENSOR_TOOLHEAD):
                     actual = None
                     if not self.sensor_manager.check_sensor(SENSOR_TOOLHEAD):
@@ -2354,6 +2355,7 @@ class MmuFilamentMovement:
 
                     if not fhomed and reads_fragment:
                         self.log_debug("Cut fragment covers toolhead sensor, unloading without homing off it")
+                        covered = True
                         probed = abs(actual or 0.)
                     elif not fhomed:
                         raise MmuError(
@@ -2396,7 +2398,7 @@ class MmuFilamentMovement:
                     motor=motor,
                     wait=True,
                 )
-                if probed:
+                if covered:
                     # The validation below looks at that travel too. Unsynced, only the extruder's grip moves filament
                     length = length + probed if synced else u.toolhead_wrapper.p.toolhead_extruder_to_nozzle - park_pos
                     measured += probe_measured
