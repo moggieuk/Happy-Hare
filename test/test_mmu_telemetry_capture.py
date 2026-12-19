@@ -354,6 +354,9 @@ class TestTelemetryCapture(unittest.TestCase):
         mmu.p.form_tip_macro = '_MMU_CUT_TIP'
         macro = self.hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS')
         capture = self.capture()
+        recorded = capture.read()['records'][0]['state']['macros']['_MMU_CUT_TIP_VARS']
+        for key in ('retract_length', 'pushback_length', 'rip_length'):
+            self.assertEqual(recorded[key], macro.variables[key])
         name, (_, sensor) = next(iter(mmu.sensor_manager.get_sensor_states(all_sensors=True).items()))
         sensor.runout_helper.sensor_enabled = not sensor.runout_helper.sensor_enabled
         macro.variables['blade_pos'] += 1
