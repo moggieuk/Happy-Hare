@@ -1844,7 +1844,8 @@ class MmuFilamentMovement:
         position = u.extruder_wrapper.cut_fragment_position
         fragment = u.extruder_wrapper.filament_cut_fragment
         sensor_pos = u.toolhead_wrapper.p.toolhead_sensor_to_nozzle
-        return (position is not None and fragment > 0 and
+        # Only a position worked out from the macro's blade_pos is good enough to overrule the sensor
+        return (position is not None and fragment > 0 and self.cut_tip_vars() is not None and
                 position - fragment <= sensor_pos <= position < u.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
 
 
@@ -2315,9 +2316,7 @@ class MmuFilamentMovement:
                 # NEXT BEST: With toolhead sensor we first home to toolhead sensor.
                 # Optionally synced
                 # -------------------------------------------------------------------------------
-                if reads_fragment:
-                    self.log_debug("Cut fragment covers toolhead sensor, unloading without homing off it")
-                elif self.sensor_manager.has_sensor(SENSOR_TOOLHEAD):
+                if self.sensor_manager.has_sensor(SENSOR_TOOLHEAD):
                     actual = None
                     if not self.sensor_manager.check_sensor(SENSOR_TOOLHEAD):
                         self.log_warning(
@@ -2334,16 +2333,27 @@ class MmuFilamentMovement:
                             - u.toolhead_wrapper.p.toolhead_ooze_reduction
                             - self.park_retracted_length()
                         )
-                        self.log_debug(f"Reverse homing up to {hlength:.1f}mm off toolhead sensor{' (synced)' if synced else ''}")
-                        actual, fhomed, _, _ = self.move_filament(
-                            "Reverse homing off toolhead sensor",
-                            -hlength,
-                            motor=motor,
-                            homing_move=-1,
-                            endstop_name=SENSOR_TOOLHEAD,
-                        )
+                        if reads_fragment and cut_fragment > 0:
+                            # Only as far as an uncut filament needs to clear the sensor. A fragment stays on it
+                            hlength = min(hlength, max(0., (
+                                u.toolhead_wrapper.p.toolhead_sensor_to_nozzle
+                                - park_pos
+                                + cut_fragment
+                                + u.p.toolhead_unload_safety_margin
+                            )))
+                        if hlength > 0 or not reads_fragment:
+                            self.log_debug(f"Reverse homing up to {hlength:.1f}mm off toolhead sensor{' (synced)' if synced else ''}")
+                            actual, fhomed, _, _ = self.move_filament(
+                                "Reverse homing off toolhead sensor",
+                                -hlength,
+                                motor=motor,
+                                homing_move=-1,
+                                endstop_name=SENSOR_TOOLHEAD,
+                            )
 
-                    if not fhomed:
+                    if not fhomed and reads_fragment:
+                        self.log_debug("Cut fragment covers toolhead sensor, unloading without homing off it")
+                    elif not fhomed:
                         raise MmuError(
                             "Filament did not clear the toolhead sensor after moving %.1fmm" % actual,
                             hint=f"Free filament from {self.gate_name()} stuck in the extruder (check the tip or cut), " + HINT_RELOAD
@@ -2375,6 +2385,8 @@ class MmuFilamentMovement:
                     f"Unloading last {length:.1f}mm to exit the extruder"
                     f"{' (synced)' if synced else ''}"
                 )
+                # Checking a covered toolhead sensor can already have taken the filament end past the gears
+                beyond_gears = max(0., -self.drive().get_filament_position() - u.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
                 _, _, measured, delta = self.move_filament(
                     "Unloading extruder",
                     -length,
@@ -2388,7 +2400,7 @@ class MmuFilamentMovement:
                     self.set_filament_pos_state(FILAMENT_POS_HOMED_EXTRUDER)
                     self.drive().set_filament_position(-(u.toolhead_wrapper.p.toolhead_extruder_to_nozzle))
                 else:
-                    overshoot += u.p.toolhead_unload_safety_margin
+                    overshoot += u.p.toolhead_unload_safety_margin + beyond_gears
 
                 # -------------------------------------------------------------------------------
                 # If possible validate we are free of the extruder

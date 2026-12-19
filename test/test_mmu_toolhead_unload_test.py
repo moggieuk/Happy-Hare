@@ -209,6 +209,50 @@ class TestToolheadSensor(UnloadTestCase):
         self.assertEqual(self.hh.mmu.filament_pos, FILAMENT_POS_HOMED_TS)
 
 
+class TestFragmentCoversToolheadSensor(UnloadTestCase):
+    """With no pushback a long fragment [48, 79] lies on the toolhead sensor at 75.8, where uncut filament would be"""
+    PROFILE = 'ercf_vvd'
+    DISABLE_SENSORS = ('extruder',)
+    LONG_FRAGMENT = 31.0
+
+    def setUp(self):
+        super().setUp()
+        self.set_level(2)
+        self.hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS').variables['pushback_length'] = 0
+
+    def test_missed_cut_pauses_at_the_sensor(self):
+        self.tip_effect(self.LONG_FRAGMENT, missed=True)
+        self.unload()
+        self.assertTrue(any('may not have been cut' in e for e in self.hh.errors), self.hh.errors)
+        self.assertEqual(self.hh.mmu.filament_pos, FILAMENT_POS_HOMED_TS)
+
+    def test_good_cut_unloads_past_the_fragment(self):
+        self.tip_effect(self.LONG_FRAGMENT)
+        # The model has no fragment, so hold the sensor down while the filament end is pulled back
+        mmu = self.hh.mmu
+        move_filament = mmu.move_filament
+
+        def held(trace, dist, *args, **kwargs):
+            if trace == 'Reverse homing off toolhead sensor':
+                kwargs = dict(kwargs, homing_move=0, endstop_name=None)
+                actual, _, measured, delta = move_filament(trace, dist, *args, **kwargs)
+                return actual, False, measured, delta
+            return move_filament(trace, dist, *args, **kwargs)
+
+        unload_extruder = mmu._unload_extruder
+
+        def covered(*args, **kwargs):
+            self.hh.sensor('toolhead').set(True)
+            mmu.move_filament = held
+            return unload_extruder(*args, **kwargs)
+
+        mmu._unload_extruder = covered
+        self.unload()
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(mmu.filament_pos, FILAMENT_POS_UNLOADED)
+        self.assertTrue(any('Cut fragment covers toolhead sensor' in d for d in self.debug))
+
+
 class TestEncoderCheck(UnloadTestCase):
     """Without toolhead sensors the parameter decides what the existing encoder check does."""
     PROFILE = 'ercf_vvd'

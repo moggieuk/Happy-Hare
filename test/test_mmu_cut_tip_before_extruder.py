@@ -464,6 +464,14 @@ class TestCutFragmentLeftOnToolheadSensor(BeforeExtruderCutCase):
         self.assertEqual(self.hh.errors, [])
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
 
+    def test_load_trusts_the_sensor_over_a_position_estimated_without_a_blade_pos(self):
+        self.unload()
+        self.assert_unloaded()
+        # As a cutting macro with no blade_pos would leave it: the position is only an estimate
+        del self.hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS').variables['blade_pos']
+        self.load_with_covered_sensor(unload=False)
+        self.assertTrue(any('toolhead sensor malfunction' in e for e in self.hh.errors), self.hh.errors)
+
     def test_extruder_only_test_form_tip_leaves_the_fragment_at_the_gears(self):
         self.hh.run_gcode('MMU_TEST_FORM_TIP EXTRUDER_ONLY=1')
         self.assertGreater(self.extruder.filament_cut_fragment, 0.)
