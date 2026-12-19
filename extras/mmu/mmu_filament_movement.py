@@ -2397,8 +2397,8 @@ class MmuFilamentMovement:
                     wait=True,
                 )
                 if probed:
-                    # That travel is part of the exit the validation below looks at
-                    length += probed
+                    # The validation below looks at that travel too, as far as it could have moved the filament
+                    length += probed if synced else min(probed, u.toolhead_wrapper.p.toolhead_extruder_to_nozzle - park_pos)
                     measured += probe_measured
                     delta += probe_delta
 
