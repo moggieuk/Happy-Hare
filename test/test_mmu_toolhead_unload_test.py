@@ -209,6 +209,88 @@ class TestToolheadSensor(UnloadTestCase):
         self.assertEqual(self.hh.mmu.filament_pos, FILAMENT_POS_HOMED_TS)
 
 
+class TestFragmentCoversToolheadSensor(UnloadTestCase):
+    """With no pushback a long fragment [48, 79] lies on the toolhead sensor at 75.8, where uncut filament would be"""
+    PROFILE = 'ercf_vvd'
+    DISABLE_SENSORS = ('extruder',)
+    LONG_FRAGMENT = 31.0
+
+    def setUp(self):
+        super().setUp()
+        self.set_level(2)
+        self.hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS').variables['pushback_length'] = 0
+
+    def test_missed_cut_pauses_at_the_sensor(self):
+        self.tip_effect(self.LONG_FRAGMENT, missed=True)
+        self.unload()
+        self.assertTrue(any('may not have been cut' in e for e in self.hh.errors), self.hh.errors)
+        self.assertEqual(self.hh.mmu.filament_pos, FILAMENT_POS_HOMED_TS)
+
+    def test_missed_cut_that_also_slipped_pauses_at_the_sensor(self):
+        self.tip_effect(self.LONG_FRAGMENT, missed=True)
+        effects = self.hh.printer.harness_macro_effects
+        name = self.hh.mmu._macro_name(self.hh.mmu.p.form_tip_macro)
+        effect = effects[name]
+
+        def slipped(macro, gcmd):
+            effect(macro, gcmd)
+            gate = self.hh.mmu.gate_selected
+            self.fil.place(gate, self.fil.tip[gate] + 15.) # The filament was retracted 15mm less than the motor moved
+
+        effects[name] = slipped
+        self.unload()
+        self.assertTrue(any('may not have been cut' in e for e in self.hh.errors), self.hh.errors)
+        self.assertEqual(self.hh.mmu.filament_pos, FILAMENT_POS_HOMED_TS)
+
+    def test_good_cut_unloads_past_the_fragment(self):
+        self.tip_effect(self.LONG_FRAGMENT)
+        # The model has no fragment, so hold the sensor down while the filament end is pulled back
+        mmu = self.hh.mmu
+        move_filament = mmu.move_filament
+
+        def held(trace, dist, *args, **kwargs):
+            if trace == 'Reverse homing off toolhead sensor':
+                kwargs = dict(kwargs, homing_move=0, endstop_name=None)
+                actual, _, measured, delta = move_filament(trace, dist, *args, **kwargs)
+                return actual, False, measured, delta
+            return move_filament(trace, dist, *args, **kwargs)
+
+        unload_extruder = mmu._unload_extruder
+
+        def covered(*args, **kwargs):
+            self.hh.sensor('toolhead').set(True)
+            mmu.move_filament = held
+            return unload_extruder(*args, **kwargs)
+
+        mmu._unload_extruder = covered
+        self.unload()
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(mmu.filament_pos, FILAMENT_POS_UNLOADED)
+        self.assertTrue(any('Cut fragment covers toolhead sensor' in d for d in self.debug))
+
+    def limit_extruder_grip(self):
+        """The extruder alone can't pull back a filament end that has left its gears"""
+        advance = self.fil.advance
+
+        def gripped(gate, delta, reason='', motor_mode=None):
+            if (motor_mode or self.fil._motion_mode(gate, reason)) == 'extruder' and delta < 0:
+                delta = max(delta, -max(0., self.fil.tip[gate] - self.fil._extruder_position(gate)))
+            return advance(gate, delta, reason, motor_mode)
+
+        self.fil.advance = gripped
+
+    def test_good_cut_passes_when_checking_the_sensor_ejects_the_filament(self):
+        self.unit.p.toolhead_unload_safety_margin = 20. # Longer than the encoder step, so the exit move is validated
+        self.limit_extruder_grip()
+        self.test_good_cut_unloads_past_the_fragment()
+
+    def test_good_cut_passes_with_the_filament_end_left_at_the_gears(self):
+        self.LONG_FRAGMENT += 5. # Leaves the end 0.1mm inside the gears: too little travel for the encoder to see
+        self.unit.p.toolhead_unload_safety_margin = 20.
+        self.limit_extruder_grip()
+        self.test_good_cut_unloads_past_the_fragment()
+
+
 class TestEncoderCheck(UnloadTestCase):
     """Without toolhead sensors the parameter decides what the existing encoder check does."""
     PROFILE = 'ercf_vvd'
@@ -241,6 +323,19 @@ class TestEncoderCheck(UnloadTestCase):
         self.set_level(2)
         self.unload()
         self.assertTrue(any('Encoder not sensing any movement' in e for e in self.hh.errors), self.hh.errors)
+
+
+class TestOvershoot(UnloadTestCase):
+    PROFILE = 'ercf_vvd'
+    DISABLE_SENSORS = ('extruder', 'toolhead')
+
+    def test_position_beyond_the_gears_adds_nothing_to_the_overshoot(self):
+        mmu = self.hh.mmu
+        mmu.reset_sync_gear_to_extruder(True, force_grip=True)
+        mmu.drive().set_filament_position(-(self.unit.toolhead_wrapper.p.toolhead_extruder_to_nozzle + 10.))
+        synced, overshoot, _ = mmu._unload_extruder(validate=False)
+        self.assertTrue(synced)
+        self.assertEqual(overshoot, self.unit.p.toolhead_unload_safety_margin)
 
 
 class TestThreshold(UnloadTestCase):

@@ -448,11 +448,11 @@ class TestCutFragmentLeftOnToolheadSensor(BeforeExtruderCutCase):
         self.assertEqual(hh.mmu.mmu_unit(0).extruder_wrapper.cut_fragment_position, self.BLADE_POS - self.PUSHBACK_LENGTH)
         self.assertNotEqual(hh.mmu.filament_pos, FILAMENT_POS_LOADED)
 
-    def test_extruder_only_cut_leaves_the_fragment_position_unknown(self):
+    def test_extruder_only_cut_leaves_the_fragment_at_the_gears(self):
         self.hh.run_gcode('MMU_UNLOAD EXTRUDER_ONLY=1')
         self.assertTrue(any("couldn't follow the pushback" in w for w in self.warnings), self.warnings)
         self.assertGreater(self.extruder.filament_cut_fragment, 0.)
-        self.assertIsNone(self.extruder.cut_fragment_position)
+        self.assertEqual(self.extruder.cut_fragment_position, self.unit.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
 
     def test_load_after_test_form_tip_with_the_fragment_on_the_toolhead_sensor(self):
         self.hh.run_gcode('MMU_TEST_FORM_TIP')
@@ -464,10 +464,18 @@ class TestCutFragmentLeftOnToolheadSensor(BeforeExtruderCutCase):
         self.assertEqual(self.hh.errors, [])
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
 
-    def test_extruder_only_test_form_tip_leaves_the_fragment_position_unknown(self):
+    def test_load_trusts_the_sensor_over_a_position_estimated_without_a_blade_pos(self):
+        self.unload()
+        self.assert_unloaded()
+        # As a cutting macro with no blade_pos would leave it: the position is only an estimate
+        del self.hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS').variables['blade_pos']
+        self.load_with_covered_sensor(unload=False)
+        self.assertTrue(any('toolhead sensor malfunction' in e for e in self.hh.errors), self.hh.errors)
+
+    def test_extruder_only_test_form_tip_leaves_the_fragment_at_the_gears(self):
         self.hh.run_gcode('MMU_TEST_FORM_TIP EXTRUDER_ONLY=1')
         self.assertGreater(self.extruder.filament_cut_fragment, 0.)
-        self.assertIsNone(self.extruder.cut_fragment_position)
+        self.assertEqual(self.extruder.cut_fragment_position, self.unit.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
 
     def test_recover_leaves_the_filament_unloaded(self):
         self.unload()

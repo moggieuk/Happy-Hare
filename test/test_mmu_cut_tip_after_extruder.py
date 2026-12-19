@@ -117,6 +117,8 @@ class AfterExtruderGoldenCase(unittest.TestCase):
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_UNLOADED)
         self.assertAlmostEqual(self.mmu.drive().get_filament_position(), self.UNLOAD_DRIVE_POS, places=2)
         self.assertAlmostEqual(extruder.filament_cut_fragment, 5., places=2)
+        # Cut at 37.5, then the 15mm pushback takes up the 1mm rip before moving the fragment
+        self.assertAlmostEqual(extruder.cut_fragment_position, 23.5, places=2)
 
         self.moves.clear()
         self.hh.run_gcode('MMU_LOAD')
@@ -124,6 +126,7 @@ class AfterExtruderGoldenCase(unittest.TestCase):
         self.assertEqual(self.moves, self.LOAD_MOVES)
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
         self.assertEqual(extruder.filament_cut_fragment, 0.)
+        self.assertIsNone(extruder.cut_fragment_position)
 
 
 class TestAfterExtruderEntrySensor(AfterExtruderGoldenCase):
@@ -161,6 +164,22 @@ class TestAfterExtruderToolheadSensor(AfterExtruderGoldenCase):
         ('Homing to toolhead sensor', 60.0, 'gear+extruder', 'toolhead'),
         ('Loading filament to nozzle', 68.8, 'gear+extruder', None),
     ]
+
+
+class TestFragmentLeftOnToolheadSensor(AfterExtruderGoldenCase):
+    PROFILE = 'ercf_vvd'
+    TIP_AT_GATE = -100.0
+    DISABLE_SENSORS = ('extruder',)
+    test_unload_then_load_is_unchanged = None
+
+    def test_unload_passes_the_covered_sensor(self):
+        self.mmu.mmu_unit(0).toolhead_wrapper.p.toolhead_sensor_to_nozzle = 20. # Under the fragment [18.5, 23.5]
+        # The model has no fragment, so press the sensor as the extruder unload starts
+        unload_extruder = self.mmu._unload_extruder
+        self.mmu._unload_extruder = lambda *a, **k: (self.hh.sensor('toolhead').set(True), unload_extruder(*a, **k))[1]
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_UNLOADED)
 
 
 del AfterExtruderGoldenCase
