@@ -94,7 +94,7 @@ class ReplayState:
                            'endless_spool_groups')
     GATE_FLOAT_ATTRIBUTES = ('gate_td', 'gate_initial_weight', 'gate_remaining_weight')
     MACRO_VARIABLES = ('blade_pos', 'cutter_before_extruder', 'retract_length', 'pushback_length', 'rip_length',
-                       'cooling_tube_position', 'cooling_tube_length')
+                       'cooling_tube_position', 'cooling_tube_length', 'cut_length')
     # Where the toolhead is sent during MMU commands, and what parking has saved
     POSITION_VARIABLES = {
         '_MMU_SEQUENCE_VARS': ('park_toolchange', 'park_runout', 'park_pause', 'park_cancel', 'park_complete',
@@ -135,7 +135,8 @@ class ReplayState:
         if not self.mmu.has_mmu_cutter:
             return None
         macro = self.mmu.printer.lookup_object('gcode_macro _MMU_SERVO_CUTTER_VARS', None)
-        return dict(blade_pos=macro.variables.get('blade_pos') if macro else None)
+        variables = macro.variables if macro else {}
+        return dict(blade_pos=variables.get('blade_pos'), cut_length=variables.get('cut_length'))
 
     def scopes(self):
         """Config section name -> state paths holding that section's parameters."""

@@ -302,7 +302,8 @@ emits `_MMU_SEND_TELEMETRY EVENT="cut" CUTTER="mmu"` before each closing of the 
 `EVENT="release"` after it, once per cut attempt. These records have `cutter: mmu` and no
 blade position. When a post-unload cutter is
 configured the baseline holds `mmu_machine.mmu_cutter.blade_pos`, the signed distance from the
-gate homing endstop to the blade (positive toward the toolhead); otherwise `mmu_cutter` is null. The cutter's
+gate homing endstop to the blade (positive toward the toolhead), and `mmu_machine.mmu_cutter.cut_length`, the
+length fed past the blade to be cut off; otherwise `mmu_cutter` is null. The cutter's
 `_MMU_SERVO_CUTTER_VARS` are then listed in `macros`, as the tip-forming macro's variables are.
 
 Happy Hare emits structured records directly in `move_filament()`, after
