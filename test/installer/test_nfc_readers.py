@@ -169,6 +169,18 @@ class TestMCUUARTReaders(unittest.TestCase):
         self.assert_mcu_reader(parser, 'unit0_nfc4', 'rfid2', 0)
         self.assertEqual(len(reader_names(parser)), 5)
 
+    def test_two_readers_on_one_port_are_warned(self):
+        # Gates past the HUB's four ports default to rfid channel 0, as gate 0 does
+        five = dict(profiles.get('nfc_pn532_mcu_uart_per_gate').syms, PARAM_NUM_GATES=5,
+                    CHOICE_NFC_READER_TYPE_PN532_MCU_UART_4=True)
+        with cfg._env(cfg._SINGLE_UNIT_ENV):
+            clash = cfg._kconfig('uart_clash', five)
+            other_hub = cfg._kconfig('uart_other_hub', dict(five, PARAM_NFC_READER_UART_MCU_4='rfid2'))
+            paired = cfg._kconfig('uart_paired', dict(five, PARAM_NFC_READER_4='unit0_nfc0'))
+        self.assertTrue(clash.is_enabled('W37'))
+        self.assertFalse(other_hub.is_enabled('W37'))
+        self.assertFalse(paired.is_enabled('W37'))
+
     def test_multiple_units_reference_external_hubs_without_generating_mcus(self):
         base = profiles.get('nfc_pn532_mcu_uart_per_gate')
         profile = profiles.clone_across_units('multi_uart', base, ('unit0', 'unit1'))
