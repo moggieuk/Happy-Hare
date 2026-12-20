@@ -4164,14 +4164,18 @@ class MmuFilamentMovement:
         if not self.cutter_before_extruder() or entry_to_extruder <= 0 or self.gate_selected < 0:
             return False
 
-        self._lock_extruder()
-        _, homed, _, _ = self.move_filament(
-            "Checking extruder grip off extruder sensor",
-            -(entry_to_extruder + u.p.toolhead_unload_safety_margin),
-            motor="gear",
-            homing_move=-1,
-            endstop_name=SENSOR_EXTRUDER_ENTRY,
-        )
+        try:
+            self._lock_extruder()
+            _, homed, _, _ = self.move_filament(
+                "Checking extruder grip off extruder sensor",
+                -(entry_to_extruder + u.p.toolhead_unload_safety_margin),
+                motor="gear",
+                homing_move=-1,
+                endstop_name=SENSOR_EXTRUDER_ENTRY,
+            )
+        except (MmuError, self.printer.command_error) as ee:
+            self.log_debug("Extruder grip check failed: %s" % str(ee))
+            return False
         return homed
 
 

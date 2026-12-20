@@ -16,6 +16,8 @@ from test.hh import profiles, session
 logging.getLogger().setLevel(logging.CRITICAL)
 
 FILAMENT_POS_UNLOADED = 0
+FILAMENT_POS_IN_BOWDEN = 3
+FILAMENT_POS_IN_EXTRUDER = 9
 TIP_AT_GATE = -40.0
 PAST_BLADE = 8.         # mm past the entry sensor: past the blade (4mm below it), short of the gears (24mm)
 
@@ -52,6 +54,20 @@ class TestUnloadAfterSnagBeforeGears(unittest.TestCase):
         self.hh.run_gcode('MMU_UNLOAD')
         self.assertEqual(self.cuts(), 1)
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_UNLOADED)
+
+    def test_failed_grip_check_recovers_as_in_the_extruder(self):
+        move_filament = self.mmu.move_filament
+
+        def failing(trace, *args, **kwargs):
+            if trace and trace.startswith('Checking extruder grip'):
+                raise self.hh.printer.command_error("Stepper fault")
+            return move_filament(trace, *args, **kwargs)
+
+        self.mmu.move_filament = failing
+        self.mmu.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN, silent=True)
+        self.hh.run_gcode('MMU_RECOVER')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_IN_EXTRUDER)
 
 
 if __name__ == '__main__':
