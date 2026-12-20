@@ -137,12 +137,14 @@ class FilamentPath:
     def __init__(self, num_gates, layout=None, set_sensor=None,
                  tag_window=DEFAULT_TAG_WINDOW):
         self.num_gates = num_gates
+        # The bypass has the slot after the last gate: filament fed to the extruder by hand
+        self.bypass = num_gates
         self.layout = dict(DEFAULT_LAYOUT)
         if layout:
             self.layout.update(layout)
-        self.tip = [TIP_ABSENT] * num_gates
+        self.tip = [TIP_ABSENT] * (num_gates + 1)
         # -inf: filament runs back to an attached spool. exhaust() makes it finite.
-        self.tail = [float('-inf')] * num_gates
+        self.tail = [float('-inf')] * (num_gates + 1)
         # {unit name: (first_gate, num_gates)}, filled in by the Session. Empty means
         # single-unit, in which case gates_visible_to() falls back to every gate as before.
         self.units = {}
@@ -168,9 +170,27 @@ class FilamentPath:
         self._extruder_position = lambda gate: self.layout['extruder_entry']
         self._nozzle_position = lambda gate: float('inf')
         self._residual_filament = lambda gate: 0.
-        self.unabsorbed = [0.] * num_gates
-        self.pulled = [0.] * num_gates      # How far the gear has pulled a filament the extruder holds
-        self.taut = [0.] * num_gates        # Tension left in a filament cut while the gear held it taut
+        self.unabsorbed = [0.] * (num_gates + 1)
+        self.pulled = [0.] * (num_gates + 1)    # How far the gear has pulled a filament the extruder holds
+        self.taut = [0.] * (num_gates + 1)      # Tension left in a filament cut while the gear held it taut
+
+    def slot(self, gate):
+        """The model's index for one of Happy Hare's gates: the bypass (-2) has its own, no gate has none."""
+        if gate == -2:
+            return self.bypass
+        return gate if gate is not None and gate >= 0 else None
+
+    def hh_gate(self, slot):
+        """Happy Hare's gate for one of the model's."""
+        return -2 if slot == self.bypass else slot
+
+    def _feed_bypass(self, gate, delta):
+        """Nothing at the MMU feeds the bypass: a hand holds its filament up to the gears for a feed."""
+        if gate != self.bypass:
+            if self.tip[self.bypass] <= self._extruder_position(self.bypass):
+                self.tip[self.bypass] = TIP_ABSENT      # Taken out before another gate is used
+        elif delta > 0 and self.tip[gate] < self._extruder_position(gate):
+            self.tip[gate] = self._extruder_position(gate)
 
     def configure_buffers(self, units, selected_gate=None, drive_mode=None, gripped=None):
         """Import the physical buffer travel configured for each MMU unit."""
@@ -386,7 +406,7 @@ class FilamentPath:
            one-unit machine, which is why it went unnoticed; `units` is populated by the
            Session and empty for a single-unit session, so behavior there is unchanged.
         3. Anything else (default:toolhead, and the extruder/compression sensors) is genuinely
-           printer-wide and sees every gate.
+           printer-wide and sees every gate. The toolhead's own sensors see the bypass as well.
         """
         gate = self.gate_of(name)
         if gate is not None:
@@ -396,7 +416,8 @@ class FilamentPath:
         if span is not None:
             first, count = span
             return range(first, first + count)
-        return range(self.num_gates)
+        toolhead = name.split(':')[-1] in ('extruder', 'toolhead')
+        return range(self.num_gates + 1 if toolhead else self.num_gates)
 
     def triggered(self, name, gate=None):
         """Would this sensor read triggered right now?"""
@@ -442,6 +463,7 @@ class FilamentPath:
         """
         if not delta:
             return None
+        self._feed_bypass(gate, delta)
         direction = 1.0 if delta > 0 else -1.0
         best = None
         for name in names:
@@ -568,6 +590,7 @@ class FilamentPath:
         """Move a gate's filament and push any resulting sensor changes into HH."""
         if not delta:
             return self.tip[gate]
+        self._feed_bypass(gate, delta)
         start_tip, start_tail = self.tip[gate], self.tail[gate]
         mode = motor_mode or self._motion_mode(gate, reason)
         buffered = any(gate in geometry['travel'] for geometry in self.buffers.values())

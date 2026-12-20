@@ -531,7 +531,7 @@ class Session:
         )
 
         def drive_mode(gate):
-            mode = self.mmu.drive(gate).get_sync_mode()
+            mode = self.mmu.drive(model.hh_gate(gate)).get_sync_mode()
             if mode == DRIVE_UNSYNCED:
                 return 'gear'
             if mode == DRIVE_EXTRUDER_ONLY:
@@ -545,9 +545,9 @@ class Session:
         model = FilamentPath(self.mmu.num_gates, layout=model_layout)
         model._extruder_position = lambda gate: model.layout['extruder_entry']
         model._nozzle_position = lambda gate: (model._extruder_position(gate)
-            + self.mmu.mmu_unit(gate).toolhead_wrapper.p.toolhead_extruder_to_nozzle)
+            + self.mmu.mmu_unit(model.hh_gate(gate)).toolhead_wrapper.p.toolhead_extruder_to_nozzle)
         model._residual_filament = lambda gate: (
-            self.mmu.mmu_unit(gate).toolhead_wrapper.p.toolhead_residual_filament)
+            self.mmu.mmu_unit(model.hh_gate(gate)).toolhead_wrapper.p.toolhead_residual_filament)
         toolhead_params = self.mmu.mmu_unit(0).toolhead_wrapper.p
         if 'extruder' not in model_layout:
             model.layout['extruder'] = model._extruder_position(0) - toolhead_params.toolhead_entry_to_extruder
@@ -558,7 +558,7 @@ class Session:
             selected_gate=lambda: self.mmu.gate_selected,
             drive_mode=drive_mode,
             gripped=lambda gate: (
-                self.mmu.gate_selected == gate
+                self.mmu.gate_selected == model.hh_gate(gate)
                 and model.tail[gate] <= model._extruder_position(gate)
                 and model.tip[gate] > model._extruder_position(gate)+1e-6),
         )
@@ -743,10 +743,10 @@ class Session:
         # has only the rip left to travel after shortening at the blade.
         telemetry = self.mmu.movement_telemetry
         telemetry.state('filament_cut', cutter='toolhead', blade_pos=blade_pos,
-            unit=self.mmu.mmu_unit().name, gate=gate, origin='harness_cut_tip')
+            unit=self.mmu.mmu_unit().name, gate=self.mmu.gate_selected, origin='harness_cut_tip')
         with telemetry.operation() as operation:
             operation.start(source='harness_cut_tip', label='Post-cut retraction',
-                unit=self.mmu.mmu_unit().name, gate=gate, motor_mode='extruder',
+                unit=self.mmu.mmu_unit().name, gate=self.mmu.gate_selected, motor_mode='extruder',
                 requested_mm=-retract, filament_travel_mm=-rip_length,
                 speed_mm_s=retract / self.MACRO_DURATION,
                 acceleration_mm_s2=None, homing=False, endstop=None)
@@ -770,8 +770,8 @@ class Session:
         extruder = toolhead.get_extruder() if toolhead is not None else None
         stepper = getattr(getattr(extruder, 'extruder_stepper', None), 'stepper', None)
         model = getattr(self.printer, 'harness_filament', None)
-        gate = self.mmu.gate_selected
-        if gate is None or gate < 0:
+        gate = model.slot(self.mmu.gate_selected) if model is not None else None
+        if gate is None:
             model = None
         return stepper, model, gate
 
@@ -967,7 +967,7 @@ class Session:
         trigger_handler. Poking _counts would leave that sensor permanently clear.
         """
         model = getattr(self.printer, 'harness_filament', None)
-        if model is None or 'mmu_encoder' not in model.layout:
+        if model is None or 'mmu_encoder' not in model.layout or gate == model.bypass:
             return
         position = model.landmark('mmu_encoder', gate)
         travel = model.travel_over(position, start_tip, start_tail, delta)
@@ -1032,13 +1032,13 @@ class Session:
         if model is None:
             return
         gate = self.mmu.gate_selected
-        if gate is None or gate < 0:
+        if model.slot(gate) is None:
             return
         stepper = self._driving_stepper(gate)
         if stepper is None or getattr(stepper, 'manual_trapq', None) is not trapq:
             return
         self._note_drive_motion(gate, distance)
-        model.advance(gate, distance, 'move')
+        model.advance(model.slot(gate), distance, 'move')
 
     def _config_rotation_distances(self, unit):
         """
@@ -1102,16 +1102,17 @@ class Session:
         """Advance filament with a synced gear or an engaged extruder."""
         model = getattr(self.printer, 'harness_filament', None)
         gate = self.mmu.gate_selected
-        if model is None or gate is None or gate < 0:
+        slot = model.slot(gate) if model is not None else None
+        if slot is None:
             return
 
         self._note_drive_motion(gate, distance, toolhead=True)
         from extras.mmu.mmu_constants import DRIVE_GEAR_SYNCED_TO_EXTRUDER
         if self.mmu.drive(gate).get_sync_mode() != DRIVE_GEAR_SYNCED_TO_EXTRUDER:
-            gears = model._extruder_position(gate)
-            if not (model.tail[gate] <= gears <= model.tip[gate]):
+            gears = model._extruder_position(slot)
+            if not (model.tail[slot] <= gears <= model.tip[slot]):
                 return
-        model.advance(gate, distance, 'toolhead extrusion')
+        model.advance(slot, distance, 'toolhead extrusion')
 
     def _driving_stepper(self, gate):
         """

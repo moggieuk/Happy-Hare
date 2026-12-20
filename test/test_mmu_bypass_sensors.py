@@ -34,6 +34,22 @@ class BypassSensorsTestCase(unittest.TestCase):
         self.assertEqual(hh.mmu.gate_selected, -2)
 
 
+class BypassLoadTestCase(unittest.TestCase):
+    def test_a_bypass_load_reaches_the_toolhead_sensor(self):
+        hh = session('ercf_mmu_cutter')
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True)
+        hh.heat_extruder()
+        hh.run_gcode('MMU_SELECT BYPASS=1')
+        hh.run_gcode('MMU_LOAD')
+        self.assertEqual(hh.errors, [])
+        self.assertEqual(hh.mmu.filament_pos, 10)
+        self.assertTrue(hh.mmu.sensor_manager.get_status()['toolhead'])
+        hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(hh.errors, [])
+        self.assertEqual(hh.mmu.filament_pos, 0)
+
+
 class BypassRecoveryTestCase(unittest.TestCase):
     def boot(self, profile='qidi_plus4'):
         hh = session(profile)
