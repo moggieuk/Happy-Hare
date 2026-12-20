@@ -4006,6 +4006,16 @@ class MmuController(MmuFilamentMovement):
             self._purge_residual_length = self._purge_fragment_length = 0.
 
 
+    def _recover_failed_bypass_load(self):
+        """
+        Only a toolhead sensor can say whether a failed bypass load got the filament in
+        """
+        if self.gate_selected != TOOL_GATE_BYPASS or self.sensor_manager.check_sensor(SENSOR_TOOLHEAD) is None:
+            self.set_filament_pos_state(FILAMENT_POS_UNKNOWN)
+        else:
+            self.recover_filament_pos()
+
+
     # Primary method to unload current tool but retain selection
     def _unload_tool(self, form_tip=None, prev_tool=None):
         if self.filament_pos == FILAMENT_POS_UNLOADED:

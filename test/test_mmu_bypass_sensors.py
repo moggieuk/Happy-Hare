@@ -351,16 +351,14 @@ class BypassSequenceTestCase(unittest.TestCase):
         self.assertEqual([m[0] for m in self.moves], ['Loading filament to nozzle'])
         self.assert_extruder_only()
 
-    def test_missed_load_homing_leaves_unknown_and_can_recover_for_retry(self):
+    def test_missed_load_homing_leaves_unloaded_for_a_retry(self):
+        self.set_sensor('extruder', True)
         self.homing_succeeds = False
         self.hh.run_gcode('MMU_LOAD SKIP_PURGE=1')
         self.assertTrue(any('did not reach the toolhead sensor' in e for e in self.hh.errors))
-        self.assertEqual(self.mmu.filament_pos, -1)
+        self.assertEqual(self.mmu.filament_pos, 0)
         self.assertEqual(len(self.moves), 1)
         self.assert_extruder_only()
-        self.set_sensor('extruder', True)
-        self.hh.run_gcode('MMU_RECOVER')
-        self.assertEqual(self.mmu.filament_pos, 0)
         self.homing_succeeds = True
         previous_errors = self.hh.errors
         self.hh.run_gcode('MMU_LOAD SKIP_PURGE=1')
@@ -372,7 +370,7 @@ class BypassSequenceTestCase(unittest.TestCase):
         self.hh.run_gcode('MMU_LOAD SKIP_PURGE=1')
         self.assertTrue(any('sensor malfunction' in e for e in self.hh.errors))
         self.assertEqual(self.moves, [])
-        self.assertEqual(self.mmu.filament_pos, -1)
+        self.assertEqual(self.mmu.filament_pos, 10)
 
     def test_unload_reverse_homes_then_exits_gears_and_requests_manual_removal(self):
         self.set_sensor('extruder', True)
@@ -531,12 +529,12 @@ class BypassSequenceTestCase(unittest.TestCase):
         self.assertFalse(unit.encoder.is_flowguard_enabled())
         self.assertFalse(unit.sync_feedback.flowguard_active)
 
-    def test_a_failed_autoload_leaves_the_position_unknown(self):
+    def test_a_failed_autoload_leaves_unloaded_for_a_retry(self):
         self.set_sensor('extruder', True)
         self.homing_succeeds = False
         self.hh.run_gcode('__MMU_SENSOR_INSERT SENSOR=%s' % self.sm.get_sensor_obj('extruder').runout_helper.name)
         self.assertTrue(self.hh.errors)
-        self.assertEqual(self.mmu.filament_pos, -1)
+        self.assertEqual(self.mmu.filament_pos, 0)
 
     def test_a_cut_after_a_restart_keeps_the_record_of_an_unconfirmed_purge(self):
         wrapper = self.mmu.mmu_unit().extruder_wrapper
