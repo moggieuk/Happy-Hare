@@ -25,6 +25,15 @@ class BypassSensorsTestCase(unittest.TestCase):
         self.assertEqual(set(hh.mmu.sensor_manager.get_status()), toolhead)
 
 
+    def test_a_bypass_with_no_servo_angle_selects_without_an_error(self):
+        hh = session('pico_mmu')
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True)
+        hh.run_gcode('MMU_SELECT_BYPASS')
+        self.assertEqual(hh.errors, [])
+        self.assertEqual(hh.mmu.gate_selected, -2)
+
+
 class BypassRecoveryTestCase(unittest.TestCase):
     def boot(self, profile='qidi_plus4'):
         hh = session(profile)
@@ -203,7 +212,7 @@ class BypassUnitTestCase(unittest.TestCase):
         self.assertEqual(first.selector.selector_stepper.commanded_pos, carriage)
         self.assertFalse(first.manages_gate(-2))
 
-    def test_resetting_the_owners_calibration_drops_the_bypass_selection(self):
+    def test_resetting_the_owners_calibration_moves_the_selected_bypass_to_its_new_owner(self):
         hh = self.boot()
         mmu = hh.mmu
         mmu.mmu_machine.units[0].selector.bypass_offset = 60.
@@ -211,8 +220,8 @@ class BypassUnitTestCase(unittest.TestCase):
             mmu.select_bypass()
             self.assert_bypass_unit(hh, 0)
             hh.run_gcode('MMU_CALIBRATE_SELECTOR UNIT=0 RESET=1')
-            hh.run_gcode('MMU_SELECT BYPASS=1')
             self.assertEqual(hh.errors, [])
+            self.assertEqual(mmu.gate_selected, -2)
             self.assert_bypass_unit(hh, 1)
 
     def test_integrated_bypass_homes_its_owners_selector(self):

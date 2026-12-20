@@ -4160,12 +4160,31 @@ class MmuController(MmuFilamentMovement):
     def unselect_bypass_before_calibration(self):
         """
         Calibrating or resetting a bypass position can change which unit owns the bypass, and
-        with it the extruder and sensors a selected bypass uses. Drop the selection first
+        with it the extruder and sensors a selected bypass uses. Drop the selection first.
+        Returns whether it was dropped, for reselect_bypass_after_calibration()
         """
         owner_by_position = not any(unit.show_bypass for unit in self.mmu_machine.units)
-        if self.gate_selected == TOOL_GATE_BYPASS and owner_by_position:
-            self.log_info("Bypass unselected because calibration can change the unit it belongs to")
-            self._set_gate_selected(TOOL_GATE_UNKNOWN)
+        if self.gate_selected != TOOL_GATE_BYPASS or not owner_by_position:
+            return False
+        self._set_gate_selected(TOOL_GATE_UNKNOWN)
+        return True
+
+
+    def reselect_bypass_after_calibration(self):
+        """
+        Select the bypass again on the unit that now owns it, unless calibration left a gate selected
+        """
+        if self.gate_selected != TOOL_GATE_UNKNOWN:
+            return
+        owner = self.mmu_machine.unit_with_bypass
+        if owner is not None and not owner.calibrator.check_calibrated(CALIBRATED_SELECTOR):
+            self.log_info("Bypass is no longer selected. Use MMU_SELECT_BYPASS once the selector on %s is calibrated" % owner.name)
+            return
+        try:
+            with self.wrap_sync_gear_to_extruder():
+                self.select_bypass()
+        except MmuError as ee:
+            self.handle_mmu_error(ee)
 
 
     def _set_tool_selected(self, tool):
