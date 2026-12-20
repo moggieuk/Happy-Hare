@@ -176,6 +176,11 @@ class TestParkRetraction(ParkRetractionTestCase):
         self.gcode('MMU_LOAD')
         self.assert_load_retracted()
 
+    def test_standalone_load_follows_a_changed_toolchange_retraction(self):
+        self.gcode('SET_GCODE_VARIABLE MACRO=_MMU_SEQUENCE_VARS VARIABLE=park_toolchange VALUE="-999,-999,0,0,5"')
+        self.gcode('MMU_LOAD')
+        self.assertEqual(self.retracted(), 5)
+
     def test_standalone_purged_load_ends_retracted_once(self):
         # The purge runs on a full nozzle, and only the final retraction is left
         purged = []

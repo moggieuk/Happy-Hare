@@ -53,7 +53,6 @@ class MmuController(MmuFilamentMovement):
         self.gcode_move = self.printer.load_object(config, 'gcode_move')
 
         self.num_gates = self.mmu_machine.num_gates
-        self.toolchange_retract = 0.            # Set from mmu_macro_vars
         self.toolchange_purge_volume = 0.       # During toolchange, the total calculated purge volume
         self._slicer_purge_volume = 0.          # During toolchange, the slicer contributed part of purge volume
         self._material_purge_volume = 0.        # During toolchange, the material change contributed part of purge volume
@@ -250,12 +249,6 @@ class MmuController(MmuFilamentMovement):
 
     def handle_ready(self):
         self.telemetry_api.start(self.p.default_telemetry_mode)
-
-        # Pull retraction length from macro config
-        sequence_vars_macro = self.printer.lookup_object("gcode_macro _MMU_SEQUENCE_VARS", None)
-        if sequence_vars_macro:
-            park_toolchange = sequence_vars_macro.variables.get('park_toolchange', [0])
-            self.toolchange_retract = park_toolchange[-1] if isinstance(park_toolchange, (list, tuple)) else float(park_toolchange)
 
         # Restore state (only if fully calibrated)
         self._load_persisted_state()
@@ -579,6 +572,16 @@ class MmuController(MmuFilamentMovement):
         """
         command = (command or "").replace("''", "").strip()
         return command.split()[0] if command else ""
+
+
+    @property
+    def toolchange_retract(self):
+        """
+        Retraction length of a toolchange park, as _MMU_SEQUENCE_VARS has it now
+        """
+        sequence_vars = self.printer.lookup_object("gcode_macro _MMU_SEQUENCE_VARS", None)
+        park_toolchange = sequence_vars.variables.get('park_toolchange', 0) if sequence_vars else 0
+        return float(park_toolchange[-1] if isinstance(park_toolchange, (list, tuple)) else park_toolchange)
 
 
     def _park_state_macro(self):
