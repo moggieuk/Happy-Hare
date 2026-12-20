@@ -178,6 +178,11 @@ class MmuGateMapCommand(BaseCommand):
                 'spool_id': gcmd.get_int('SPOOLID', -1),
                 'temperature': max(gcmd.get_int('TEMP', int(mmu.p.default_extruder_temp)), int(mmu.p.default_extruder_temp)),
             })
+            if mmu.filament_pos == FILAMENT_POS_LOADED:
+                # Arrived after the load, so the extruder doesn't yet know what it holds
+                wrapper = mmu.mmu_unit().extruder_wrapper
+                wrapper.set_filament_material(mmu.bypass_filament['material'])
+                wrapper.set_filament_color(mmu.bypass_filament['color'])
             if not quiet:
                 mmu.log_always("Bypass filament attributes updated")
             return

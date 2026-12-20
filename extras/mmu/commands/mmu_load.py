@@ -76,14 +76,7 @@ class MmuLoadCommand(BaseCommand):
                     mmu._note_toolchange("> %s" % mmu.selected_tool_string())
 
                     if extruder_only:
-                        # The filament pushes out what the last one left in the extruder, as a full load's does
-                        try:
-                            (mmu.toolchange_purge_volume, mmu._slicer_purge_volume, mmu._material_purge_volume,
-                             mmu._purge_residual_length, mmu._purge_fragment_length) = mmu._calc_purge_volume(mmu._last_tool, mmu.tool_selected)
-                            mmu.load_sequence(bowden_move=0., extruder_only=True, purge=do_purge)
-                        finally:
-                            mmu.toolchange_purge_volume = mmu._slicer_purge_volume = mmu._material_purge_volume = 0.
-                            mmu._purge_residual_length = mmu._purge_fragment_length = 0.
+                        mmu._load_extruder_only(do_purge)
 
                     else:
                         mmu._next_tool = mmu.tool_selected # Valid only during the load process - cleared in _continue_after()

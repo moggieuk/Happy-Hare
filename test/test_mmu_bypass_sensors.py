@@ -179,6 +179,18 @@ class BypassUnitTestCase(unittest.TestCase):
         self.assertTrue(first.selector.is_homed)
         self.assertTrue(mmu._unit_owns_selection(first, -2))
 
+    def test_autoload_ignores_the_other_toolheads_extruder_sensor(self):
+        hh = self.boot()
+        mmu = hh.mmu
+        mmu.select_bypass()
+        mmu.set_filament_pos_state(0)
+        other = mmu.mmu_machine.units[1].toolhead_wrapper.sensors['extruder'].runout_helper
+        other.filament_present = True
+        with mock.patch.object(mmu, 'load_sequence') as load:
+            hh.run_gcode('__MMU_SENSOR_INSERT SENSOR=%s' % other.name)
+        self.assertEqual(hh.errors, [])
+        load.assert_not_called()
+
     def test_sensorless_first_unit_does_not_borrow_second_toolheads_sensors(self):
         hh = self.boot(first_has_sensors=False)
         hh.mmu.select_bypass()
@@ -390,3 +402,31 @@ class BypassSequenceTestCase(unittest.TestCase):
         self.assertEqual([m[0] for m in self.moves], ['Unloading extruder'])
         self.assert_extruder_only()
         self.assertTrue(any('Please pull the filament out' in line for line in self.hh.console))
+
+    def test_tip_forming_ignores_the_encoder_the_bypass_filament_never_passes(self):
+        self.set_sensor('toolhead', True)
+        self.mmu.set_filament_pos_state(10)
+        with mock.patch.object(self.mmu, '_do_form_tip', return_value=(25., 0., False)):
+            self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.assertFalse(any('adjusted encoder' in line for line in self.hh.console))
+
+    def test_autoload_purges_like_a_commanded_load(self):
+        self.set_sensor('extruder', True)
+        with mock.patch.object(self.mmu, 'purge_standalone') as purge:
+            self.hh.run_gcode('__MMU_SENSOR_INSERT SENSOR=%s' % self.sm.get_sensor_obj('extruder').runout_helper.name)
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.filament_pos, 10)
+        purge.assert_called_once()
+
+    def test_bypass_filament_sets_the_temperature_and_what_the_extruder_holds(self):
+        self.mmu.set_bypass_filament({'material': 'ABS', 'color': 'ff0000', 'temperature': 260, 'spool_id': -1})
+        self.assertEqual(self.mmu._gate_temperature(-2), 260)
+        self.set_sensor('extruder', True)
+        with mock.patch.object(self.mmu, 'purge_standalone'):
+            self.hh.run_gcode('MMU_LOAD')
+        self.assertEqual(self.hh.errors, [])
+        status = self.mmu.mmu_unit().extruder_wrapper.get_status(0)
+        self.assertEqual(status['filament_remaining_material'], 'ABS')
+        self.assertEqual(status['filament_remaining_color'], 'ff0000')

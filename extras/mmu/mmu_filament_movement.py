@@ -2819,12 +2819,9 @@ class MmuFilamentMovement:
 
             # After purging, including any purge in the post-load macro
             if not skip_extruder:
-                u.extruder_wrapper.set_filament_material(
-                    self.gate_material[self.gate_selected] if self.gate_selected >= 0 else ""
-                )
-                u.extruder_wrapper.set_filament_color(
-                    self.gate_color[self.gate_selected] if self.gate_selected >= 0 else ''
-                )
+                filament = self.active_filament
+                u.extruder_wrapper.set_filament_material(filament.get('material', ''))
+                u.extruder_wrapper.set_filament_color(filament.get('color', ''))
                 self._end_residual_heating()
 
             td1_success = True
@@ -3248,11 +3245,7 @@ class MmuFilamentMovement:
                 self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
 
             # Update filament model in extruder, only once a cut before the extruder is verified
-            color = (
-                self.gate_color[self.gate_selected]
-                if self.gate_selected >= 0
-                else ''
-            )
+            color = self.active_filament.get('color', '')
             position = self.cut_fragment_position(park_pos, pushback, extruder_only) if reported else None
             u.extruder_wrapper.set_filament_cut_fragment(remaining, color, position=position)
 

@@ -91,8 +91,11 @@ class MmuSensorInsertCommand(BaseCommand):
                         mmu._check_pending_filament(gate)  # Have spool_id ready?
 
                 elif sensor == SENSOR_EXTRUDER_ENTRY:
+                    _, event_sensor, _ = mmu.sensor_manager.resolve_sensor(raw_sensor)
                     if mmu.gate_selected != TOOL_GATE_BYPASS:
                         msg = "bypass not selected"
+                    elif event_sensor is not mmu.sensor_manager.get_sensor_obj(SENSOR_EXTRUDER_ENTRY):
+                        msg = "the sensor is not on the bypass toolhead"
                     elif mmu.is_printing():
                         msg = "actively printing"  # Should not get here!
                     elif mmu.filament_pos != FILAMENT_POS_UNLOADED:
@@ -103,11 +106,7 @@ class MmuSensorInsertCommand(BaseCommand):
                         mmu.log_debug("Autoloading extruder")
                         with mmu.wrap_suspend_filament_monitoring():
                             mmu._note_toolchange("> Bypass")
-                            mmu.load_sequence(
-                                bowden_move=0.,
-                                extruder_only=True,
-                                purge=PURGE_NONE
-                            )
+                            mmu._load_extruder_only(PURGE_STANDALONE)
                         return
 
                     mmu.log_debug("Ignoring extruder insertion because %s" % msg)

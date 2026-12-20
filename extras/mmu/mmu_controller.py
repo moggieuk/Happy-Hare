@@ -902,6 +902,9 @@ class MmuController(MmuFilamentMovement):
 
 
     def can_use_encoder(self, gate=None):
+        if gate is None: gate = self.gate_selected
+        if gate == TOOL_GATE_BYPASS:
+            return False # Bypass filament never passes an encoder
         return self.has_encoder(gate) and self.mmu_unit(gate).p.encoder_move_validation
 
 
@@ -3559,7 +3562,11 @@ class MmuController(MmuFilamentMovement):
 
 
     def _gate_temperature(self, gate):
-        return self.gate_temperature[gate] if gate >= 0 and self.gate_temperature[gate] > 0 else self.p.default_extruder_temp
+        if gate == TOOL_GATE_BYPASS:
+            temp = self.bypass_filament.get('temperature') or 0
+        else:
+            temp = self.gate_temperature[gate] if gate >= 0 else 0
+        return temp if temp > 0 else self.p.default_extruder_temp
 
 
     # An unset gate map temp is the default temp so say so rather than imply the filament is known
@@ -3954,6 +3961,20 @@ class MmuController(MmuFilamentMovement):
         total = max(total, self.p.purge_change_min_volume)
 
         return total, svolume, mvolume, remaining - fragment, fragment
+
+
+    def _load_extruder_only(self, purge):
+        """
+        Load just the extruder, as for the bypass. The filament pushes out what the last one
+        left in the extruder, as a full load's does
+        """
+        try:
+            (self.toolchange_purge_volume, self._slicer_purge_volume, self._material_purge_volume,
+             self._purge_residual_length, self._purge_fragment_length) = self._calc_purge_volume(self._last_tool, self.tool_selected)
+            self.load_sequence(bowden_move=0., extruder_only=True, purge=purge)
+        finally:
+            self.toolchange_purge_volume = self._slicer_purge_volume = self._material_purge_volume = 0.
+            self._purge_residual_length = self._purge_fragment_length = 0.
 
 
     # Primary method to unload current tool but retain selection
