@@ -3292,6 +3292,12 @@ class MmuFilamentMovement:
             return detected, cut_fragment
 
 
+    def _lock_extruder(self):
+        stepper_enable = self.printer.lookup_object('stepper_enable')
+        extruder_stepper = self.toolhead.get_extruder().extruder_stepper.stepper
+        stepper_enable.lookup_enable(extruder_stepper.get_name()).motor_enable(self.toolhead.get_last_move_time())
+
+
     def _verify_cut_before_extruder(self, park_pos, extruder_only=False):
         """
         Check that a cut before the extruder severed the filament. A missed cut leaves it continuous and gripped by
@@ -3310,10 +3316,7 @@ class MmuFilamentMovement:
         cut = True
         homed_entry = False
 
-        def lock_extruder():
-            stepper_enable = self.printer.lookup_object('stepper_enable')
-            extruder_stepper = self.toolhead.get_extruder().extruder_stepper.stepper
-            stepper_enable.lookup_enable(extruder_stepper.get_name()).motor_enable(self.toolhead.get_last_move_time())
+        lock_extruder = self._lock_extruder
 
         if sm.has_sensor(SENSOR_EXTRUDER_ENTRY) and park_pos >= entry_pos:
             # Blade before the entry sensor so the sensor must already be clear
@@ -4081,6 +4084,10 @@ class MmuFilamentMovement:
         elif es and not u.require_bowden_move:
             self.set_filament_pos_state(FILAMENT_POS_IN_EXTRUDER, silent=silent)
 
+        # Short of the gears, where a cutter before the extruder would cut a loose piece
+        elif es and filament_detected and can_heat and self._gear_pulls_filament_off_entry_sensor():
+            self.set_filament_pos_state(FILAMENT_POS_HOMED_ENTRY, silent=silent)
+
         # Somewhere in extruder
         elif filament_detected and can_heat and self.check_filament_in_extruder():
             self.set_filament_pos_state(FILAMENT_POS_IN_EXTRUDER, silent=silent) # Will start from tip forming on unload
@@ -4142,6 +4149,30 @@ class MmuFilamentMovement:
                 self.gate_maps.set_gate_status(self.gate_selected, GATE_AVAILABLE)
             elif gate_status == GATE_EMPTY:
                 self.gate_maps.set_gate_status(self.gate_selected, GATE_UNKNOWN)
+
+
+    def _gear_pulls_filament_off_entry_sensor(self):
+        """
+        With the cutter before the extruder, a covered entry sensor above the gears doesn't show that the
+        extruder grips the filament. A gear-only pull against the held extruder clears the sensor only if it doesn't
+
+        Returns:
+            bool: True when the filament pulled clear of the sensor, so it never reached the gears.
+        """
+        u = self.mmu_unit()
+        entry_to_extruder = u.toolhead_wrapper.p.toolhead_entry_to_extruder
+        if not self.cutter_before_extruder() or entry_to_extruder <= 0 or self.gate_selected < 0:
+            return False
+
+        self._lock_extruder()
+        _, homed, _, _ = self.move_filament(
+            "Checking extruder grip off extruder sensor",
+            -(entry_to_extruder + u.p.toolhead_unload_safety_margin),
+            motor="gear",
+            homing_move=-1,
+            endstop_name=SENSOR_EXTRUDER_ENTRY,
+        )
+        return homed
 
 
     def check_filament_in_mmu(self):
