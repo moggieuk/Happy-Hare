@@ -1490,7 +1490,7 @@ class MmuController(MmuFilamentMovement):
         if not is_empty and pos != FILAMENT_POS_UNKNOWN:
             encoder_str = (
                 " {1}(e:%.1fmm){0}" % self.get_encoder_distance(dwell=None)
-                if self.has_encoder() and self.mmu_unit().p.encoder_move_validation
+                if self.has_encoder() and self.mmu_unit().p.encoder_move_validation and self.gate_selected != TOOL_GATE_BYPASS
                 else ""
             )
             parts.append(" {5}%.1fmm{6}%s" % (self.drive().get_filament_position(), encoder_str))
@@ -3438,6 +3438,9 @@ class MmuController(MmuFilamentMovement):
         new_target_temp = current_temp
         klipper_minimum_temp = extruder.get_heater().min_extrude_temp
         gate_temp = self._gate_temperature(self.gate_selected)
+        filament_temp_known = self.gate_selected >= 0 or (
+            self.gate_selected == TOOL_GATE_BYPASS and bool(self.bypass_filament.get('temperature'))
+        )
         residual_temp = self.mmu_unit().extruder_wrapper.get_filament_temp()
         restart_hotend_off_timer = False
         self.log_trace(
@@ -3479,7 +3482,7 @@ class MmuController(MmuFilamentMovement):
             elif self.is_printing():
                 if requested_temp < klipper_minimum_temp:
                     # Almost certainly means the initial tool change before slicer has set
-                    if self.gate_selected >= 0:
+                    if filament_temp_known:
                         new_target_temp = gate_temp
                         source = "gatemap"
                     else:
@@ -3496,7 +3499,7 @@ class MmuController(MmuFilamentMovement):
                     new_target_temp = requested_temp
                     source = "current"
                 else:
-                    if self.gate_selected >= 0:
+                    if filament_temp_known:
                         new_target_temp = gate_temp
                         source = "gatemap"
                     else:

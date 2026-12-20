@@ -406,11 +406,12 @@ class BypassSequenceTestCase(unittest.TestCase):
     def test_tip_forming_ignores_the_encoder_the_bypass_filament_never_passes(self):
         self.set_sensor('toolhead', True)
         self.mmu.set_filament_pos_state(10)
+        start = len(self.hh.console)
         with mock.patch.object(self.mmu, '_do_form_tip', return_value=(25., 0., False)):
             self.hh.run_gcode('MMU_UNLOAD')
         self.assertEqual(self.hh.errors, [])
         self.assertEqual(self.mmu.filament_pos, 0)
-        self.assertFalse(any('adjusted encoder' in line for line in self.hh.console))
+        self.assertFalse(any('adjusted encoder' in line or '(e:' in line for line in self.hh.console[start:]))
 
     def test_autoload_purges_like_a_commanded_load(self):
         self.set_sensor('extruder', True)
@@ -430,3 +431,13 @@ class BypassSequenceTestCase(unittest.TestCase):
         status = self.mmu.mmu_unit().extruder_wrapper.get_status(0)
         self.assertEqual(status['filament_remaining_material'], 'ABS')
         self.assertEqual(status['filament_remaining_color'], 'ff0000')
+
+    def test_a_cold_load_heats_to_the_bypass_filament_temperature(self):
+        heater = self.hh.printer.lookup_object('extruder').heater
+        heater.set_temp(0)
+        self.mmu.set_bypass_filament({'material': 'ABS', 'color': '', 'temperature': 260, 'spool_id': -1})
+        self.set_sensor('extruder', True)
+        self.hh.run_gcode('MMU_LOAD SKIP_PURGE=1')
+        self.assertEqual(self.mmu.filament_pos, 10)
+        self.assertEqual(heater.target_temp, 260)
+
