@@ -16,6 +16,6 @@ config PARAM_HAS_BYPASS
     Typically this would be selected when the MMU design has a built in selectable bypass gate.
     A good example is the ERCF design.
 
-    However it can also be selected if you wish the rendering of the bypass gate to be within
-    the MMU enclosure in the Mainsail/Fluidd UI. If you don't select the bypass gate will be
-    rendered separately.
+    A printer has one bypass. Selecting this makes this unit its owner: its extruder is used, it
+    must be homed to select it, and Mainsail/Fluidd draw it within this unit. Otherwise the first
+    unit with a calibrated selector bypass position owns it, else it uses the first unit's extruder.

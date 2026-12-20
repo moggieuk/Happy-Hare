@@ -294,7 +294,8 @@ class ServoSelector(PhysicalSelector):
             action = "bypass"
 
             if angle < 0:
-                self.mmu.log_error("Operation not possible because bypass angle is not configured")
+                # No servo position for the bypass, so there is nothing to move
+                self.grip_state = FILAMENT_UNKNOWN_STATE
                 return
 
         elif lgate >= 0:
@@ -464,6 +465,7 @@ class MmuCalibrateServoSelectorCommand(BaseCommand):
         release = bool(gcmd.get_int('RELEASE', 0.,  minval=0, maxval=1))
         reset = bool(gcmd.get_int('RESET', 0.,  minval=0, maxval=1))
         reset_release = bool(gcmd.get_int('RESET_RELEASE', 0.,  minval=0, maxval=1))
+        if (bypass or reset) and self.check_if_bypass(): return # Would change the bypass owner
 
         def show():
             lines = []
@@ -494,6 +496,7 @@ class MmuCalibrateServoSelectorCommand(BaseCommand):
             mmu.log_info("\n".join(lines))
 
         if reset:
+            reselect_bypass = mmu.unselect_bypass_before_calibration()
             selector.servo_bypass_angle = selector.p.servo_bypass_angle
             selector.servo_release_angle = selector.p.servo_release_angle
             num_gates = mmu_unit.num_gates
@@ -505,6 +508,8 @@ class MmuCalibrateServoSelectorCommand(BaseCommand):
 
             mmu.log_always(f"Reset servo selector calibration on {mmu_unit.name}")
             selector._check_calibrated()
+            if reselect_bypass:
+                mmu.reselect_bypass_after_calibration()
             show()
             return
 
@@ -552,8 +557,11 @@ class MmuCalibrateServoSelectorCommand(BaseCommand):
         elif bypass:
             msg = f"Servo angle for bypass position is {selector.servo_angle}{UI_DEGREE}"
             if save:
+                reselect_bypass = mmu.unselect_bypass_before_calibration()
                 selector.servo_bypass_angle = selector.servo_angle
                 var_manager.set(VARS_MMU_SELECTOR_BYPASS_ANGLE, selector.servo_bypass_angle, write=True, namespace=mmu_unit.name)
+                if reselect_bypass:
+                    mmu.reselect_bypass_after_calibration()
 
         else:
             if single:

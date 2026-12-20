@@ -36,7 +36,7 @@ class MmuSensorManager:
         self.all_sensors_map = {}    # Map of all sensors on mmu_machine with fully qualified names
         self.unit_sensors = []       # Sensors on each mmu_unit without unit prefix ('unit0_'). List indexed by unit index
         self.gate_sensors = []       # Sensors on each gate with names stripped of gate suffix and unit prefix (indexed by gate index)
-        self.bypass_sensors_map = {} # Map of sensors when bypass is selected (likely just extruder and toolhead)
+        self.unit_toolhead_sensors = [] # Toolhead sensors of each mmu_unit (indexed by unit index)
         self.active_sensors_map = {} # Points to current version of gate_sensors (simple names). Resets on gate change
         self._suspended_sensors = [] # Exactly what suspend_sensor_events(True) touched, so restore matches
         self._suspend_depth = 0      # ...and how many nested blocks are holding it
@@ -121,16 +121,7 @@ class MmuSensorManager:
             unit_sensors.update(unit_toolhead_sensors)
             self.unit_sensors.append(unit_sensors)
 
-            if mmu_unit == self.mmu_machine.unit_with_bypass:
-                self.bypass_sensors_map.update(unit_toolhead_sensors)
-
-        # If bypass on type-A with shared exit then that would also be seen by bypass
-        unit_with_bypass = self.mmu_machine.unit_with_bypass
-        if unit_with_bypass is not None:
-            extra_bypass_sensors = collect_sensors([
-                (mmu_unit.sensors.shared_exit_sensor, SENSOR_SHARED_EXIT),
-            ])
-            self.bypass_sensors_map.update(extra_bypass_sensors)
+            self.unit_toolhead_sensors.append(unit_toolhead_sensors)
 
         self.mmu.printer.register_event_handler("mmu:gate_selected", self._handle_gate_selected)
         self.mmu.printer.register_event_handler("mmu:unit_selected", self._handle_unit_selected)
@@ -193,6 +184,20 @@ class MmuSensorManager:
 
         # Initialize with assumption of unit 0 selected
         self.active_sensors_map = self.unit_sensors[0]
+
+
+    @property
+    def bypass_sensors_map(self):
+        """
+        Sensors seen when the bypass is selected: the toolhead sensors of the unit whose
+        extruder it uses, even if that toolhead has none, and its owner's shared exit sensor.
+        Built on read because the owner changes when a bypass position is calibrated
+        """
+        sensors = dict(self.unit_toolhead_sensors[self.mmu_machine.get_mmu_unit_by_gate(TOOL_GATE_BYPASS).unit_index])
+        owner = self.mmu_machine.unit_with_bypass
+        if owner is not None and owner.sensors.shared_exit_sensor:
+            sensors[SENSOR_SHARED_EXIT] = owner.sensors.shared_exit_sensor
+        return sensors
 
 
     def _handle_gate_selected(self, gate, prev_gate):

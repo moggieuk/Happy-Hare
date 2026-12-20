@@ -419,6 +419,11 @@ class MmuController(MmuFilamentMovement):
             )
             self.log_always(msg, color=True)
 
+            for unit in self.mmu_machine.units:
+                if unit.selector.has_bypass() and not unit.has_bypass():
+                    self.log_info("Bypass position on %s is not used because the bypass belongs to %s" % (
+                        unit.name, self.mmu_machine.unit_with_bypass.name))
+
             # Use per gate sensors to adjust gate map
             self.gate_maps.validate_gate_status()
 
@@ -432,7 +437,9 @@ class MmuController(MmuFilamentMovement):
                 # Sanity check filament pos based only on non-intrusive tests and recover if necessary
                 # A toolhead sensor resting on the cut fragment says nothing about the filament
                 reads_fragment = self._toolhead_sensor_reads_fragment()
-                if (reads_fragment and self.filament_pos == FILAMENT_POS_UNLOADED
+                if self.gate_selected == TOOL_GATE_BYPASS:
+                    self.recover_filament_pos(can_heat=False, silent=True)
+                elif (reads_fragment and self.filament_pos == FILAMENT_POS_UNLOADED
                         and not self.sensor_manager.check_any_sensors_in_path(exclude=SENSOR_TOOLHEAD)):
                     self.log_debug("Keeping unloaded state because the cut fragment covers the toolhead sensor")
                 elif not reads_fragment and self.sensor_manager.check_all_sensors_after(
@@ -900,6 +907,9 @@ class MmuController(MmuFilamentMovement):
 
 
     def can_use_encoder(self, gate=None):
+        if gate is None: gate = self.gate_selected
+        if gate == TOOL_GATE_BYPASS:
+            return False # Bypass filament never passes an encoder
         return self.has_encoder(gate) and self.mmu_unit(gate).p.encoder_move_validation
 
 
@@ -1485,7 +1495,7 @@ class MmuController(MmuFilamentMovement):
         if not is_empty and pos != FILAMENT_POS_UNKNOWN:
             encoder_str = (
                 " {1}(e:%.1fmm){0}" % self.get_encoder_distance(dwell=None)
-                if self.has_encoder() and self.mmu_unit().p.encoder_move_validation
+                if self.has_encoder() and self.mmu_unit().p.encoder_move_validation and self.gate_selected != TOOL_GATE_BYPASS
                 else ""
             )
             parts.append(" {5}%.1fmm{6}%s" % (self.drive().get_filament_position(), encoder_str))
@@ -3155,7 +3165,7 @@ class MmuController(MmuFilamentMovement):
 
     def _handle_gate_selected(self, gate, prev_gate):
         # With an encoder per gate the selected gate's wheel is the one to watch
-        if len(self.mmu_unit().encoders) > 1:
+        if len(self.mmu_unit().encoders) > 1 or TOOL_GATE_BYPASS in (gate, prev_gate):
             self._apply_flowguard_scope()
 
 
@@ -3167,7 +3177,9 @@ class MmuController(MmuFilamentMovement):
         between units (e.g. an encoder) ends up armed for the selected unit.
         """
         eventtime = self.reactor.monotonic() if eventtime is None else eventtime
-        active_unit = self.mmu_unit() if self.filament_monitoring_enabled else None
+        # Bypass filament passes no encoder or buffer, so there is nothing for FlowGuard to watch
+        monitored = self.filament_monitoring_enabled and self.gate_selected != TOOL_GATE_BYPASS
+        active_unit = self.mmu_unit() if monitored else None
 
         for unit in self.mmu_machine.units:
             if unit is not active_unit:
@@ -3433,6 +3445,9 @@ class MmuController(MmuFilamentMovement):
         new_target_temp = current_temp
         klipper_minimum_temp = extruder.get_heater().min_extrude_temp
         gate_temp = self._gate_temperature(self.gate_selected)
+        filament_temp_known = self.gate_selected >= 0 or (
+            self.gate_selected == TOOL_GATE_BYPASS and bool(self.bypass_filament.get('temperature'))
+        )
         residual_temp = self.mmu_unit().extruder_wrapper.get_filament_temp()
         restart_hotend_off_timer = False
         self.log_trace(
@@ -3474,7 +3489,7 @@ class MmuController(MmuFilamentMovement):
             elif self.is_printing():
                 if requested_temp < klipper_minimum_temp:
                     # Almost certainly means the initial tool change before slicer has set
-                    if self.gate_selected >= 0:
+                    if filament_temp_known:
                         new_target_temp = gate_temp
                         source = "gatemap"
                     else:
@@ -3491,7 +3506,7 @@ class MmuController(MmuFilamentMovement):
                     new_target_temp = requested_temp
                     source = "current"
                 else:
-                    if self.gate_selected >= 0:
+                    if filament_temp_known:
                         new_target_temp = gate_temp
                         source = "gatemap"
                     else:
@@ -3557,7 +3572,11 @@ class MmuController(MmuFilamentMovement):
 
 
     def _gate_temperature(self, gate):
-        return self.gate_temperature[gate] if gate >= 0 and self.gate_temperature[gate] > 0 else self.p.default_extruder_temp
+        if gate == TOOL_GATE_BYPASS:
+            temp = self.bypass_filament.get('temperature') or 0
+        else:
+            temp = self.gate_temperature[gate] if gate >= 0 else 0
+        return temp if temp > 0 else self.p.default_extruder_temp
 
 
     # An unset gate map temp is the default temp so say so rather than imply the filament is known
@@ -3954,6 +3973,39 @@ class MmuController(MmuFilamentMovement):
         return total, svolume, mvolume, remaining - fragment, fragment
 
 
+    def _record_residual_filament(self):
+        """
+        Record what the bypass filament leaves in the nozzle, where known, so the next load can purge for it.
+        A gate's is recorded when it loads. Not unless the last load's purge is known to have completed:
+        what was there before may still be in the nozzle
+        """
+        filament = self.active_filament
+        wrapper = self.mmu_unit().extruder_wrapper
+        if self.gate_selected != TOOL_GATE_BYPASS or not wrapper.load_purged:
+            return
+        if filament.get('material'):
+            wrapper.set_filament_material(filament['material'])
+        if filament.get('color'):
+            wrapper.set_filament_color(filament['color'])
+        temp = filament.get('temperature') or 0
+        if temp > 0 and not wrapper.get_filament_temp():
+            wrapper.set_filament_temp(temp)
+
+
+    def _load_extruder_only(self, purge):
+        """
+        Load just the extruder, as for the bypass. The filament pushes out what the last one
+        left in the extruder, as a full load's does
+        """
+        try:
+            (self.toolchange_purge_volume, self._slicer_purge_volume, self._material_purge_volume,
+             self._purge_residual_length, self._purge_fragment_length) = self._calc_purge_volume(self._last_tool, self.tool_selected)
+            self.load_sequence(bowden_move=0., extruder_only=True, purge=purge)
+        finally:
+            self.toolchange_purge_volume = self._slicer_purge_volume = self._material_purge_volume = 0.
+            self._purge_residual_length = self._purge_fragment_length = 0.
+
+
     # Primary method to unload current tool but retain selection
     def _unload_tool(self, form_tip=None, prev_tool=None):
         if self.filament_pos == FILAMENT_POS_UNLOADED:
@@ -3985,13 +4037,13 @@ class MmuController(MmuFilamentMovement):
 
 
     def _unit_owns_selection(self, mmu_unit, gate):
-        """Whether a real gate or the active unit's bypass belongs to mmu_unit."""
+        """Whether a real gate or an integrated bypass belongs to mmu_unit."""
         if mmu_unit.owns_gate(gate):
             return True
         if gate == TOOL_GATE_BYPASS:
-            # Bypass is a machine-wide sentinel. unit_selected supplies its otherwise
-            # missing ownership; manages_gate() cannot distinguish multiple bypass units.
-            return mmu_unit is self.mmu_unit(gate)
+            # Only an owned bypass is a selector position. A standalone one borrows
+            # the first unit's extruder and sensors but is independent of every selector.
+            return mmu_unit is self.mmu_machine.unit_with_bypass
         return False
 
 
@@ -4048,7 +4100,9 @@ class MmuController(MmuFilamentMovement):
         # Keep homing outside the selection error handler. home_unit() preserves the owning
         # gate when an unload fails and invalidates it itself when selector homing fails; the
         # blanket unselect below would otherwise erase the recovery identity in the first case.
-        if gate != self.gate_selected and not selector.is_homed and not mmu_unit.selector_held:
+        # A standalone bypass is no selector position, so it needs no unit homed
+        standalone_bypass = gate == TOOL_GATE_BYPASS and self.mmu_machine.unit_with_bypass is None
+        if gate != self.gate_selected and not selector.is_homed and not mmu_unit.selector_held and not standalone_bypass:
             self.log_info(f"MMU selector for gate {gate} not homed, will home before continuing")
             self.home_unit(mmu_unit, reselect=False)
 
@@ -4101,6 +4155,36 @@ class MmuController(MmuFilamentMovement):
         self._set_tool_selected(TOOL_GATE_BYPASS)
         self.set_filament_direction(DIRECTION_LOAD)
         self.log_info("Bypass enabled")
+
+
+    def unselect_bypass_before_calibration(self):
+        """
+        Calibrating or resetting a bypass position can change which unit owns the bypass, and
+        with it the extruder and sensors a selected bypass uses. Drop the selection first.
+        Returns whether it was dropped, for reselect_bypass_after_calibration()
+        """
+        owner_by_position = not any(unit.show_bypass for unit in self.mmu_machine.units)
+        if self.gate_selected != TOOL_GATE_BYPASS or not owner_by_position:
+            return False
+        self._set_gate_selected(TOOL_GATE_UNKNOWN)
+        return True
+
+
+    def reselect_bypass_after_calibration(self):
+        """
+        Select the bypass again on the unit that now owns it, unless calibration left a gate selected
+        """
+        if self.gate_selected != TOOL_GATE_UNKNOWN:
+            return
+        owner = self.mmu_machine.unit_with_bypass
+        if owner is not None and not owner.calibrator.check_calibrated(CALIBRATED_SELECTOR):
+            self.log_info("Bypass is no longer selected. Use MMU_SELECT_BYPASS once the selector on %s is calibrated" % owner.name)
+            return
+        try:
+            with self.wrap_sync_gear_to_extruder():
+                self.select_bypass()
+        except MmuError as ee:
+            self.handle_mmu_error(ee)
 
 
     def _set_tool_selected(self, tool):

@@ -2627,6 +2627,8 @@ class MmuFilamentMovement:
         full = (bowden_move == bowden_length)
         macros_and_track = not extruder_only and full
 
+        if not skip_extruder:
+            u.extruder_wrapper.load_purged = False
         self.set_filament_direction(DIRECTION_LOAD)
         self.initialize_filament_position(dwell=None) # Reset measurement to 0
         self._reset_step_unload_handoff()
@@ -2819,12 +2821,10 @@ class MmuFilamentMovement:
 
             # After purging, including any purge in the post-load macro
             if not skip_extruder:
-                u.extruder_wrapper.set_filament_material(
-                    self.gate_material[self.gate_selected] if self.gate_selected >= 0 else ""
-                )
-                u.extruder_wrapper.set_filament_color(
-                    self.gate_color[self.gate_selected] if self.gate_selected >= 0 else ''
-                )
+                filament = self.active_filament
+                u.extruder_wrapper.set_filament_material(filament.get('material', ''))
+                u.extruder_wrapper.set_filament_color(filament.get('color', ''))
+                u.extruder_wrapper.load_purged = True
                 self._end_residual_heating()
 
             td1_success = True
@@ -2984,6 +2984,7 @@ class MmuFilamentMovement:
                     self.log_error("Tip forming performed by slicer but 'slicer_tip_park_pos' not set")
                 else:
                     self.log_debug("Tip forming performed by slicer, park_pos set to %.1fmm" % park_pos)
+                self._record_residual_filament()
 
             elif do_form_tip == FORM_TIP_STANDALONE and (self.filament_pos >= FILAMENT_POS_IN_EXTRUDER or runout):
 
@@ -3248,13 +3249,10 @@ class MmuFilamentMovement:
                 self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
 
             # Update filament model in extruder, only once a cut before the extruder is verified
-            color = (
-                self.gate_color[self.gate_selected]
-                if self.gate_selected >= 0
-                else ''
-            )
+            color = self.active_filament.get('color', '')
             position = self.cut_fragment_position(park_pos, pushback, extruder_only) if reported else None
             u.extruder_wrapper.set_filament_cut_fragment(remaining, color, position=position)
+            self._record_residual_filament()
 
             cut_fragment = remaining if reported else 0.
             self.log_trace_exit(f"form_tip_standalone() => (detected={detected}, cut_fragment={cut_fragment})")
@@ -4003,12 +4001,25 @@ class MmuFilamentMovement:
 
         ts = self.sensor_manager.check_sensor(SENSOR_TOOLHEAD)
         es = self.sensor_manager.check_sensor(SENSOR_EXTRUDER_ENTRY)
-        gs = self.sensor_manager.check_sensor(self.sensor_manager.get_qualified_endstop_name(u.p.gate_homing_endstop))
-
         # A toolhead sensor resting on the cut fragment says nothing about the filament
         reads_fragment = self._toolhead_sensor_reads_fragment()
         if reads_fragment:
             ts = None
+
+        if self.gate_selected == TOOL_GATE_BYPASS:
+            # Entry coverage alone does not prove that a manually fed filament has
+            # reached the gears/nozzle. Keep a confirmed load on entry-only machines,
+            # but otherwise leave bypass ready for MMU_LOAD. A clear toolhead sensor
+            # overrides an old loaded state. Never probe the MMU gear/encoder here.
+            loaded = ts is True or (
+                ts is None and es is True and self.filament_pos == FILAMENT_POS_LOADED
+            )
+            if message and ts is None and es is None and not reads_fragment:
+                self.log_warning("Warning: Making assumption that bypass is unloaded because no toolhead sensors are present")
+            self.set_filament_pos_state(FILAMENT_POS_LOADED if loaded else FILAMENT_POS_UNLOADED, silent=silent)
+            return
+
+        gs = self.sensor_manager.check_sensor(self.sensor_manager.get_qualified_endstop_name(u.p.gate_homing_endstop))
 
         filament_detected = self.sensor_manager.check_any_sensors_in_path(exclude=SENSOR_TOOLHEAD if reads_fragment else None)
         looks_loaded = self.sensor_manager.check_all_sensors_in_path()

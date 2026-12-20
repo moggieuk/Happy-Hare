@@ -103,7 +103,8 @@ class BaseSelector:
         Select physical gate position. Maybe a no-op if already selected.
         Don't override this method, instead override _select_gate() after the local gate translation.
         """
-        if not self.mmu_unit.calibrator.check_calibrated(CALIBRATED_SELECTOR):
+        bypass_needs_no_carriage = gate == TOOL_GATE_BYPASS and not self.has_bypass()
+        if not bypass_needs_no_carriage and not self.mmu_unit.calibrator.check_calibrated(CALIBRATED_SELECTOR):
             raise MmuError(f"Selector is not calibrated on %s" % self.mmu_unit.name)
 
         lgate = self._local_gate(gate)

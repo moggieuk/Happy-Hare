@@ -178,6 +178,9 @@ class MmuGateMapCommand(BaseCommand):
                 'spool_id': gcmd.get_int('SPOOLID', -1),
                 'temperature': max(gcmd.get_int('TEMP', int(mmu.p.default_extruder_temp)), int(mmu.p.default_extruder_temp)),
             })
+            if mmu.filament_pos == FILAMENT_POS_LOADED:
+                # Arrived after the load, so the extruder doesn't yet know what it holds
+                mmu._record_residual_filament()
             if not quiet:
                 mmu.log_always("Bypass filament attributes updated")
             return

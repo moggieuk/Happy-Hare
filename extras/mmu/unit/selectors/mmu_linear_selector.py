@@ -769,6 +769,7 @@ class MmuCalibrateSelectorCommand(BaseCommand):
         if not isinstance(selector, LinearSelector):
             self.mmu.log_error("Operation not possible on this selector type (LinearSelector only)")
             return
+        if self.check_if_bypass(): return # Calibration can change the bypass owner and reselects a gate
 
         reset = bool(gcmd.get_int('RESET', 0, minval=0, maxval=1))
         save = bool(gcmd.get_int('SAVE', 1, minval=0, maxval=1))
@@ -784,6 +785,7 @@ class MmuCalibrateSelectorCommand(BaseCommand):
         min_gate, max_gate = mmu_unit.gate_bounds()
 
         if reset:
+            reselect_bypass = mmu.unselect_bypass_before_calibration()
             selector.selector_offsets = [-1] * mmu_unit.num_gates
             selector.bypass_offset = -1
             selector.var_manager.set(VARS_MMU_SELECTOR_OFFSETS, selector.selector_offsets, namespace=mmu_unit.name)
@@ -791,11 +793,14 @@ class MmuCalibrateSelectorCommand(BaseCommand):
             gate_str = "gates %d-%d" % (min_gate, max_gate)
             mmu.log_always("Reset selector calibration on %s for %s" % (mmu_unit.name, gate_str))
             selector.calibrator.mark_not_calibrated(CALIBRATED_SELECTOR)
+            if reselect_bypass:
+                mmu.reselect_bypass_after_calibration()
             return
 
         if selector.check_if_unit_loaded(): return
 
-        if gate is not None and not mmu_unit.manages_gate(gate):
+        # A bypass position can be calibrated on any unit, even one that doesn't own the bypass
+        if gate is not None and gate != TOOL_GATE_BYPASS and not mmu_unit.manages_gate(gate):
             raise gcmd.error("Gate %d is not managed by %s (range=%d-%d)" % (gate, mmu_unit.name, min_gate, max_gate))
 
         pos_str = "position"
@@ -808,6 +813,8 @@ class MmuCalibrateSelectorCommand(BaseCommand):
            gate_str = "bypass"
         else:
            gate_str = "gate %d" % gate
+
+        reselect_bypass = (gate is None or gate == TOOL_GATE_BYPASS) and mmu.unselect_bypass_before_calibration()
 
         mmu.log_always("Calibrating selector %s on %s for %s..." % (pos_str, mmu_unit.name, gate_str))
 
@@ -839,3 +846,6 @@ class MmuCalibrateSelectorCommand(BaseCommand):
             mmu.handle_mmu_error(ee)
         finally:
             mmu.calibrating = False
+
+        if reselect_bypass:
+            mmu.reselect_bypass_after_calibration()
