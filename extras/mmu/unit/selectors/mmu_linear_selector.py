@@ -795,7 +795,8 @@ class MmuCalibrateSelectorCommand(BaseCommand):
 
         if selector.check_if_unit_loaded(): return
 
-        if gate is not None and not mmu_unit.manages_gate(gate):
+        # A bypass position can be calibrated on any unit, even one that doesn't own the bypass
+        if gate is not None and gate != TOOL_GATE_BYPASS and not mmu_unit.manages_gate(gate):
             raise gcmd.error("Gate %d is not managed by %s (range=%d-%d)" % (gate, mmu_unit.name, min_gate, max_gate))
 
         pos_str = "position"

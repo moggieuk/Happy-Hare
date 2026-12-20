@@ -168,6 +168,41 @@ class BypassUnitTestCase(unittest.TestCase):
                 self.assertFalse(first.selector.is_homed)
                 self.assertFalse(mmu._unit_owns_selection(first, -2))
 
+    def test_a_selector_bypass_position_is_homed_to_even_when_not_shown(self):
+        hh = self.boot()
+        mmu = hh.mmu
+        mmu.select_gate(9)
+        selector = mmu.mmu_machine.units[0].selector
+        selector.bypass_offset = 60.
+        selector.is_homed = False
+        hh.run_gcode('MMU_SELECT_BYPASS')
+        self.assertEqual(hh.errors, [])
+        self.assertEqual(mmu.gate_selected, -2)
+        self.assertTrue(selector.is_homed)
+
+    def test_a_bypass_position_on_the_second_unit_makes_it_the_owner(self):
+        hh = self.boot()
+        mmu = hh.mmu
+        second = mmu.mmu_machine.units[1]
+        with mock.patch.object(second.selector, 'has_bypass', return_value=True):
+            self.assertIs(mmu.mmu_machine.unit_with_bypass, second)
+            mmu.select_bypass()
+            self.assertEqual(hh.errors, [])
+            self.assert_bypass_unit(hh, 1)
+
+    def test_a_bypass_position_on_a_unit_that_is_not_the_owner_is_never_selected(self):
+        hh = self.boot(owner=1)
+        mmu = hh.mmu
+        first = mmu.mmu_machine.units[0]
+        first.selector.bypass_offset = 60.
+        mmu.select_gate(9)
+        carriage = first.selector.selector_stepper.commanded_pos
+        mmu.select_bypass()
+        self.assertEqual(hh.errors, [])
+        self.assert_bypass_unit(hh, 1)
+        self.assertEqual(first.selector.selector_stepper.commanded_pos, carriage)
+        self.assertFalse(first.manages_gate(-2))
+
     def test_integrated_bypass_homes_its_owners_selector(self):
         hh = self.boot(owner=0)
         mmu = hh.mmu
@@ -206,6 +241,18 @@ class BypassUnitTestCase(unittest.TestCase):
                 self.assert_bypass_unit(hh, owner)
                 shared = hh.mmu.mmu_machine.units[owner].sensors.shared_exit_sensor
                 self.assertIs(hh.mmu.sensor_manager.get_sensor_obj('mmu_shared_exit'), shared)
+
+
+class BypassCalibrationTestCase(unittest.TestCase):
+    def test_a_first_bypass_position_can_be_calibrated(self):
+        hh = session('ercf_vvd')
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True)
+        selector = hh.mmu.mmu_machine.units[0].selector
+        self.assertFalse(selector.has_bypass())
+        hh.run_gcode('MMU_CALIBRATE_SELECTOR UNIT=0 BYPASS=1')
+        self.assertEqual(hh.errors, [])
+        self.assertTrue(selector.has_bypass())
 
 
 class BypassSequenceTestCase(unittest.TestCase):
@@ -440,4 +487,30 @@ class BypassSequenceTestCase(unittest.TestCase):
         self.hh.run_gcode('MMU_LOAD SKIP_PURGE=1')
         self.assertEqual(self.mmu.filament_pos, 10)
         self.assertEqual(heater.target_temp, 260)
+
+    def test_a_cut_records_what_the_bypass_filament_leaves_in_the_nozzle(self):
+        self.set_sensor('toolhead', True)
+        self.mmu.set_filament_pos_state(10)
+        self.mmu.set_bypass_filament({'material': 'ABS', 'color': 'ff0000', 'spool_id': -1})
+        with mock.patch.object(self.mmu, '_do_form_tip', return_value=(10., 10., True)):
+            self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.hh.errors, [])
+        status = self.mmu.mmu_unit().extruder_wrapper.get_status(0)
+        self.assertEqual(status['filament_remaining_material'], 'ABS')
+        self.assertEqual(status['filament_remaining_color'], 'ff0000')
+
+    def test_flowguard_is_not_armed_while_the_bypass_is_selected(self):
+        unit = self.mmu.mmu_unit()
+        unit.p.flowguard_encoder_mode = 1
+        self.mmu._enable_filament_monitoring()
+        self.addCleanup(self.mmu._disable_filament_monitoring)
+        self.assertFalse(unit.encoder.is_flowguard_enabled())
+        self.assertFalse(unit.sync_feedback.flowguard_active)
+
+    def test_a_failed_autoload_leaves_the_position_unknown(self):
+        self.set_sensor('extruder', True)
+        self.homing_succeeds = False
+        self.hh.run_gcode('__MMU_SENSOR_INSERT SENSOR=%s' % self.sm.get_sensor_obj('extruder').runout_helper.name)
+        self.assertTrue(self.hh.errors)
+        self.assertEqual(self.mmu.filament_pos, -1)
 

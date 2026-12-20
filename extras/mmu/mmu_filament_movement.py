@@ -2627,6 +2627,8 @@ class MmuFilamentMovement:
         full = (bowden_move == bowden_length)
         macros_and_track = not extruder_only and full
 
+        if not skip_extruder:
+            u.extruder_wrapper.load_purged = False
         self.set_filament_direction(DIRECTION_LOAD)
         self.initialize_filament_position(dwell=None) # Reset measurement to 0
         self._reset_step_unload_handoff()
@@ -2822,6 +2824,7 @@ class MmuFilamentMovement:
                 filament = self.active_filament
                 u.extruder_wrapper.set_filament_material(filament.get('material', ''))
                 u.extruder_wrapper.set_filament_color(filament.get('color', ''))
+                u.extruder_wrapper.load_purged = True
                 self._end_residual_heating()
 
             td1_success = True
@@ -2981,6 +2984,7 @@ class MmuFilamentMovement:
                     self.log_error("Tip forming performed by slicer but 'slicer_tip_park_pos' not set")
                 else:
                     self.log_debug("Tip forming performed by slicer, park_pos set to %.1fmm" % park_pos)
+                self._record_residual_filament()
 
             elif do_form_tip == FORM_TIP_STANDALONE and (self.filament_pos >= FILAMENT_POS_IN_EXTRUDER or runout):
 
@@ -3248,6 +3252,7 @@ class MmuFilamentMovement:
             color = self.active_filament.get('color', '')
             position = self.cut_fragment_position(park_pos, pushback, extruder_only) if reported else None
             u.extruder_wrapper.set_filament_cut_fragment(remaining, color, position=position)
+            self._record_residual_filament()
 
             cut_fragment = remaining if reported else 0.
             self.log_trace_exit(f"form_tip_standalone() => (detected={detected}, cut_fragment={cut_fragment})")

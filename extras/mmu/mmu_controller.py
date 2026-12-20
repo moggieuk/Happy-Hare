@@ -419,6 +419,11 @@ class MmuController(MmuFilamentMovement):
             )
             self.log_always(msg, color=True)
 
+            for unit in self.mmu_machine.units:
+                if unit.selector.has_bypass() and not unit.has_bypass():
+                    self.log_info("Bypass position on %s is not used because the bypass belongs to %s" % (
+                        unit.name, self.mmu_machine.unit_with_bypass.name))
+
             # Use per gate sensors to adjust gate map
             self.gate_maps.validate_gate_status()
 
@@ -3160,7 +3165,7 @@ class MmuController(MmuFilamentMovement):
 
     def _handle_gate_selected(self, gate, prev_gate):
         # With an encoder per gate the selected gate's wheel is the one to watch
-        if len(self.mmu_unit().encoders) > 1:
+        if len(self.mmu_unit().encoders) > 1 or TOOL_GATE_BYPASS in (gate, prev_gate):
             self._apply_flowguard_scope()
 
 
@@ -3172,7 +3177,9 @@ class MmuController(MmuFilamentMovement):
         between units (e.g. an encoder) ends up armed for the selected unit.
         """
         eventtime = self.reactor.monotonic() if eventtime is None else eventtime
-        active_unit = self.mmu_unit() if self.filament_monitoring_enabled else None
+        # Bypass filament passes no encoder or buffer, so there is nothing for FlowGuard to watch
+        monitored = self.filament_monitoring_enabled and self.gate_selected != TOOL_GATE_BYPASS
+        active_unit = self.mmu_unit() if monitored else None
 
         for unit in self.mmu_machine.units:
             if unit is not active_unit:
@@ -3966,6 +3973,24 @@ class MmuController(MmuFilamentMovement):
         return total, svolume, mvolume, remaining - fragment, fragment
 
 
+    def _record_residual_filament(self):
+        """
+        Record what the selected filament leaves in the nozzle, where known, so the next load can purge for it.
+        Not after a load whose purge didn't complete: what was there before is then still in the nozzle
+        """
+        filament = self.active_filament
+        wrapper = self.mmu_unit().extruder_wrapper
+        if not wrapper.load_purged:
+            return
+        if filament.get('material'):
+            wrapper.set_filament_material(filament['material'])
+        if filament.get('color'):
+            wrapper.set_filament_color(filament['color'])
+        temp = filament.get('temperature') or 0
+        if temp > 0 and not wrapper.get_filament_temp():
+            wrapper.set_filament_temp(temp)
+
+
     def _load_extruder_only(self, purge):
         """
         Load just the extruder, as for the bypass. The filament pushes out what the last one
@@ -4015,7 +4040,7 @@ class MmuController(MmuFilamentMovement):
         if mmu_unit.owns_gate(gate):
             return True
         if gate == TOOL_GATE_BYPASS:
-            # Only an integrated bypass is a selector position. A standalone one borrows
+            # Only an owned bypass is a selector position. A standalone one borrows
             # the first unit's extruder and sensors but is independent of every selector.
             return mmu_unit is self.mmu_machine.unit_with_bypass
         return False

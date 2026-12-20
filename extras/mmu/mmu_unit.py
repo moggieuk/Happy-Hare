@@ -900,7 +900,7 @@ class MmuUnit:
         return bool(self.fans)
 
     def has_bypass(self):
-        return self.show_bypass
+        return self.mmu_machine.unit_with_bypass is self
 
     def has_filament_buffer(self):
         return self.filament_buffer
@@ -926,7 +926,7 @@ class MmuUnit:
         if not isinstance(gate, int): return False
         if gate == TOOL_GATE_UNKNOWN:
             return True
-        if gate == TOOL_GATE_BYPASS and self.selector.has_bypass():
+        if gate == TOOL_GATE_BYPASS and self.selector.has_bypass() and self.has_bypass():
             return True
         return (self.first_gate <= gate < self.first_gate + self.num_gates)
 
@@ -1219,7 +1219,7 @@ class MmuUnit:
             'variable_bowden_lengths': self.variable_bowden_lengths,
             'require_bowden_move': self.require_bowden_move,
             'filament_always_gripped': self.filament_always_gripped,
-            'has_bypass': self.show_bypass,
+            'has_bypass': self.has_bypass(),
             'can_crossload': self.can_crossload,
             'multi_gear': self.multigear,
             'filament_buffer': self.filament_buffer,

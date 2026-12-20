@@ -106,7 +106,11 @@ class MmuSensorInsertCommand(BaseCommand):
                         mmu.log_debug("Autoloading extruder")
                         with mmu.wrap_suspend_filament_monitoring():
                             mmu._note_toolchange("> Bypass")
-                            mmu._load_extruder_only(PURGE_STANDALONE)
+                            try:
+                                mmu._load_extruder_only(PURGE_STANDALONE)
+                            except MmuError:
+                                mmu.set_filament_pos_state(FILAMENT_POS_UNKNOWN)
+                                raise
                         return
 
                     mmu.log_debug("Ignoring extruder insertion because %s" % msg)

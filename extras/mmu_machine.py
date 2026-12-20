@@ -99,7 +99,7 @@ class MmuMachine:
         self.unit_by_name = {}       # Unit lookup by name
         self.unit_by_gate = []       # Quick unit lookup by gate
         self.machine_status = {}     # Aggregated static status
-        self.unit_with_bypass = None # Unit with selectable bypass (only one allowed)
+        self._unit_showing_bypass = None # Unit with show_bypass (only one allowed)
 
         logging.info("MMU: Loaded [%s]" % config.get_name())
 
@@ -118,14 +118,16 @@ class MmuMachine:
             self.units.append(unit)
             self.unit_by_name[name] = unit
             self.unit_by_gate[self.num_gates:self.num_gates + unit.num_gates] = [unit] * unit.num_gates
-            self.machine_status["unit_%d" % i] = unit.get_status(0)
             if unit.show_bypass:
                 logging.info(f"MMU: Unit with bypass: {unit.name}")
-                if self.unit_with_bypass is not None:
-                    raise config.error("Only one mmu_unit can show bypass or have bypass gate. Configured on %s and %s" % (self.unit_with_bypass.name, unit.name))
-                self.unit_with_bypass = unit
+                if self._unit_showing_bypass is not None:
+                    raise config.error("Only one mmu_unit can show bypass or have bypass gate. Configured on %s and %s" % (self._unit_showing_bypass.name, unit.name))
+                self._unit_showing_bypass = unit
 
             self.num_gates += unit.num_gates
+
+        for i, unit in enumerate(self.units):
+            self.machine_status["unit_%d" % i] = unit.get_status(0)
 
         self.machine_status['num_units'] = self.num_units
         self.machine_status['num_gates'] = self.num_gates
@@ -162,6 +164,17 @@ class MmuMachine:
         if index is not None and 0 <= index < self.num_units:
             return self.units[index]
         return None
+
+
+    @property
+    def unit_with_bypass(self):
+        """
+        The one unit that owns the bypass: the unit with show_bypass, else the first whose
+        selector has a bypass position. None means the bypass is standalone
+        """
+        if self._unit_showing_bypass is not None:
+            return self._unit_showing_bypass
+        return next((unit for unit in self.units if unit.selector.has_bypass()), None)
 
 
     def get_mmu_unit_by_gate(self, gate):

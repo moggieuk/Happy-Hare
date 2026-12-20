@@ -126,8 +126,9 @@ class MmuTestFormTipCommand(BaseCommand):
                     position = mmu.cut_fragment_position(park_pos, pushback, extruder_only) if reported else None
 
                     # Any cut fragment stays in the toolhead for the next load to push through
-                    color = mmu.gate_color[mmu.gate_selected] if mmu.gate_selected >= 0 else ''
+                    color = mmu.active_filament.get('color', '')
                     mmu.mmu_unit().extruder_wrapper.set_filament_cut_fragment(remaining, color, position=position)
+                    mmu._record_residual_filament()
 
                     # Eject only after the macro's movement has been measured
                     if test:

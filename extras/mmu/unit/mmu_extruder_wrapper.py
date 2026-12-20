@@ -37,6 +37,7 @@ class MmuExtruderWrapper():
         self.filament_cut_fragment = 0.          # Filament left in the hotend by a tip cut (excludes calibrated residual)
         self.filament_remaining_color = ''   # Color of remaining filament, empty if unknown
         self.filament_remaining_material = ""   # Material last fully loaded and purged into the extruder
+        self.load_purged = True                 # False from the start of a load until its purge completes
         self.filament_remaining_temp = 0        # Nozzle temp that filament was run at (0 = unknown)
         self.retracted_length = 0.              # Park retraction of the filament in the hotend
         self.residual_heating_failed = False    # Load failed before the previous filament was purged
