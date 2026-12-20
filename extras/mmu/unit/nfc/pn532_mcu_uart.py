@@ -40,8 +40,11 @@ class MCUUARTTransport:
         mcu_name = config.get('uart_mcu').strip()
         if not mcu_name:
             raise config.error('[%s]: uart_mcu must name an MCU' % self._section)
-        self._mcu = printer.lookup_object(
-            'mcu' if mcu_name == 'mcu' else 'mcu ' + mcu_name)
+        mcu_section = 'mcu' if mcu_name == 'mcu' else 'mcu ' + mcu_name
+        self._mcu = printer.lookup_object(mcu_section, None)
+        if self._mcu is None:
+            raise config.error("[%s]: uart_mcu '%s' has no [%s] section"
+                               % (self._section, mcu_name, mcu_section))
         self._channel = config.getint('uart_channel', minval=0, maxval=3)
         self.port_name = '%s:uart%d' % (mcu_name, self._channel)
         # Printer-scoped, like the existing NFC serial/software-I2C registries:

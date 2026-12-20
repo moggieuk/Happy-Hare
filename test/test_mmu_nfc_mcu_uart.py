@@ -62,8 +62,8 @@ class Printer:
     def get_reactor(self):
         return self.reactor
 
-    def lookup_object(self, name):
-        return self.mcus[name]
+    def lookup_object(self, name, default=None):
+        return self.mcus.get(name, default)
 
     def register_event_handler(self, event, callback):
         self.handlers.setdefault(event, []).append(callback)
@@ -172,6 +172,10 @@ class TestMCUUARTTransport(unittest.TestCase):
         cfg = config(self.printer, 'unit1_nfc2')
         cfg.get.side_effect = lambda key: 'other'
         uart.MCUUARTTransport(cfg)
+
+    def test_undefined_mcu_names_the_reader(self):
+        with self.assertRaisesRegex(ValueError, r'unit1_nfc0.*\[mcu missing\]'):
+            uart.MCUUARTTransport(config(self.printer, 'unit1_nfc0', uart_mcu='missing'))
 
     def test_channel_missing_out_of_range_and_blank_mcu_rejected(self):
         for values in ({'uart_channel': None}, {'uart_channel': -1},
