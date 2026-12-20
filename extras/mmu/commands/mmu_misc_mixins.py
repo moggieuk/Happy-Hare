@@ -84,6 +84,9 @@ class UnloadEjectMixin:
 
         toolhead_clear = in_bypass and mmu.sensor_manager.check_sensor(SENSOR_TOOLHEAD) is False
         if toolhead_clear and mmu.sensor_manager.check_sensor(SENSOR_EXTRUDER_ENTRY) is False:
+            mmu._spoolman_activate_spool(0)
+            if mmu.bypass_filament:
+                mmu.set_bypass_filament({})
             mmu.set_filament_pos_state(FILAMENT_POS_UNLOADED)
             mmu.log_always("Bypass is already unloaded")
 

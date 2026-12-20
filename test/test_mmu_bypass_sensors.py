@@ -370,6 +370,15 @@ class BypassSequenceTestCase(unittest.TestCase):
         self.assertEqual(self.moves, [])
         self.assertFalse(any('Please pull the filament out' in line for line in self.hh.console))
 
+    def test_unload_with_both_sensors_clear_forgets_the_bypass_spool(self):
+        self.mmu.set_bypass_filament({'spool_id': 7, 'material': 'PLA'})
+        self.mmu.set_filament_pos_state(10)
+        with mock.patch.object(self.mmu, '_spoolman_activate_spool') as activate:
+            self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.mmu.bypass_filament, {})
+        activate.assert_called_once_with(0)
+
     def test_unload_with_entry_covered_and_toolhead_clear_still_exits_the_gears(self):
         self.set_sensor('extruder', True)
         self.mmu.set_filament_pos_state(10)
