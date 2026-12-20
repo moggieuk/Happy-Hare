@@ -584,6 +584,12 @@ class Session:
 
         model._set_buffer_value = set_buffer_value
         model.bind(owned, self._set_sensor_state)
+
+        def gate_selected(gate, prev_gate):
+            if prev_gate == -2 and gate != -2:
+                model.take_out_bypass()
+                model.sync()
+        self.printer.register_event_handler('mmu:gate_selected', gate_selected)
         self.printer.harness_filament = model
         self._install_move_observer()
         if self._encoders():
