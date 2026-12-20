@@ -36,16 +36,17 @@ PAST_HALL = 2.          # mm past the hall sensor, above the blade: the nozzle m
 PAST_BLADE = 8.         # mm past the hall sensor, so past the blade (4mm below it) but short of the gears
 
 
-def plus4(retry):
-    return profiles.get('qidi_plus4').derive(
-        'qidi_plus4_retry_%d' % retry, syms={'PARAM_RETRY_TOOL_CHANGE_ON_ERROR': retry})
+def retry_profile(name, retry):
+    return profiles.get(name).derive(
+        '%s_retry_%d' % (name, retry), syms={'PARAM_RETRY_TOOL_CHANGE_ON_ERROR': retry})
 
 
 class HandoverCase(unittest.TestCase):
     RETRY = 1
+    PROFILE = 'qidi_plus4'
 
     def setUp(self):
-        self.hh = session(plus4(self.RETRY))
+        self.hh = session(retry_profile(self.PROFILE, self.RETRY))
         self.addCleanup(self.hh.close)
         self.hh.boot(calibrate=True)
         self.assertEqual(self.hh.errors, [], 'bootup was not clean')
@@ -74,7 +75,7 @@ class HandoverCase(unittest.TestCase):
         self.hh.settle(settle)
 
     def start_print(self):
-        """T0 loaded in a print, so the change to T1 cuts it and leaves a fragment, as on 18 Dec."""
+        """Load T0 and enter a print before exercising the change to T1."""
         self.gcode('MMU_CHANGE_TOOL TOOL=0')
         self.hh.printer.lookup_object('print_stats').set_state('printing')
         self.gcode('MMU_PRINT_START', settle=1.0)
@@ -186,6 +187,74 @@ class TestOutsideAPrint(HandoverCase):
         self.gcode('MMU_CHANGE_TOOL TOOL=1 STANDALONE=1')
         self.assertEqual(self.attempts, 2)
         self.assert_changed_to_t1()
+
+
+class TestNonCutterRetry(HandoverCase):
+    """Conventional tip forming must survive the retry's early-load exemption."""
+    PROFILE = 'boxturtle'
+
+    def setUp(self):
+        super().setUp()
+        self.assertFalse(self.mmu.has_toolhead_cutter)
+        self.start_print()
+        self.formed_on = []
+        form_tip = self.mmu.form_tip_standalone
+
+        def recording_form_tip(*args, **kwargs):
+            self.formed_on.append(self.mmu.gate_selected)
+            return form_tip(*args, **kwargs)
+
+        self.mmu.form_tip_standalone = recording_form_tip
+
+    def jam_before_gears(self):
+        self.fil.jam(1, ahead=self.fil._extruder_position(1) - 10.)
+
+    def assert_t0_parked(self):
+        park = self.fil.layout['mmu_shared_exit'] + self.mmu.mmu_unit().p.gate_parking_distance
+        self.assertAlmostEqual(self.fil.tip[0], park, places=1)
+
+    def test_early_snag_retries_without_forming_an_unloaded_tip(self):
+        self.clear_on_retry = True
+        self.jam_before_gears()
+        self.gcode('MMU_CHANGE_TOOL TOOL=1')
+        self.assertEqual(self.attempts, 2)
+        self.assertEqual(self.formed_on, [0])
+        self.assert_changed_to_t1()
+        self.assert_t0_parked()
+        self.assertGreater(self.fil.tip[1], self.fil._extruder_position(1))
+
+    def test_persistent_early_snag_pauses_without_forming_an_unloaded_tip(self):
+        self.jam_before_gears()
+        self.gcode('MMU_CHANGE_TOOL TOOL=1')
+        self.assertEqual(self.attempts, 2)
+        self.assertEqual(self.formed_on, [0])
+        self.assertTrue(self.mmu.is_mmu_paused())
+        self.assertNotEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
+        self.assertLess(self.fil.tip[1], self.fil._extruder_position(1))
+        self.assert_t0_parked()
+
+    def test_failure_after_loading_still_forms_tip_before_retry_unload(self):
+        from extras.mmu.mmu_utils import MmuError
+
+        load = self.mmu._select_and_load_tool
+
+        def fail_once_after_load(*args, **kwargs):
+            result = load(*args, **kwargs)
+            if self.attempts == 1:
+                # Keep the real load's physical and logical state. A late failure
+                # must not suppress tip forming when withdrawing from the nozzle.
+                self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
+                self.assertGreater(self.fil.tip[1], self.fil._extruder_position(1))
+                raise MmuError('Injected failure after loading the nozzle')
+            return result
+
+        self.mmu._select_and_load_tool = fail_once_after_load
+        self.gcode('MMU_CHANGE_TOOL TOOL=1')
+        self.assertEqual(self.attempts, 2)
+        self.assertEqual(self.formed_on, [0, 1])
+        self.assert_changed_to_t1()
+        self.assert_t0_parked()
+        self.assertGreater(self.fil.tip[1], self.fil._extruder_position(1))
 
 
 if __name__ == '__main__':
