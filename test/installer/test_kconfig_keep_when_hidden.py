@@ -270,6 +270,19 @@ class TestKeepWhenHiddenInTheTree(unittest.TestCase):
                  if line.startswith('toolhead_move_error_tolerance')]
         self.assertEqual([value.strip() for _, value in lines], ['90'])
 
+    def test_an_nfc_mcu_uart_port_survives_turning_its_reader_off(self):
+        kc, _ = self.save_and_reload('keep_uart_port', {
+            'MMU_HAS_NFC_READER': True, 'MMU_HAS_PER_GATE_NFC_READERS': True,
+            'PARAM_NFC_READER_UART_MCU': 'rfid2', 'PARAM_NFC_READER_UART_CHANNEL': 3,
+            'PARAM_NFC_READER_UART_MCU_1': 'rfid2', 'PARAM_NFC_READER_UART_CHANNEL_1': 3,
+            'MMU_HAS_COMMON_NFC_READER': False, 'PARAM_NFC_READER_GATE_1': False})
+        for name in ('MMU_HAS_COMMON_NFC_READER', 'CHOICE_NFC_READER_TYPE_PN532_MCU_UART',
+                     'PARAM_NFC_READER_GATE_1', 'CHOICE_NFC_READER_TYPE_PN532_MCU_UART_1'):
+            kc.syms[name].set_value(2)
+        for suffix in ('', '_1'):
+            self.assertEqual(kc.syms['PARAM_NFC_READER_UART_MCU' + suffix].str_value, 'rfid2')
+            self.assertEqual(kc.syms['PARAM_NFC_READER_UART_CHANNEL' + suffix].str_value, '3')
+
     def test_a_forced_value_still_reverts(self):
         # Hidden sync options are forced on when the filament is always gripped
         _, saved = self.save_and_reload('forced_sync', dict(

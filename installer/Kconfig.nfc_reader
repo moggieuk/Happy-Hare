@@ -215,6 +215,7 @@ if MMU_HAS_NFC_READER
         config PARAM_NFC_READER_UART_MCU
           string "UART bridge MCU name"
           default "rfid"
+          keep_when_hidden
           help
             Name from the externally defined [mcu NAME] section, e.g. rfid.
             Use mcu for the primary MCU. It must run the UART bridge firmware.
@@ -223,6 +224,7 @@ if MMU_HAS_NFC_READER
           int "UART bridge channel "
           default 0
           range 0 3
+          keep_when_hidden
           help
             Physical connectors 1..4 correspond to channels 0..3.
             Define each (MCU, channel) once. Shared gates reference the same reader.
@@ -475,6 +477,7 @@ if MMU_HAS_NFC_READER
                config PARAM_NFC_READER_UART_MCU_$(i)
                  string "$(pad,$(nfc_gate_pad),Gate $(i) UART MCU name)"
                  default "rfid"
+                 keep_when_hidden
                  help
                    Name from an externally defined [mcu NAME] with bridge firmware.
                    The same MCU may serve multiple gates using different channels.
@@ -484,6 +487,7 @@ if MMU_HAS_NFC_READER
                  default $(i) if $(i) < 4
                  default 0
                  range 0 3
+                 keep_when_hidden
                  help
                    Physical connectors 1..4 correspond to channels 0..3.
                    A HUB provides four ports. Add another HUB for further readers,
