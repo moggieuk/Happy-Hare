@@ -396,6 +396,9 @@ class HomingMove:
         mmu = self.printer.lookup_object('mmu', None)
         if mmu is None:
             return None
+        model = getattr(self.printer, 'harness_filament', None)
+        if model is not None:
+            return model.slot(mmu.gate_selected)
         gate = mmu.gate_selected
         return gate if gate is not None and gate >= 0 else None
 

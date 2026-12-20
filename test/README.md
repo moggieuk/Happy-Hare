@@ -1007,6 +1007,12 @@ is filament. `fil.exhaust(gate)` gives it a real end, which is what a runout phy
 *is*. Without that, every simulated runout looks like a clog to Happy Hare because the gate
 sensor never releases.
 
+**The bypass** has a filament of its own, which only the extruder and toolhead sensors see.
+Nothing at the MMU feeds it, so the model holds it up to the extruder gears, as a hand would,
+whenever a move feeds it: `MMU_LOAD` with the bypass selected works with no placement, and
+`/sensor extruder on` starts a bypass autoload. After an unload it stays at the extruder
+sensor ("pull the filament out") until `/sensor extruder off` or another gate's filament moves.
+
 The encoder is not a switch: it reports *motion*, so what matters is how much of a move
 happened while filament covered the wheel. That is `fil.travel_over()`, and the harness
 turns it into real pulses so Happy Hare's own counter callback does the accumulating.
