@@ -203,6 +203,18 @@ class BypassUnitTestCase(unittest.TestCase):
         self.assertEqual(first.selector.selector_stepper.commanded_pos, carriage)
         self.assertFalse(first.manages_gate(-2))
 
+    def test_resetting_the_owners_calibration_drops_the_bypass_selection(self):
+        hh = self.boot()
+        mmu = hh.mmu
+        mmu.mmu_machine.units[0].selector.bypass_offset = 60.
+        with mock.patch.object(mmu.mmu_machine.units[1].selector, 'has_bypass', return_value=True):
+            mmu.select_bypass()
+            self.assert_bypass_unit(hh, 0)
+            hh.run_gcode('MMU_CALIBRATE_SELECTOR UNIT=0 RESET=1')
+            hh.run_gcode('MMU_SELECT BYPASS=1')
+            self.assertEqual(hh.errors, [])
+            self.assert_bypass_unit(hh, 1)
+
     def test_integrated_bypass_homes_its_owners_selector(self):
         hh = self.boot(owner=0)
         mmu = hh.mmu

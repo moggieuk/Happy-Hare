@@ -495,6 +495,7 @@ class MmuCalibrateServoSelectorCommand(BaseCommand):
             mmu.log_info("\n".join(lines))
 
         if reset:
+            mmu.unselect_bypass_before_calibration()
             selector.servo_bypass_angle = selector.p.servo_bypass_angle
             selector.servo_release_angle = selector.p.servo_release_angle
             num_gates = mmu_unit.num_gates
@@ -553,6 +554,7 @@ class MmuCalibrateServoSelectorCommand(BaseCommand):
         elif bypass:
             msg = f"Servo angle for bypass position is {selector.servo_angle}{UI_DEGREE}"
             if save:
+                mmu.unselect_bypass_before_calibration()
                 selector.servo_bypass_angle = selector.servo_angle
                 var_manager.set(VARS_MMU_SELECTOR_BYPASS_ANGLE, selector.servo_bypass_angle, write=True, namespace=mmu_unit.name)
 

@@ -4157,6 +4157,17 @@ class MmuController(MmuFilamentMovement):
         self.log_info("Bypass enabled")
 
 
+    def unselect_bypass_before_calibration(self):
+        """
+        Calibrating or resetting a bypass position can change which unit owns the bypass, and
+        with it the extruder and sensors a selected bypass uses. Drop the selection first
+        """
+        owner_by_position = not any(unit.show_bypass for unit in self.mmu_machine.units)
+        if self.gate_selected == TOOL_GATE_BYPASS and owner_by_position:
+            self.log_info("Bypass unselected because calibration can change the unit it belongs to")
+            self._set_gate_selected(TOOL_GATE_UNKNOWN)
+
+
     def _set_tool_selected(self, tool):
         if tool != self.tool_selected:
             self.tool_selected = tool

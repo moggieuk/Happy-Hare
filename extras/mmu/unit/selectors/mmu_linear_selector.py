@@ -785,6 +785,7 @@ class MmuCalibrateSelectorCommand(BaseCommand):
         min_gate, max_gate = mmu_unit.gate_bounds()
 
         if reset:
+            mmu.unselect_bypass_before_calibration()
             selector.selector_offsets = [-1] * mmu_unit.num_gates
             selector.bypass_offset = -1
             selector.var_manager.set(VARS_MMU_SELECTOR_OFFSETS, selector.selector_offsets, namespace=mmu_unit.name)
@@ -810,6 +811,9 @@ class MmuCalibrateSelectorCommand(BaseCommand):
            gate_str = "bypass"
         else:
            gate_str = "gate %d" % gate
+
+        if gate is None or gate == TOOL_GATE_BYPASS:
+            mmu.unselect_bypass_before_calibration()
 
         mmu.log_always("Calibrating selector %s on %s for %s..." % (pos_str, mmu_unit.name, gate_str))
 
