@@ -108,7 +108,7 @@ class MmuSensorInsertCommand(BaseCommand):
                             try:
                                 mmu._load_extruder_only(PURGE_STANDALONE)
                             except MmuError:
-                                mmu.set_filament_pos_state(FILAMENT_POS_UNKNOWN)
+                                mmu._recover_failed_bypass_load()
                                 raise
                         return
 
