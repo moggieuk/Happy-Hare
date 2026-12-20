@@ -244,15 +244,17 @@ class BypassUnitTestCase(unittest.TestCase):
 
 
 class BypassCalibrationTestCase(unittest.TestCase):
-    def test_a_first_bypass_position_can_be_calibrated(self):
-        hh = session('ercf_vvd')
+    def test_a_first_bypass_position_can_be_calibrated_and_makes_the_unit_the_owner(self):
+        hh = session('ercf_vvd', config_edit=lambda fc: fc.set('mmu_unit unit0', 'show_bypass', '0'))
         self.addCleanup(hh.close)
         hh.boot(calibrate=True)
         selector = hh.mmu.mmu_machine.units[0].selector
         self.assertFalse(selector.has_bypass())
+        self.assertFalse(hh.mmu.mmu_machine.get_status(0)['unit_0']['has_bypass'])
         hh.run_gcode('MMU_CALIBRATE_SELECTOR UNIT=0 BYPASS=1')
         self.assertEqual(hh.errors, [])
         self.assertTrue(selector.has_bypass())
+        self.assertTrue(hh.mmu.mmu_machine.get_status(0)['unit_0']['has_bypass'])
 
 
 class BypassSequenceTestCase(unittest.TestCase):
@@ -489,8 +491,9 @@ class BypassSequenceTestCase(unittest.TestCase):
         self.assertEqual(heater.target_temp, 260)
 
     def test_a_cut_records_what_the_bypass_filament_leaves_in_the_nozzle(self):
-        self.set_sensor('toolhead', True)
-        self.mmu.set_filament_pos_state(10)
+        self.set_sensor('extruder', True)
+        with mock.patch.object(self.mmu, 'purge_standalone'):
+            self.hh.run_gcode('MMU_LOAD')
         self.mmu.set_bypass_filament({'material': 'ABS', 'color': 'ff0000', 'spool_id': -1})
         with mock.patch.object(self.mmu, '_do_form_tip', return_value=(10., 10., True)):
             self.hh.run_gcode('MMU_UNLOAD')
@@ -513,4 +516,33 @@ class BypassSequenceTestCase(unittest.TestCase):
         self.hh.run_gcode('__MMU_SENSOR_INSERT SENSOR=%s' % self.sm.get_sensor_obj('extruder').runout_helper.name)
         self.assertTrue(self.hh.errors)
         self.assertEqual(self.mmu.filament_pos, -1)
+
+    def test_a_cut_after_a_restart_keeps_the_record_of_an_unconfirmed_purge(self):
+        wrapper = self.mmu.mmu_unit().extruder_wrapper
+        wrapper.set_filament_material('ABS')
+        self.assertFalse(wrapper.load_purged) # As at startup: whether the last purge completed isn't known
+        self.set_sensor('toolhead', True)
+        self.mmu.set_filament_pos_state(10)
+        self.mmu.set_bypass_filament({'material': 'PLA', 'color': 'ff0000', 'spool_id': -1})
+        with mock.patch.object(self.mmu, '_do_form_tip', return_value=(10., 10., True)):
+            self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(wrapper.filament_remaining_material, 'ABS')
+
+    def test_unloading_a_gate_leaves_the_residual_record_alone(self):
+        wrapper = self.mmu.mmu_unit().extruder_wrapper
+        wrapper.set_filament_material('ABS')
+        wrapper.load_purged = True
+        self.mmu.select_gate(0)
+        self.mmu.gate_material[0] = 'PLA'
+        self.mmu._record_residual_filament()
+        self.assertEqual(wrapper.filament_remaining_material, 'ABS')
+
+    def test_selector_calibration_is_refused_while_the_bypass_is_loaded(self):
+        selector = self.mmu.mmu_machine.units[0].selector
+        self.mmu.set_filament_pos_state(10)
+        self.hh.run_gcode('MMU_CALIBRATE_SELECTOR UNIT=0 BYPASS=1')
+        self.assertTrue(any('currently using bypass' in e for e in self.hh.errors))
+        self.assertFalse(selector.has_bypass())
+        self.assertEqual(self.mmu.gate_selected, -2)
 

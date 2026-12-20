@@ -3975,12 +3975,13 @@ class MmuController(MmuFilamentMovement):
 
     def _record_residual_filament(self):
         """
-        Record what the selected filament leaves in the nozzle, where known, so the next load can purge for it.
-        Not after a load whose purge didn't complete: what was there before is then still in the nozzle
+        Record what the bypass filament leaves in the nozzle, where known, so the next load can purge for it.
+        A gate's is recorded when it loads. Not unless the last load's purge is known to have completed:
+        what was there before may still be in the nozzle
         """
         filament = self.active_filament
         wrapper = self.mmu_unit().extruder_wrapper
-        if not wrapper.load_purged:
+        if self.gate_selected != TOOL_GATE_BYPASS or not wrapper.load_purged:
             return
         if filament.get('material'):
             wrapper.set_filament_material(filament['material'])

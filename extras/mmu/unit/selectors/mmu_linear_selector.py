@@ -769,6 +769,7 @@ class MmuCalibrateSelectorCommand(BaseCommand):
         if not isinstance(selector, LinearSelector):
             self.mmu.log_error("Operation not possible on this selector type (LinearSelector only)")
             return
+        if self.check_if_bypass(): return # Calibration can change the bypass owner and reselects a gate
 
         reset = bool(gcmd.get_int('RESET', 0, minval=0, maxval=1))
         save = bool(gcmd.get_int('SAVE', 1, minval=0, maxval=1))

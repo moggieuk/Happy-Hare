@@ -464,6 +464,7 @@ class MmuCalibrateServoSelectorCommand(BaseCommand):
         release = bool(gcmd.get_int('RELEASE', 0.,  minval=0, maxval=1))
         reset = bool(gcmd.get_int('RESET', 0.,  minval=0, maxval=1))
         reset_release = bool(gcmd.get_int('RESET_RELEASE', 0.,  minval=0, maxval=1))
+        if (bypass or reset) and self.check_if_bypass(): return # Would change the bypass owner
 
         def show():
             lines = []

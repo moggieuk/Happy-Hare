@@ -91,10 +91,9 @@ class MmuSensorInsertCommand(BaseCommand):
                         mmu._check_pending_filament(gate)  # Have spool_id ready?
 
                 elif sensor == SENSOR_EXTRUDER_ENTRY:
-                    _, event_sensor, _ = mmu.sensor_manager.resolve_sensor(raw_sensor)
                     if mmu.gate_selected != TOOL_GATE_BYPASS:
                         msg = "bypass not selected"
-                    elif event_sensor is not mmu.sensor_manager.get_sensor_obj(SENSOR_EXTRUDER_ENTRY):
+                    elif mmu.sensor_manager.resolve_sensor(raw_sensor)[1] is not mmu.sensor_manager.get_sensor_obj(SENSOR_EXTRUDER_ENTRY):
                         msg = "the sensor is not on the bypass toolhead"
                     elif mmu.is_printing():
                         msg = "actively printing"  # Should not get here!

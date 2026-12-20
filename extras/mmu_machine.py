@@ -126,8 +126,7 @@ class MmuMachine:
 
             self.num_gates += unit.num_gates
 
-        for i, unit in enumerate(self.units):
-            self.machine_status["unit_%d" % i] = unit.get_status(0)
+        self._refresh_unit_status()
 
         self.machine_status['num_units'] = self.num_units
         self.machine_status['num_gates'] = self.num_gates
@@ -191,7 +190,18 @@ class MmuMachine:
         return self.unit_by_name.get(name, None)
 
 
+    def _refresh_unit_status(self):
+        # Replace, never mutate in place, or moonraker won't see the change
+        self._status_bypass_owner = self.unit_with_bypass
+        self.machine_status = dict(self.machine_status)
+        for i, unit in enumerate(self.units):
+            self.machine_status["unit_%d" % i] = unit.get_status(0)
+
+
     def get_status(self, eventtime):
+        # The only part of a unit's status that changes: the bypass owner, when a position is calibrated
+        if self.unit_with_bypass is not self._status_bypass_owner:
+            self._refresh_unit_status()
         return self.machine_status
 
 
