@@ -1288,10 +1288,13 @@ class Session:
                 remaining = 2
             else:
                 remaining = weights.randint(100, 1000)
-            self.run_gcode('MMU_GATE_MAP GATE=%d INITIAL_WEIGHT=%d WEIGHT=%d QUIET=1' % (gate, initial, remaining))
+            # Set as the attributes above are: with Spoolman 'pull', MMU_GATE_MAP refuses a weight
+            self.mmu.gate_maps.gate_initial_weight[gate] = initial
+            self.mmu.gate_maps.gate_remaining_weight[gate] = remaining
             self.mmu.p.default_gate_initial_weight[gate] = initial
             self.mmu.p.default_gate_remaining_weight[gate] = remaining
             applied[gate] = attrs
+        self.mmu.gate_maps.persist_gate_map()
         return applied
 
     def td1_lens(self, serial):

@@ -124,6 +124,13 @@ class TestEveryBootableProfile(unittest.TestCase):
             hh = self._boot(name)
             self.assertTrue(hh.profile.description.endswith(' · Spoolman %s' % hh.mmu.p.spoolman_support), name)
 
+    def test_priming_a_machine_that_pulls_from_spoolman_sets_the_weights_without_an_error(self):
+        hh = self._boot('tradrack')
+        hh.prime_gate_map(seed=7)
+        self.assertEqual(hh.errors, [])
+        self.assertEqual(hh.mmu.gate_initial_weight[0], 1000)
+        self.assertEqual(hh.mmu.gate_remaining_weight[1], 0)
+
     def test_boxturtle(self):
         hh = self._check('boxturtle')
         unit = hh.mmu.mmu_unit(0)
