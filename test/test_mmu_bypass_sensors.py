@@ -6,6 +6,7 @@
 
 import logging
 import unittest
+from unittest import mock
 
 from test.hh import session
 
@@ -158,11 +159,14 @@ class BypassUnitTestCase(unittest.TestCase):
         first = mmu.mmu_machine.units[0]
         first.selector.is_homed = False
         first.calibrator.calibration_status &= ~CALIBRATED_SELECTOR
-        hh.run_gcode('MMU_SELECT_BYPASS')
-        self.assertEqual(hh.errors, [])
-        self.assertEqual(mmu.gate_selected, -2)
-        self.assertFalse(first.selector.is_homed)
-        self.assertFalse(mmu._unit_owns_selection(first, -2))
+        for command in ('MMU_SELECT_BYPASS', 'MMU_SELECT BYPASS=1'):
+            with self.subTest(command=command):
+                mmu.select_gate(9)
+                hh.run_gcode(command)
+                self.assertEqual(hh.errors, [])
+                self.assertEqual(mmu.gate_selected, -2)
+                self.assertFalse(first.selector.is_homed)
+                self.assertFalse(mmu._unit_owns_selection(first, -2))
 
     def test_integrated_bypass_homes_its_owners_selector(self):
         hh = self.boot(owner=0)
@@ -358,13 +362,22 @@ class BypassSequenceTestCase(unittest.TestCase):
         self.assertEqual(self.mmu.filament_pos, 0)
         self.assert_extruder_only()
 
-    @unittest.expectedFailure
-    def test_unload_with_clear_toolhead_finishes_as_unloaded(self):
-        # Existing sequence bug exposed by bypass sensors: tip forming changes the
-        # forced IN_EXTRUDER state to IN_BOWDEN, then extruder-only unload rejects it.
-        # No gear may move and no tip should form when the toolhead is already empty.
+    def test_unload_with_both_sensors_clear_finishes_as_unloaded_without_motion(self):
         self.mmu.set_filament_pos_state(10)
         self.hh.run_gcode('MMU_UNLOAD')
         self.assertEqual(self.hh.errors, [])
         self.assertEqual(self.mmu.filament_pos, 0)
         self.assertEqual(self.moves, [])
+        self.assertFalse(any('Please pull the filament out' in line for line in self.hh.console))
+
+    def test_unload_with_entry_covered_and_toolhead_clear_still_exits_the_gears(self):
+        self.set_sensor('extruder', True)
+        self.mmu.set_filament_pos_state(10)
+        with mock.patch.object(self.mmu, '_do_form_tip') as tip:
+            self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.hh.errors, [])
+        tip.assert_not_called()
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.assertEqual([m[0] for m in self.moves], ['Unloading extruder'])
+        self.assert_extruder_only()
+        self.assertTrue(any('Please pull the filament out' in line for line in self.hh.console))

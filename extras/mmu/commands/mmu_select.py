@@ -57,11 +57,15 @@ class MmuSelectCommand(BaseCommand):
         if self.check_if_disabled(): return
         if self.check_if_loaded(): return
         gate = gcmd.get_int('GATE', -1, minval=0, maxval=mmu.num_gates - 1)
-        if self.check_if_not_calibrated(CALIBRATED_SELECTOR, check_gates=[gate] if gate >= 0 else None): return
+        bypass = gcmd.get_int('BYPASS', -1, minval=0, maxval=1)
+        if bypass != -1:
+            # Only an integrated bypass is a selector position
+            owner = mmu.mmu_machine.unit_with_bypass
+            if owner is not None and self.check_if_not_calibrated(CALIBRATED_SELECTOR, mmu_unit=owner): return
+        elif self.check_if_not_calibrated(CALIBRATED_SELECTOR, check_gates=[gate] if gate >= 0 else None): return
         mmu.fix_started_state()
 
         quiet = gcmd.get_int('QUIET', 0, minval=0, maxval=1)
-        bypass = gcmd.get_int('BYPASS', -1, minval=0, maxval=1)
         tool = gcmd.get_int('TOOL', -1, minval=0, maxval=mmu.num_gates - 1)
         if tool == -1 and gate == -1 and bypass == -1:
             raise gcmd.error("Error on 'MMU_SELECT': missing TOOL, GATE or BYPASS")
