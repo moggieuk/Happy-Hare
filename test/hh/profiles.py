@@ -415,6 +415,24 @@ NFC_PN532_UART_PER_GATE = BOXTURTLE.derive(
               '/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0'},
     description='BoxTurtle 1.0 (4 gates) · NFC per-gate PN532/UART (gate 0) + RC522 · buffer · form tip')
 
+NFC_PN532_MCU_UART = BOXTURTLE.derive(
+    'nfc_pn532_mcu_uart',
+    syms={'MMU_HAS_NFC_READER': True, 'MMU_HAS_COMMON_NFC_READER': True,
+          'CHOICE_NFC_READER_TYPE_PN532_MCU_UART': True,
+          'PARAM_NFC_READER_UART_MCU': 'rfid',
+          'PARAM_NFC_READER_UART_CHANNEL': 0},
+    description='BoxTurtle + common PN532 on an externally defined UART bridge MCU')
+
+# Keep the bridge MCU outside the generated config, just as a user would. These
+# profiles cover real template generation; transport/driver boot is tested with
+# a reactive MCU in test_mmu_nfc_mcu_uart.py, not a nonexistent bridge firmware.
+NFC_PN532_MCU_UART_PER_GATE = BOXTURTLE.derive(
+    'nfc_pn532_mcu_uart_per_gate',
+    syms=dict({'MMU_HAS_NFC_READER': True, 'MMU_HAS_PER_GATE_NFC_READERS': True},
+              **{'CHOICE_NFC_READER_TYPE_PN532_MCU_UART_%d' % i: True
+                 for i in range(4)}),
+    description='BoxTurtle + four PN532 readers on the four channels of one UART HUB')
+
 # PN532 over SPI: a chip whose DEFAULT transport is i2c, on the SPI branch of the
 # template. RC522/PN5180 get away without an `interface:` key because spi is their
 # default; a pn532 does not, and without it klippy quietly builds an I2C reader and
@@ -1278,7 +1296,8 @@ CONSOLE_PROFILES = (ERCF_VVD, ERCF_QUATTROBOX, BOXTURTLE2_ERCF, ERCF_MMU_CUTTER,
 PROFILES = {p.name: p for p in CONSOLE_PROFILES +
             (BOXTURTLE_TEST, ERCF_VVD_BUFFERS, ERCF_VVD_DUAL_EXTRUDER, ENCODER_SHARED, ENCODER_ANALOG,
              TD1_UNCONFIGURED,
-             TRADRACK_MAX_GATES, BOXTURTLE_MAX_GATES)}
+             TRADRACK_MAX_GATES, BOXTURTLE_MAX_GATES,
+             NFC_PN532_MCU_UART, NFC_PN532_MCU_UART_PER_GATE)}
 
 
 def get(name):

@@ -550,6 +550,91 @@ class _Reinstalled(_Install):
             f.write(installed.write())
 
 
+class _NfcUARTInstall(_Install):
+    SECTION = 'mmu_nfc_reader unit0_nfc'
+
+    def switch_source(self, **options):
+        installed = ConfigBuilder(self.path('mmu_hardware_unit0.cfg'))
+        for option in ('serial', 'baud', 'uart_mcu', 'uart_channel'):
+            if installed.has_option(self.SECTION, option):
+                installed.remove_option(self.SECTION, option)
+        for option, value in options.items():
+            installed.set(self.SECTION, option, str(value))
+        with open(self.path('mmu_hardware_unit0.cfg'), 'w') as stream:
+            stream.write(installed.write())
+
+    def assert_roundtrip(self, **options):
+        analysis = self.analyse()
+        analysis.apply(analysis.candidates)
+        hardware = self.build_file('config/base/mmu_hardware.cfg',
+                                   'mmu_hardware_unit0.cfg', mode='refresh')
+        for option in ('serial', 'baud', 'uart_mcu', 'uart_channel'):
+            if option in options:
+                self.assertEqual(hardware.get(self.SECTION, option).strip(),
+                                 str(options[option]))
+            else:
+                self.assertFalse(hardware.has_option(self.SECTION, option), option)
+        self.assertEqual(self.analyse().candidates, [])
+
+
+class TestHostUARTImport(_NfcUARTInstall):
+    PROFILE = 'nfc_pn532_uart'
+
+    def test_hand_edit_to_mcu_uart_imports_source_and_both_values(self):
+        self.switch_source(uart_mcu='rfid2', uart_channel=3)
+        self.assert_roundtrip(uart_mcu='rfid2', uart_channel=3)
+        self.assertIn('CONFIG_CHOICE_NFC_READER_TYPE_PN532_MCU_UART=y', self.saved())
+
+    def test_invalid_new_channel_does_not_switch_source_or_import_a_partial_group(self):
+        self.switch_source(uart_mcu='rfid2', uart_channel=4)
+        analysis = self.analyse()
+        self.assertNotIn('PARAM_NFC_READER_UART_MCU', self.by_symbol(analysis))
+        self.assertNotIn('PARAM_NFC_READER_UART_CHANNEL', self.by_symbol(analysis))
+
+    def test_conflicting_host_and_mcu_options_do_not_switch_source(self):
+        self.switch_source(serial='/dev/serial/by-id/conflict', baud=115200,
+                           uart_mcu='rfid2', uart_channel=2)
+        analysis = self.analyse()
+        self.assertNotIn('PARAM_NFC_READER_UART_MCU', self.by_symbol(analysis))
+        self.assertNotIn('PARAM_NFC_READER_UART_CHANNEL', self.by_symbol(analysis))
+
+
+class TestMCUUARTImport(_NfcUARTInstall):
+    PROFILE = 'nfc_pn532_mcu_uart'
+
+    def test_mcu_and_channel_edits_are_imported(self):
+        self.edit('mmu_hardware_unit0.cfg', 'uart_mcu', 'other_hub', self.SECTION)
+        self.edit('mmu_hardware_unit0.cfg', 'uart_channel', '2', self.SECTION)
+        self.assert_roundtrip(uart_mcu='other_hub', uart_channel=2)
+
+    def test_hand_edit_to_host_uart_drops_mcu_options(self):
+        self.switch_source(serial='/dev/serial/by-id/pn532-test', baud=115200)
+        self.assert_roundtrip(serial='/dev/serial/by-id/pn532-test', baud=115200)
+        self.assertIn('CONFIG_CHOICE_NFC_READER_TYPE_PN532_UART=y', self.saved())
+
+    def test_invalid_channel_is_reported_instead_of_imported(self):
+        self.edit('mmu_hardware_unit0.cfg', 'uart_channel', '4', self.SECTION)
+        analysis = self.analyse()
+        self.assertNotIn('PARAM_NFC_READER_UART_CHANNEL', self.by_symbol(analysis))
+        self.assertIn('outside the range', self.reasons(analysis)[
+            (self.SECTION, 'uart_channel')])
+
+
+class TestPerGateMCUUARTImport(_NfcUARTInstall):
+    PROFILE = 'nfc_pn532_mcu_uart_per_gate'
+    SECTION = 'mmu_nfc_reader unit0_nfc1'
+
+    def test_one_gate_can_change_hub_channel_without_affecting_other_gates(self):
+        self.switch_source(uart_mcu='rfid2', uart_channel=0)
+        self.assert_roundtrip(uart_mcu='rfid2', uart_channel=0)
+        hardware = self.build_file('config/base/mmu_hardware.cfg', 'mmu_hardware_unit0.cfg')
+        self.assertEqual(hardware.get('mmu_nfc_reader unit0_nfc0', 'uart_mcu').strip(), 'rfid')
+
+    def test_one_gate_can_switch_back_to_host_uart(self):
+        self.switch_source(serial='/dev/serial/by-id/gate1', baud=115200)
+        self.assert_roundtrip(serial='/dev/serial/by-id/gate1', baud=115200)
+
+
 class TestMcuConnection(_Reinstalled):
     """A single MCU over CANbus on a non-default interface"""
 
