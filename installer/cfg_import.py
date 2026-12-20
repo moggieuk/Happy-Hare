@@ -541,10 +541,10 @@ class Analysis(object):
         for name in sorted(names):
             sym = self.kconf.syms.get(name)
             keys = where.get(name, [])
-            values = {(self.theirs.get(key) or '').strip() for key in keys}
-            if sym is None or len(values) != 1:
+            cfg_values = {(self.theirs.get(key) or '').strip() for key in keys}
+            if sym is None or len(cfg_values) != 1:
                 continue
-            value = kconfig_value(sym, values.pop(), symbols[keys[0]][1])
+            value = kconfig_value(sym, cfg_values.pop(), symbols[keys[0]][1])
             if why_not_settable(sym, value) is None:
                 entries.append((sym, value))
                 may_match.update(keys)

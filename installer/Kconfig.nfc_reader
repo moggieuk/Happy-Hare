@@ -213,7 +213,7 @@ if MMU_HAS_NFC_READER
 
       if CHOICE_NFC_READER_TYPE_PN532_MCU_UART
         config PARAM_NFC_READER_UART_MCU
-          string "UART bridge MCU name"
+          string "Bridge MCU name   "
           default "rfid"
           keep_when_hidden
           help
@@ -221,7 +221,7 @@ if MMU_HAS_NFC_READER
             Use mcu for the primary MCU. It must run the UART bridge firmware.
 
         config PARAM_NFC_READER_UART_CHANNEL
-          int "UART bridge channel "
+          int "Bridge channel    "
           default 0
           range 0 3
           keep_when_hidden
