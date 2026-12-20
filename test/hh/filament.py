@@ -187,10 +187,14 @@ class FilamentPath:
     def _feed_bypass(self, gate, delta):
         """Nothing at the MMU feeds the bypass: a hand holds its filament up to the gears for a feed."""
         if gate != self.bypass:
-            if self.tip[self.bypass] <= self._extruder_position(self.bypass):
-                self.tip[self.bypass] = TIP_ABSENT      # Taken out before another gate is used
+            self.take_out_bypass()
         elif delta > 0 and self.tip[gate] < self._extruder_position(gate):
             self.tip[gate] = self._extruder_position(gate)
+
+    def take_out_bypass(self):
+        """A hand takes the unloaded bypass filament out before another gate is used."""
+        if self.tip[self.bypass] <= self._extruder_position(self.bypass):
+            self.tip[self.bypass] = TIP_ABSENT
 
     def configure_buffers(self, units, selected_gate=None, drive_mode=None, gripped=None):
         """Import the physical buffer travel configured for each MMU unit."""

@@ -49,6 +49,18 @@ class BypassLoadTestCase(unittest.TestCase):
         self.assertEqual(hh.errors, [])
         self.assertEqual(hh.mmu.filament_pos, 0)
 
+    def test_an_unloaded_bypass_filament_is_out_of_the_extruder_sensor_once_a_gate_is_selected(self):
+        hh = session('ercf_vvd')
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True)
+        hh.heat_extruder()
+        hh.run_gcode('MMU_SELECT BYPASS=1')
+        hh.run_gcode('MMU_LOAD')
+        hh.run_gcode('MMU_UNLOAD')
+        hh.run_gcode('MMU_SELECT GATE=7')
+        self.assertEqual(hh.errors, [])
+        self.assertFalse(hh.mmu.sensor_manager.get_status()['extruder'])
+
 
 class BypassRecoveryTestCase(unittest.TestCase):
     def boot(self, profile='qidi_plus4'):
