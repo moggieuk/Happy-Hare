@@ -16,6 +16,7 @@
 #   PARAM_BOWDEN_APPLY_CORRECTION
 #   PARAM_BOWDEN_ALLOWABLE_ENCODER_DELTA
 #   PARAM_BOWDEN_MOVE_ERROR_TOLERANCE
+#   PARAM_BOWDEN_MOVE_CHUNK
 #   PARAM_TOOLHEAD_MOVE_ERROR_TOLERANCE
 #   PARAM_TOOLHEAD_POST_LOAD_TIGHTEN
 #   PARAM_REGISTER_AS_SENSOR (if !MMU_SHARED_ENCODER)
@@ -509,6 +510,20 @@ if MMU_HAS_ENCODER
         ADVANCED: How much of the fast bowden load move the encoder may miss
         before the load fails, as a % of the move ("filament stuck in the gate").
         Lower is stricter; 100 effectively turns the check off.
+
+    config PARAM_BOWDEN_MOVE_CHUNK
+      int
+      prompt "$(pad,32,Bowden move chunk)" if PARAM_ENCODER_MOVE_VALIDATION
+      range 0 0 50 2000
+      default 0
+      keep_when_hidden
+      help
+        0 = off. Otherwise the fast bowden move goes in equal chunks of at
+        least this length (mm, 50 or more) and the encoder is checked after
+        each. A chunk short by "Bowden move error tolerance" stops the load
+        or unload with an error, so a snagged filament is not ground for the
+        whole bowden. Each chunk stops briefly, so shorter chunks are slower;
+        longer chunks grind more filament before the error.
 
     config PARAM_TOOLHEAD_MOVE_ERROR_TOLERANCE
       int

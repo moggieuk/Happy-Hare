@@ -396,6 +396,7 @@ class TestEncoderValidationOptions(unittest.TestCase):
         'bowden_move_error_tolerance':       ('PARAM_BOWDEN_MOVE_ERROR_TOLERANCE', 60, 70),
         'toolhead_move_error_tolerance':     ('PARAM_TOOLHEAD_MOVE_ERROR_TOLERANCE', 80, 90),
         'toolhead_post_load_tighten':        ('PARAM_TOOLHEAD_POST_LOAD_TIGHTEN', 60, 25),
+        'bowden_move_chunk':                 ('PARAM_BOWDEN_MOVE_CHUNK', 0, 150),
     }
 
     @staticmethod
@@ -428,6 +429,7 @@ class TestEncoderValidationOptions(unittest.TestCase):
             'PARAM_ENCODER_MOVE_VALIDATION': ['PARAM_BOWDEN_ALLOWABLE_ENCODER_DELTA',
                                               'PARAM_BOWDEN_APPLY_CORRECTION',
                                               'PARAM_BOWDEN_MOVE_ERROR_TOLERANCE',
+                                              'PARAM_BOWDEN_MOVE_CHUNK',
                                               'PARAM_TOOLHEAD_MOVE_ERROR_TOLERANCE',
                                               'PARAM_TOOLHEAD_POST_LOAD_TIGHTEN'],
         }

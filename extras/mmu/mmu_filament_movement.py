@@ -1459,12 +1459,7 @@ class MmuFilamentMovement:
                     self.log_warning("Warning: gate %d not calibrated! Using default rotation distance" % self.gate_selected)
 
                 # "Fast" load
-                _, _, _, delta = self.move_filament(
-                    "Fast loading move through bowden",
-                    length,
-                    track=True,
-                    encoder_dwell=bool(u.p.autotune_encoder),
-                )
+                delta = self._fast_bowden_move("Fast loading move through bowden", length)
                 delta -= self.get_encoder_dead_space()
                 ratio = (length - delta) / length
 
@@ -1548,6 +1543,49 @@ class MmuFilamentMovement:
 # UNLOAD BOWDEN LOGIC
 # -----------------------------------------------------------------------------------------------------------
 
+    def _fast_bowden_move(self, trace_str, dist):
+        """
+        The fast bowden move. With bowden_move_chunk set it goes in equal encoder-checked chunks,
+        so a snagged filament stops the move instead of being ground for the rest of the bowden.
+
+        Returns the difference between commanded and encoder-measured travel for the whole move.
+        """
+        u = self.mmu_unit()
+        dwell = bool(u.p.autotune_encoder)
+
+        chunks = 1
+        if self.can_use_encoder() and not self.calibrating and u.p.bowden_move_chunk > 0:
+            chunk = u.p.bowden_move_chunk
+            if self.has_espooler():
+                chunk = max(chunk, u.p.espooler_min_distance)
+            chunks = max(1, int(abs(dist) // chunk))
+
+        if chunks == 1:
+            _, _, _, delta = self.move_filament(trace_str, dist, track=True, encoder_dwell=dwell)
+            return delta
+
+        step = dist / chunks
+        limit = abs(step) * (u.p.bowden_move_error_tolerance / 100.0)
+        # The chunks at the gate end may start or finish where the encoder can't see the filament
+        unseen = max(1, math.ceil(self.get_encoder_dead_space() / abs(step)))
+        checked = range(unseen, chunks) if dist > 0 else range(chunks - unseen)
+        # Each chunk moves as the whole move would, however short it is
+        speed, accel = self._resolve_filament_move_speed(dist, "gear", 0, None, None, speed_override=False)
+        encoder_start = self.get_encoder_distance(dwell=dwell)
+        for i in range(chunks):
+            _, _, measured, delta = self.move_filament(
+                "%s (%d/%d)" % (trace_str, i + 1, chunks), step, speed=speed, accel=accel, track=True)
+            if i in checked and delta >= limit:
+                self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
+                raise MmuError(
+                    f"Failed to {'load' if dist > 0 else 'unload'} bowden on {self.gate_name()}. "
+                    "Filament appears to be stuck in the bowden. "
+                    f"Gear moved {abs(step):.1f}mm, encoder measured {measured:.1f}mm.",
+                    hint=f"Check the filament path for {self.gate_name()} is clear and the filament isn't snagged, " + HINT_RELOAD
+                )
+        return abs(dist) - (self.get_encoder_distance(dwell=dwell) - encoder_start)
+
+
     def _unload_bowden(self, length=None, start_pos=0.):
         """
         Perform the fast bowden unload portion from the extruder side back toward the MMU.
@@ -1628,12 +1666,7 @@ class MmuFilamentMovement:
                     self.log_debug("Sensor state: %s" % sensor_msg)
 
                 # "Fast" unload
-                _, _, _, delta = self.move_filament(
-                    "Fast unloading move through bowden",
-                    -length,
-                    track=True,
-                    encoder_dwell=bool(u.p.autotune_encoder),
-                )
+                delta = self._fast_bowden_move("Fast unloading move through bowden", -length)
                 delta -= self.get_encoder_dead_space()
                 ratio = (length - delta) / length
 
