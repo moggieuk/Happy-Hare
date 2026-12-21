@@ -30,6 +30,7 @@ Web app:   replay -> animated steps (live)   |   load a saved JSONL (offline)
 - It reads once more 0.25 s after the last event (never in the middle of a move). This catches values that settle late, such as the selector grip.
 - It reads after every `SET_GCODE_VARIABLE`, so a macro variable it holds is recorded where it changes.
 - It reads when the outermost MMU command ends, so a command that changes state without an event (a saved calibration, a sensor switched off, the MMU enabled) is recorded as it finishes. This read also compares the tunable parameters, which no other read does.
+- A move already under way when the capture starts has no start record, so its outcome is not recorded either: only the state it leaves.
 - It keeps only records its consumers have not acknowledged. A 256-record cap bounds a consumer that stops acknowledging.
 
 **Delivery.**
