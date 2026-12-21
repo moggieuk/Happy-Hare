@@ -44,9 +44,17 @@ menu "Toolhead sensors/settings"
     Read about the 'MMU_CALIBRATE_TOOLHEAD' command in the Toolhead Calibration doc:
     https://moggieuk.github.io/Happy-Hare-Doc/Calibration-Toolhead/
 
+  config PARAM_TOOLHEAD_DISPLAY_NAME
+    prompt "Toolhead display name"
+    help
+      The name UI's show for your toolhead. It follows the selected
+      toolhead until you type your own, and may be left empty.
+
 # -------------------------------------
 # Toolhead features
 # -------------------------------------
+
+  comment "_"
 
   config MMU_HAS_TOOLHEAD_CUTTER
     prompt "Has toolhead cutter?"

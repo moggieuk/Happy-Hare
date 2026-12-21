@@ -150,3 +150,14 @@ class TestInPrintToggleForcedOffForNone(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestToolheadDisplayName(unittest.TestCase):
+
+    def test_first_item_of_the_toolhead_menu(self):
+        kc = _kconfig('toolhead_menu_name', cfg._SINGLE_UNIT_ENV, {})
+        name = _active_node(kc.syms['PARAM_TOOLHEAD_DISPLAY_NAME'], 'Kconfig.toolhead')
+        self.assertEqual(name.parent.prompt[0], 'Toolhead sensors/settings')
+        self.assertIs(name.parent.list, name)
+        self.assertEqual(len([node for node in kc.syms['PARAM_TOOLHEAD_DISPLAY_NAME'].nodes
+                              if node.prompt]), 2) # Each file is sourced twice
