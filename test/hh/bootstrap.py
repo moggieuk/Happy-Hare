@@ -1366,7 +1366,9 @@ class Session:
         """
         uid_for = uid_for or (lambda gate: 'BADCAFE%03X' % gate)
         spools = []
+        maps = self.mmu.gate_maps
         for gate, attrs in sorted((self.primed or {}).items()):
+            initial = maps.gate_initial_weight[gate]
             spools.append({
                 'uid': uid_for(gate),
                 'gate': gate,
@@ -1375,6 +1377,8 @@ class Session:
                 'vendor': attrs['vendor'],
                 'color_hex': attrs['color'],
                 'extruder_temp': attrs['temperature'],
+                'remaining_weight': maps.gate_remaining_weight[gate] if initial > 0 else None,
+                'initial_weight': initial if initial > 0 else None,
             })
         return spools
 

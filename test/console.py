@@ -1184,6 +1184,14 @@ class Console:
                 self.hh.run_gcode('%s GATE=%d SPOOLID=%d QUIET=1' % (command, spool['gate'], sid))
                 self._settle_moonraker()
         self._settle_moonraker()
+        # With no Spoolman to give the weights, a new spool id leaves them unknown: the primed ones stand
+        mmu = self.hh.mmu
+        if mmu.p.spoolman_support == SPOOLMAN_OFF:
+            for spool in self._library_gates:
+                gate = spool['gate']
+                mmu.gate_maps.gate_initial_weight[gate] = mmu.p.default_gate_initial_weight[gate]
+                mmu.gate_maps.gate_remaining_weight[gate] = mmu.p.default_gate_remaining_weight[gate]
+            mmu.gate_maps.persist_gate_map()
 
     def _settle_moonraker(self):
         """

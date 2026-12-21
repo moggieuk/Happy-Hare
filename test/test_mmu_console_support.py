@@ -91,6 +91,12 @@ class TestConsoleHosting(unittest.TestCase):
             'request_method': 'GET', 'path': '/v1/spool/999999', 'use_v2_response': True})
         self.assertEqual((missing['response'], missing['error']['status_code']), (None, 404))
 
+    def test_spools_from_the_library_keep_the_primed_weights(self):
+        mmu = self.console.hh.mmu
+        held = [gate for gate, spool in enumerate(mmu.gate_spool_id) if spool > 0]
+        self.assertTrue(held)
+        self.assertTrue(any(mmu.gate_remaining_weight[gate] < mmu.gate_initial_weight[gate] for gate in held))
+
     def test_the_gates_hold_spools_from_the_spoolman_library(self):
         mmu, db = self.console.hh.mmu, self.console.hh.moonraker.db
         held = {gate: sid for gate, sid in enumerate(mmu.gate_spool_id) if sid > 0}
