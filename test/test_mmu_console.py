@@ -2752,7 +2752,7 @@ class TestTheDefaultProfile(unittest.TestCase):
     def test_output_is_stamped_when_happy_hare_said_it(self):
         """
         _drain() runs AFTER a command returns, so stamping there gave every line of an
-        operation the same reading - the clock as it stood at the END. Under /pace a load
+        operation the same reading - the clock as it stood at the END. Under /realtime a load
         reported eight identical stamps while the clock had moved 11 seconds, which hid the
         very progression /timestamp exists to show.
         """
@@ -3653,9 +3653,13 @@ class TestWebProfileRestart(unittest.TestCase):
             console.boot()
             console.bridge = WebUiBridge(console.hh, console._run_for_bridge, port=0)
             self.assertEqual(console.hh.pacing, 1.)   # Real time unless asked otherwise
-            console._meta_pace(['0.5'])
+            with contextlib.redirect_stdout(io.StringIO()):
+                console.meta('/realtime 0.5')
             console._restart_for_web('boxturtle')
             self.assertEqual(console.hh.pacing, 0.5)
+            with contextlib.redirect_stdout(io.StringIO()):
+                console.meta('/pace 0.25')       # The old name still works
+            self.assertEqual(console.hh.pacing, 0.25)
 
     def test_restart_rebinds_connected_telemetry_for_same_and_new_profile(self):
         from test.hh.webui_bridge import WebUiBridge

@@ -675,7 +675,7 @@ class Console:
 
         # LAST, so startup itself stays instant no matter what pacing is asked for - preloading
         # 13 gates at --pace 1 would otherwise cost minutes of virtual time before the first
-        # prompt. /pace changes it live.
+        # prompt. /realtime changes it live.
         if a.pace:
             self.hh.set_pacing(a.pace, wall=self._wall_pacing())
 
@@ -735,11 +735,11 @@ class Console:
                                   'Choose one with --serve PORT.' % (port, self.bridge.port))
         self.bridge_error = None
         self.bridge.restart_profile = self._restart_for_web
-        self.bridge.set_pace = self._pace_for_web
+        self.bridge.set_realtime = self._realtime_for_web
         self.bridge.profile_name = str(self.args.profile)
         self._install_pace_observer()
 
-    def _pace_for_web(self, factor):
+    def _realtime_for_web(self, factor):
         self.args.pace = self.hh.set_pacing(factor, wall=self._wall_pacing())   # A restart keeps it
         return self.args.pace
 
@@ -1713,8 +1713,8 @@ class Console:
             ('/advance [N]', 'move the virtual clock on N seconds (default 1)', None),
             ('/live [on|off]', 'run the clock while you sit at the prompt',
              'Off is the reproducible mode. No argument toggles.'),
-            ('/pace [FACTOR]', 'fraction of each move\'s real duration to spend',
-             '0 is instant (the default), 0.5 twice as fast as real, 1 real time.'),
+            ('/realtime [FACTOR]', 'fraction of each move\'s real duration to spend',
+             '0 is instant, 0.5 twice as fast as real, 1 real time (the default).'),
             ('/timestamp [on|off]', 'stamp output with the virtual clock',
              'No argument toggles.'),
         )),
@@ -1739,7 +1739,7 @@ class Console:
         )),
     )
 
-    META_ALIASES = {'s': 'scroll', 'h': 'help', 'q': 'quit'}
+    META_ALIASES = {'s': 'scroll', 'h': 'help', 'q': 'quit', 'pace': 'realtime'}
     HELP_COLUMN = 36                                # /help summaries start here when narrow
 
     @classmethod
@@ -2502,7 +2502,7 @@ class Console:
                   'or /print cancel' % (job.name, job.line_no, why,
                                         job.lines[job.line_no - 1].strip()))
 
-    def _meta_pace(self, args):
+    def _meta_realtime(self, args):
         """
         Trade speed for observability. Without a factor, just report the current one.
 
@@ -2519,9 +2519,9 @@ class Console:
             factor = self.hh.set_pacing(args[0], wall=self._wall_pacing())
             self.args.pace = factor   # A restart keeps it
         if not factor:
-            self.info('pace=0 - moves are instant, the clock does not move')
+            self.info('realtime=0 - moves are instant, the clock does not move')
             return
-        self.info('pace=%g - each move spends %g%% of its real duration '
+        self.info('realtime=%g - each move spends %g%% of its real duration '
                   '(%.4gx real time)' % (factor, factor * 100., 1. / factor))
         if self.hh.pacing_wall:
             self.info('  operations will take that long for real - Ctrl-C to interrupt one')
@@ -3654,14 +3654,14 @@ def parse_args(argv=None):
                    help='do not serve the web API that lets Mainsail or Fluidd connect to the '
                         'simulator')
     p.add_argument('--wall', dest='wall', action='store_true', default=None,
-                   help='with --pace, sleep in real time so an operation can be watched '
+                   help='with --realtime, sleep in real time so an operation can be watched '
                         '(the default at an interactive prompt, off for a script or pipe)')
     p.add_argument('--no-wall', dest='wall', action='store_false',
-                   help='with --pace, move the virtual clock but never sleep')
-    p.add_argument('--pace', type=float, default=1., metavar='FACTOR',
+                   help='with --realtime, move the virtual clock but never sleep')
+    p.add_argument('--realtime', '--pace', dest='pace', type=float, default=1., metavar='FACTOR',
                    help='how much of each move\'s real duration to spend in virtual time: '
                         '0 is instant, 0.5 is twice as fast as real, 1 (default) is real '
-                        'time. Also settable live with /pace')
+                        'time (--pace is the same). Also settable live with /realtime')
     p.add_argument('--trace', type=int, choices=range(4), default=0, metavar='0-3',
                    help="Happy Hare log_level; 3 is full narration")
     p.add_argument('--virtual-nfc', dest='virtual_nfc', action='store_true', default=True,
