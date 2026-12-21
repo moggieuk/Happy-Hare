@@ -206,17 +206,20 @@ def _sgr_state(text, cur_fg='', bold=False):
     html_to_ansi(), which maps <span style="color:#..."> and <b> and nothing else.
     """
     for code in _SGR.findall(text):
-        if code in ('0', ''):
-            cur_fg, bold = '', False
-        elif code == '39':
-            cur_fg = ''
-        elif code == '22':
-            bold = False
-        elif code == '1':
-            bold = True
-        elif code.startswith('38;') or (code.isdigit() and (
-                30 <= int(code) <= 37 or 90 <= int(code) <= 97)):
+        if code.startswith('38;'):
             cur_fg = '\033[%sm' % code
+            continue
+        for part in code.split(';'):
+            if part in ('0', ''):
+                cur_fg, bold = '', False
+            elif part == '39':
+                cur_fg = ''
+            elif part == '22':
+                bold = False
+            elif part == '1':
+                bold = True
+            elif part.isdigit() and (30 <= int(part) <= 37 or 90 <= int(part) <= 97):
+                cur_fg = '\033[%sm' % part
     return cur_fg, bold
 
 
