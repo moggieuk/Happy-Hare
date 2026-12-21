@@ -671,7 +671,7 @@ class TestBootupOutput(unittest.TestCase):
         self.assertFalse(console.hh.sensor('mmu_entry_0').present)
 
         with contextlib.redirect_stdout(io.StringIO()):
-            console.meta('/place 0')
+            console.meta('/place 0 -40')
             console.run_command('MMU_PRELOAD GATE=0')
 
         self.assertEqual(console.hh.mmu.gate_status[0], 1)
@@ -679,7 +679,30 @@ class TestBootupOutput(unittest.TestCase):
         self.assertTrue(console.hh.sensor('mmu_exit_0').present)
         self.assertFalse(console.hh.sensor('unit0:mmu_shared_exit').present)
 
-    def test_remove_clears_a_gate_path_without_turning_it_into_runout(self):
+    def test_bare_place_reports_its_usage(self):
+        console = console_mod.Console(console_mod.parse_args(
+            ['--profile', 'boxturtle', '--no-log', '--plain']))
+        self.addCleanup(console.close)
+        console.boot()
+
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            console.meta('/place')
+
+        self.assertIn('usage: /place GATE POS|out', output.getvalue())
+
+    def test_remove_is_seen_by_happy_hare(self):
+        console = console_mod.Console(console_mod.parse_args(
+            ['--profile', 'boxturtle', '--no-log', '--plain']))
+        self.addCleanup(console.close)
+        console.boot()
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            console.meta('/remove 0')
+
+        self.assertEqual(console.hh.mmu.gate_status[0], 0)
+        self.assertFalse(console.hh.sensor('mmu_entry_0').present)
+
+    def test_place_out_clears_a_gate_path_without_turning_it_into_runout(self):
         console = console_mod.Console(console_mod.parse_args(
             ['--profile', 'boxturtle', '--no-log', '--plain']))
         self.addCleanup(console.close)
@@ -687,7 +710,7 @@ class TestBootupOutput(unittest.TestCase):
 
         with contextlib.redirect_stdout(io.StringIO()):
             console.fil.exhaust(0, sync=False)
-            console.meta('/remove 0')
+            console.meta('/place 0 out')
 
         self.assertEqual(console.hh.mmu.gate_status[0], 1)
         self.assertFalse(console.hh.sensor('mmu_entry_0').present)
@@ -702,7 +725,7 @@ class TestBootupOutput(unittest.TestCase):
         console.boot()
 
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            console.meta('/remove 0')
+            console.meta('/place 0 out')
             console.meta('/insert 0')
 
         self.assertIn('Preloading gate 0...', output.getvalue())
@@ -719,7 +742,7 @@ class TestBootupOutput(unittest.TestCase):
         console.hh.mmu.mmu_unit(1).p.gate_autoload = 0
 
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            console.meta('/remove 1')
+            console.meta('/place 1 out')
             console.meta('/insert 1')
 
         self.assertNotIn('Preloading gate 1...', output.getvalue())
@@ -727,14 +750,14 @@ class TestBootupOutput(unittest.TestCase):
         self.assertFalse(console.hh.sensor('mmu_exit_1').present)
         self.assertEqual(console.fil.tip[1], console_mod.TIP_AT_GATE)
 
-    def test_insert_after_exhaust_refills_and_fires_vivid_entry_sensor(self):
+    def test_insert_after_runout_refills_and_fires_vivid_entry_sensor(self):
         console = console_mod.Console(console_mod.parse_args(
             ['--profile', 'ercf_vvd', '--no-log', '--plain']))
         self.addCleanup(console.close)
         console.boot()
 
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            console.meta('/exhaust 11')
+            console.meta('/runout 11')
             self.assertFalse(console.hh.sensor('mmu_entry_11').present)
             console.meta('/advance 0.51')  # Clear the entry sensor's event_delay window
             console.meta('/insert 11')
@@ -2368,14 +2391,14 @@ class TestConsoleScript(unittest.TestCase):
         self.assertIn("make console ARGS='--profile boxturtle2_ercf --serve 7131 --serve-host 0.0.0.0'", out.getvalue())
 
     def test_meta_commands_do_not_crash(self):
-        rc, out = self._run(['/help', '/filament', '/exhaust 0', '/trace 2', '/heat 240',
+        rc, out = self._run(['/help', '/help tag', '/filament', '/runout 0',
                              '/sensor mmu_entry_1 off', '/sensor mmu_exit_0 disable',
                              '/vars', '/clear', '/redraw', '/log 3', '/errors', '/scroll',
                              '/scroll 5', '/s', '/timestamp', '/timestamp off',
                              '/live on', '/live off', '/advance 600', '/badmeta'],
                             ['--header', 'off'])
         self.assertEqual(rc, 0, out[-2000:])
-        self.assertIn('Meta-commands', out)
+        self.assertIn('Screen and session', out)
         self.assertIn('unknown meta-command', out)
 
     def test_help_lists_every_meta_command(self):
@@ -2383,9 +2406,8 @@ class TestConsoleScript(unittest.TestCase):
         /help IS the discovery surface - a command missing from it does not exist as far
         as anyone is concerned, and nothing else would catch that.
         """
-        listed = {word.lstrip('/').rstrip(',')
-                  for name, _ in console_mod.Console.META_HELP
-                  for word in name.split() if word.startswith('/')}
+        listed = {usage.split()[0].lstrip('/')
+                  for usage, _, _ in console_mod.Console._help_entries()}
         implemented = ({name[len('_meta_'):] for name in dir(console_mod.Console)
                         if name.startswith('_meta_')}
                        | set(console_mod.Console.META_ALIASES))
@@ -3064,6 +3086,12 @@ class TestTd1Simulation(unittest.TestCase):
             console.meta(line)
         return out.getvalue()
 
+    @staticmethod
+    def _preload(console, gate):
+        with contextlib.redirect_stdout(io.StringIO()):
+            console.meta('/place %d -40' % gate)
+            console.run_command('MMU_PRELOAD GATE=%d' % gate)
+
     # -- off-path, on the default profile ----------------------------------
     def test_presenting_filament_stages_it_for_the_next_gate_preloaded(self):
         console = self._console()
@@ -3074,7 +3102,7 @@ class TestTd1Simulation(unittest.TestCase):
         self.assertIn('staged', self._meta(console, '/td1 4.2 ff8800'))
         self.assertIsNotNone(mmu.pending_measurement)
 
-        self._meta(console, '/preload 3')
+        self._preload(console, 3)
         self.assertEqual(mmu.gate_td[3], 4.2)
         self.assertEqual(mmu.gate_td1_color[3], 'ff8800')
         self.assertEqual(console.hh.errors, [])
@@ -3117,7 +3145,7 @@ class TestTd1Simulation(unittest.TestCase):
         self.assertIsNone(console.hh.moonraker.td1.record('TD1-BENCH'))
         self.assertIsNotNone(console.hh.mmu.pending_measurement,
                              'removal discarded the staged measurement')
-        self._meta(console, '/preload 3')
+        self._preload(console, 3)
         self.assertEqual(console.hh.mmu.gate_td[3], 4.2)
 
     def test_unplugging_a_scanner_disconnects_it_and_plugging_it_back_recovers(self):
@@ -3289,9 +3317,14 @@ class TestSharedNfcSimulation(unittest.TestCase):
             self.console.meta(line)
         return out.getvalue()
 
+    def _preload(self, gate):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.console.meta('/place %d -40' % gate)
+            self.console.run_command('MMU_PRELOAD GATE=%d' % gate)
+
     def test_presenting_a_tag_resolves_its_spool_onto_the_next_gate_preloaded(self):
         self._meta('/tag BADCAFE005 unit0')
-        self._meta('/preload 0')
+        self._preload(0)
         mmu = self.console.hh.mmu
         self.assertEqual(mmu.gate_spool_rfid[0], 'BADCAFE005')
         self.assertEqual(mmu.gate_filament_name[0], 'PLA Matte')
@@ -3326,7 +3359,7 @@ class TestSharedNfcSimulation(unittest.TestCase):
         message = self._meta('/tag BADCAFE005 unit0')
         self.assertNotIn('!!', message)
         self.assertEqual(self.console.hh.chip('unit0_nfc').presented.uid, 'BADCAFE005')
-        self._meta('/preload 0')
+        self._preload(0)
         self.assertEqual(self.console.hh.mmu.gate_spool_rfid[0], 'BADCAFE005')
 
     def test_the_reader_name_is_accepted_too(self):

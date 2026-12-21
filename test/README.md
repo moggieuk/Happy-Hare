@@ -251,30 +251,50 @@ The status section is separated from the log window by a **heavy rule**.
 When something scribbles on the terminal, **`/redraw`** puts it all back: it clears the
 screen, re-reserves the pinned band, redraws the status section, repaints the log from the
 scrollback, and resets autowrap and the cursor. `/clear` does exactly the same but throws
-the log away instead of repainting it. Useful meta-commands beyond `/help`:
+the log away instead of repainting it. The meta-commands, as `/help` groups them:
 
 | Command | Does |
 |---|---|
-| `/advance N` | jump the virtual clock forward N seconds |
-| `/live [on\|off]` | run the clock while you sit at the prompt; **on by default** at a terminal, off is the reproducible mode |
-| `/vars [mmu\|machine]` | `get_status()` of the `mmu` object, the `mmu_machine` object, or both |
-| `/redraw` | repaint the whole screen, log and all — the way back from a corrupted display |
-| `/clear` | as `/redraw`, but empty the log rather than repaint it |
-| `/scroll [N]`, `/s` | scroll back through the log (see below) |
-| `/sensors` | the sensor table (also `MMU_SENSORS`) |
-| `/buffer [NAME] [RANGE=mm] [MAXRANGE=mm] [SPRING=none\|tension\|neutral\|compression]` | show or change a sync-feedback buffer by object name (omit NAME when there is one); the Happy Hare Console follows the change |
-| `/encoder [NAME] [RESOLUTION=mm] …` | show or change an encoder's runtime numeric settings; `/encoder NAME` lists them |
-| `/web` | where the web API is and how to point Mainsail or Fluidd at it |
-| `/sensor NAME on\|off\|enable\|disable` | `on/off` drives the switch through its real button callback; `enable/disable` flips `sensor_enabled` so Happy Hare treats it as **not fitted** |
-| `/place`, `/insert`, `/remove`, `/preload`, `/exhaust` | quietly place filament, actively insert it, remove it, preload it, or run it out |
+| **Filament** | |
+| `/insert GATE` | push a filament into the gate as a user would: the entry sensor fires and Happy Hare reacts (it preloads the gate if set to) |
+| `/remove GATE` | pull the filament out of the gate; Happy Hare sees it go |
+| `/runout GATE` | the spool runs out: the filament ends just past the gate sensor |
+| `/place GATE POS\|out` | move the filament tip to POS mm along the path, or take it away, **without** Happy Hare noticing — for setting up a state it does not know about. `-40` is just inside the gate |
+| `/filament` | where each gate's filament tip and tail are |
+| **Spool identification** | |
 | `/tag [UID [GATE\|UNIT]]` | present an NFC tag, addressed as `MMU_NFC` addresses one. A **gate** puts it on that gate's filament; a **unit** holds it on that unit's shared reader (`off` takes it away). Bare `/tag` lists the readers and the UIDs the fake Spoolman knows |
 | `/td1 [TD [RRGGBB]] [GATE\|SERIAL]` | hold filament measuring TD in front of a TD-1 scanner; `off` takes it away, no argument reports what each one sees. An in-path scanner reads the filament loaded past it by itself (the gate's color, a TD from how light it is, each within 5% as a real measurement would be), and `MMU_TD1 READ=1` reports it; presenting overrides that until `off` |
-| `/reset` | rebuild the selected profile in the same state as a fresh simulator start |
-| `/log [N]`, `/trace 0-3` | the log file, and how much detail goes into it |
-| `/timestamp [on\|off]` | stamp MMU output with the virtual clock; **on by default** at a terminal |
-| `/print [start\|end]` | act as a print in progress (or finished), so an MMU error pauses it |
+| **Hardware** | |
+| `/sensor NAME on\|off\|enable\|disable` | `on/off` drives the switch through its real button callback; `enable/disable` flips `sensor_enabled` so Happy Hare treats it as **not fitted** |
+| `/selector [POS\|gate N\|home\|end] [UNIT=n]` | show where the selector carriage is, or move it as you would by hand |
+| `/buffer [NAME] [RANGE=mm] [MAXRANGE=mm] [SPRING=none\|tension\|neutral\|compression]` | show or change a sync-feedback buffer by object name (omit NAME when there is one); the Happy Hare Console follows the change |
+| `/encoder [NAME] [RESOLUTION=mm] …` | show or change an encoder's runtime numeric settings; `/encoder NAME` lists them |
+| **Printing** | |
+| `/print start\|end` | act as a print in progress (or finished), so an MMU error pauses it |
 | `/print job [FILE]` | play a whole G-code print job — the built-in test job, or FILE — see below |
-| `/print resume`, `/print cancel` | continue a job held by a pause, or abandon it |
+| `/print resume\|cancel` | continue a job held by a pause, or abandon it |
+| **Clock** | |
+| `/advance [N]` | jump the virtual clock forward N seconds (default 1) |
+| `/live [on\|off]` | run the clock while you sit at the prompt; **on by default** at a terminal, off is the reproducible mode |
+| `/pace [FACTOR]` | how much of each move's real duration to spend — see below |
+| `/timestamp [on\|off]` | stamp MMU output with the virtual clock; **on by default** at a terminal |
+| **Inspect** | |
+| `/vars [mmu\|machine\|file]` | `get_status()` of the `mmu` object, the `mmu_machine` object, or both; `file` is the saved `mmu_vars.cfg` |
+| `/log [N]` | the path to `mmu.log` and its last N lines |
+| `/errors` | every error message this session |
+| `/web` | where the web API is and how to point Mainsail or Fluidd at it |
+| **Screen and session** | |
+| `/header [GROUPS]` | choose which header groups show, or `all` / `off` |
+| `/scroll [N]`, `/s` | scroll back through the log (see below) |
+| `/redraw` | repaint the whole screen, log and all — the way back from a corrupted display |
+| `/clear` | as `/redraw`, but empty the log rather than repaint it |
+| `/reset` | rebuild the selected profile in the same state as a fresh simulator start |
+| `/help [NAME]`, `/h` | the list above, or one command in full |
+| `/quit`, `/q` | exit (also Ctrl-D) |
+
+The simulator only has commands for what G-code cannot do. Heat the extruder with
+`M109 S240`, see the sensors with `MMU_SENSORS`, and set how much Happy Hare narrates with
+`MMU_TEST_CONFIG log_level=N`.
 
 ### Multi-unit
 
@@ -282,7 +302,7 @@ Multi-unit configs work, and `ercf_vvd` — **the console default** — is one: 
 machine, ERCF 1.1sb (9 gates, `LinearServoSelector`, encoder) plus ViViD 1.0 (4 gates,
 `IndexedSelector`), 13 gates in total. Its `unit0` also carries a shared NFC reader and an
 off-path TD-1, so the bench gesture works out of the box on both: `/tag <uid> unit0`
-or `/td1 <td>`, then `/preload` a gate and the pending data lands on it. Only unit1's
+or `/td1 <td>`, then `MMU_PRELOAD GATE=n` and the pending data lands on that gate. Only unit1's
 gates have per-gate NFC readers, so `/tag <uid> <gate>` is for gates 9-12.
 The two optional scanners are split across the units on purpose, one topology each —
 unit0 has the off-path TD-1 and the common NFC reader, unit1 a single in-path TD-1 in its
@@ -652,7 +672,7 @@ To see the pause dialog, pretend a print is running and make something fail:
 
 ```text
 /print start
-/exhaust 1
+/runout 1
 MMU_CHANGE_TOOL TOOL=1
 ```
 
@@ -673,7 +693,7 @@ tail -f /tmp/mmu.log
 
 `/log [N]` prints the path and the last N lines without leaving the prompt. `--log-dir DIR`
 moves it, `--no-log` leaves it in the session temp dir to be discarded on exit. Raise the
-detail with `/trace 4` (Happy Hare's own `log_level`).
+detail with `MMU_TEST_CONFIG log_level=4`.
 
 The harness on its own still writes the log into a temp directory it deletes on `close()`,
 which is right for tests; `session(..., log_dir=...)` is what keeps it. Note that
