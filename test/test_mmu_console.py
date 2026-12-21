@@ -454,6 +454,12 @@ class TestRenderer(unittest.TestCase):
                                        color=True)
         self.assert_no_line_leaks(out)
 
+    def test_an_error_does_not_leak_red(self):
+        out = console_mod.html_to_ansi('!! preload failed\nGate marked as empty', color=True)
+        self.assert_no_line_leaks(out)
+        for line in out.split('\n'):
+            self.assertIn('31m', line, line)
+
     def test_bold_is_re_established_per_line_too(self):
         out = console_mod.html_to_ansi('<b>bold first\nbold second</b>', color=True)
         self.assert_no_line_leaks(out)
