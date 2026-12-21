@@ -233,6 +233,7 @@ class WebUiBridge:
         self.console_support = ConsoleSupport(session)
         self.telemetry_stream = simulator_stream(session.mmu, self.console_support.telemetry_capture)
         self.restart_profile = None
+        self.set_pace = lambda factor: self.session.set_pacing(factor)   # The interactive console's also decides whether moves sleep
         self.profile_name = ""
         self.uploads = tempfile.TemporaryDirectory(prefix="hh-console-")
         self._upload_root = None                  # The configuration directory the running session was booted from, if uploaded
@@ -731,15 +732,26 @@ class WebUiBridge:
         return dict(connection_kind='simulator', profile=self.profile_name,
                     profiles=[dict(name=p.name, description=p.description) for p in CONSOLE_PROFILES],
                     units=[u.name for u in units], parameters=self.console_support.parameters(index),
-                    macro_parameters=self.console_support.macro_parameters())
+                    macro_parameters=self.console_support.macro_parameters(), pace=self.session.pacing)
+
+    def rpc_sim_console_pace(self, conn, params):
+        factor = params.get('factor')
+        if isinstance(factor, bool) or not isinstance(factor, (int, float)) or not 0 <= factor <= 1:
+            raise RpcError('Choose a pace from 0 (instant) to 1 (real time)')
+        return {'pace': self.set_pace(factor)}
 
     def rpc_sim_console_sensor(self, conn, params):
         name = params.get('name')
         sensors = self.session.mmu.sensor_manager.get_sensor_states(all_sensors=True)
-        if name not in sensors or not isinstance(params.get('enabled'), bool):
-            raise RpcError('Choose an available sensor and enabled state')
-        self.run_gcode('MMU_SENSORS SENSOR=%s ENABLE=%d' % (name, params['enabled']))
-        return {'enabled': bool(sensors[name][1].runout_helper.sensor_enabled)}
+        enabled, triggered = params.get('enabled'), params.get('triggered')
+        if name not in sensors or not (isinstance(enabled, bool) or isinstance(triggered, bool)):
+            raise RpcError('Choose an available sensor and an enabled or triggered state')
+        if isinstance(enabled, bool):
+            self.run_gcode('MMU_SENSORS SENSOR=%s ENABLE=%d' % (name, enabled))
+        if isinstance(triggered, bool):
+            self.session.sensor(name).set(triggered)
+        helper = sensors[name][1].runout_helper
+        return {'enabled': bool(helper.sensor_enabled), 'triggered': bool(helper.filament_present)}
 
     def rpc_sim_console_restart(self, conn, params):
         from test.hh.profiles import CONSOLE_PROFILES
