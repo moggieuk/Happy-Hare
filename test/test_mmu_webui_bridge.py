@@ -135,6 +135,20 @@ class TestWebUiBridge(WebUiBridgeTestCase):
         self.assertEqual(reply['id'], request_id)
         self.assertTrue(reply['result']['records'])
 
+    def test_a_client_can_connect_and_subscribe_during_a_move(self):
+        sent = [self.client.send('sim.console.setup'),
+                self.client.send('printer.objects.subscribe', objects=dict(mmu=['filament_pos'])),
+                self.client.send('sim.console.realtime', factor=0.5)]
+        deadline = time.monotonic() + 5.
+        while self.bridge.inbox.qsize() < len(sent) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.bridge.service_during_move()
+        self.assertFalse(self.bridge.has_pending_requests())
+        replies = [self.client.receive() for _ in sent]
+        self.assertEqual([r['id'] for r in replies], sent)
+        self.assertEqual(replies[0]['result']['connection_kind'], 'simulator')
+        self.assertEqual(replies[1]['result']['status'], dict(mmu=dict(filament_pos=self.hh.mmu.filament_pos)))
+
     def test_status_changes_are_pushed_during_a_move(self):
         self.call('printer.objects.subscribe', objects=dict(mmu=['filament_pos']))
         self.hh.mmu.filament_pos += 1
