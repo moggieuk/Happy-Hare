@@ -2227,13 +2227,24 @@ class Console:
         gate = self._gate_argument('insert', args)
         mark = len(self.sink)
         self.fil.refill(gate, sync=False)
-        # A used up spool is replaced by a full one
-        mmu = self.hh.mmu
-        if mmu.gate_remaining_weight[gate] == 0 and mmu.gate_initial_weight[gate] > 0:
-            self.hh.run_gcode('MMU_GATE_MAP GATE=%d WEIGHT=%d QUIET=1' % (gate, mmu.gate_initial_weight[gate]))
+        self._replace_used_up_spool(gate)
         self.hh.place_filament(gate, position=TIP_AT_GATE, quiet=False)
         self._settle_moonraker()
         self._drain(mark)
+
+    def _replace_used_up_spool(self, gate):
+        """A used up spool is replaced by one of some weight, unless Spoolman keeps its weight."""
+        mmu = self.hh.mmu
+        maps = mmu.gate_maps
+        initial = maps.gate_initial_weight[gate]
+        if maps.gate_remaining_weight[gate] != 0 or initial <= 0:
+            return
+        if mmu.p.spoolman_support != SPOOLMAN_OFF and maps.gate_spool_id[gate] > 0:
+            return
+        # Set as prime_gate_map() does: with Spoolman 'pull', MMU_GATE_MAP refuses a weight
+        rng = random.Random((self.args.seed or 0) + 5 + gate)
+        maps.gate_remaining_weight[gate] = rng.randint(min(100, initial), initial)
+        maps.persist_gate_map()
 
     def _meta_remove(self, args):
         gate = self._gate_argument('remove', args)

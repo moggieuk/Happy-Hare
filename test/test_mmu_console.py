@@ -750,7 +750,7 @@ class TestBootupOutput(unittest.TestCase):
         self.assertFalse(console.hh.sensor('mmu_exit_1').present)
         self.assertEqual(console.fil.tip[1], console_mod.TIP_AT_GATE)
 
-    def test_insert_at_a_used_up_spool_gives_it_a_full_weight(self):
+    def test_insert_at_a_used_up_spool_gives_it_a_new_weight(self):
         console = console_mod.Console(console_mod.parse_args(
             ['--profile', 'boxturtle', '--no-log', '--plain']))
         self.addCleanup(console.close)
@@ -761,7 +761,7 @@ class TestBootupOutput(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             console.meta('/insert 1')
 
-        self.assertEqual(mmu.gate_remaining_weight[1], mmu.gate_initial_weight[1])
+        self.assertTrue(100 <= mmu.gate_remaining_weight[1] <= mmu.gate_initial_weight[1])
 
     def test_insert_after_runout_refills_and_fires_vivid_entry_sensor(self):
         console = console_mod.Console(console_mod.parse_args(
