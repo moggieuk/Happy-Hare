@@ -153,6 +153,7 @@ def clone_across_units(name, base, unit_names, description=''):
 BOXTURTLE = Profile(
     'boxturtle',
     syms={
+        'PARAM_TOOLHEAD_DISPLAY_NAME': 'Stealthburner Clockwork2 Rapido HF',
         'MMU_TYPE_BOX_TURTLE_1_0': True,
         # Match the physical BoxTurtle split explicitly in the simulator:
         # normal loading homes at the shared hub, while crossload/preload uses
@@ -488,6 +489,7 @@ NFC_SPOOLMAN_SHARED = NFC_SINGLE.derive(
 TRADRACK = Profile(
     'tradrack',
     syms={
+        'PARAM_TOOLHEAD_DISPLAY_NAME': 'A4T WWBMG Dragon HF MZE',
         'MMU_TYPE_TRADRACK_1_0': True,
         # The one profile where Spoolman decides what is in each gate
         'CHOICE_SPOOLMAN_SUPPORT_PULL': True,
@@ -513,6 +515,7 @@ TRADRACK_ENCODER = TRADRACK.derive(
 THREE_MS = Profile(
     '3ms',
     syms={
+        'PARAM_TOOLHEAD_DISPLAY_NAME': 'AntHead WWG2 Revo Voron',
         'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
         'MMU_TYPE_3MS_1_0': True,
         'BOARD_TYPE_MMB_2_0': True,
@@ -561,7 +564,8 @@ THREE_MS = Profile(
 # unique - tradrack and ercf_vvd's ERCF unit render 0 too - but on those it means a servo lift.
 CHAMELEON = Profile(
     'chameleon',
-    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+    syms={'PARAM_TOOLHEAD_DISPLAY_NAME': 'Diploduct BMG Ender 3 V2',
+          'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
           'MMU_TYPE_3D_CHAMELEON_1_0': True,
           'BOARD_TYPE_MMB_2_0': True,
           'MMU_HAS_SENSOR_SHARED_EXIT': True,
@@ -577,7 +581,8 @@ CHAMELEON = Profile(
 # needs, for the same reason: the type selects no sensor of its own.
 HTLF = Profile(
     'htlf',
-    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+    syms={'PARAM_TOOLHEAD_DISPLAY_NAME': 'XOL Metrix Sherpa Mini CNC Rapido 1 UHF',
+          'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
           'MMU_TYPE_HTLF_1_0': True,
           'BOARD_TYPE_ERB_2': True,
           'MMU_HAS_SENSOR_SHARED_EXIT': True},
@@ -588,7 +593,8 @@ HTLF = Profile(
 # the same complete, ordinary setup a user must choose in menuconfig.
 PICO_MMU = Profile(
     'pico_mmu',
-    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+    syms={'PARAM_TOOLHEAD_DISPLAY_NAME': 'E34M1 Sherpa Mini Alps v6',
+          'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
           'MMU_TYPE_PICO_MMU_1_0': True,
           'BOARD_TYPE_MMB_2_0': True,
           'MMU_HAS_SENSOR_SHARED_EXIT': True},
@@ -596,7 +602,8 @@ PICO_MMU = Profile(
 
 MMX = Profile(
     'mmx',
-    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+    syms={'PARAM_TOOLHEAD_DISPLAY_NAME': 'Ender3 V3 KE',
+          'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
           'MMU_TYPE_MMX_1_0': True,
           'BOARD_TYPE_MMB_2_0': True,
           'MMU_HAS_SENSOR_SHARED_EXIT': True},
@@ -624,6 +631,7 @@ KMS = Profile(
 NIGHT_OWL = Profile(
     'night_owl',
     syms={
+        'PARAM_TOOLHEAD_DISPLAY_NAME': 'Stealthburner G2E Dragon HF',
         'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
         'MMU_TYPE_NIGHT_OWL_1_0': True,
         'MMU_HAS_NFC_READER': True,
@@ -653,6 +661,7 @@ max_temp: 70
 QIDI = Profile(
     'qidi',
     syms={
+        'PARAM_TOOLHEAD_DISPLAY_NAME': 'QIDI Q1 Pro',
         'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
         'MMU_TYPE_QIDI_BOX_1_0': True,
     },
@@ -728,6 +737,7 @@ QIDI_PLUS4_ENCODER_PER_GATE = QIDI_PLUS4.derive(
 QUATTROBOX_V2 = Profile(
     'quattrobox_v2',
     syms={
+        'PARAM_TOOLHEAD_DISPLAY_NAME': 'Afterburner Clockwork Dragon HF',
         'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
         'MMU_FAMILY_QUATTRO_BOX': True,
         'MMU_TYPE_QUATTRO_BOX_2_0': True,
@@ -769,7 +779,8 @@ QIDI_BLOBIFIER = QIDI.derive(
 
 EMU = Profile(
     'emu',
-    syms={'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
+    syms={'PARAM_TOOLHEAD_DISPLAY_NAME': 'AntHead WWBMG Rapido 2 HF',
+          'CHOICE_SPOOLMAN_SUPPORT_PUSH': True,
           'MMU_TYPE_EMU_1_0': True, 'MMU_HAS_HEATER': True},
     description='EMU 1.0 (5 gates) · analog buffer · form tip')
 
