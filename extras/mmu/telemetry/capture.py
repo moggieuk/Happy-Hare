@@ -317,6 +317,9 @@ kept; the limit only bounds a consumer that stops acknowledging.
                 parameters = self.state_provider.static()
                 delta += changes(self.parameters, parameters)
                 self.parameters = parameters
+            elif (source['event'] in ('movement_outcome', 'selector_movement_outcome')
+                    and source['move_id'] not in self.open_moves):
+                pass  # The move began before this capture: its end is recorded as state only
             elif source['event'] not in ('gate_map_changed', 'state_changed'):  # Only the read it prompts is recorded
                 record = plain(source)
         except Exception:

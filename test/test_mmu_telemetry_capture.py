@@ -57,6 +57,21 @@ class TestTelemetryCapture(unittest.TestCase):
     def emit(self):
         self.hh.mmu.movement_telemetry.state('cut', cutter='toolhead')
 
+    def test_a_capture_begun_inside_a_move_records_its_state_but_not_its_outcome(self):
+        telemetry = self.hh.mmu.movement_telemetry
+        with telemetry.operation() as move:
+            move.start(unit='unit0', gate=0)     # Nobody is listening yet
+            capture = self.capture()
+            self.hh.mmu.drive().set_filament_position(42.)
+            move.finish(status='ok')
+        records = capture.read()['records']
+        self.assertEqual([r['event'] for r in records], ['session', 'state_delta'])
+        self.assertFalse(capture.open_moves)
+        with telemetry.operation() as move:      # One it saw start is recorded whole
+            move.start(unit='unit0', gate=0)
+            move.finish(status='ok')
+        self.assertEqual([r['event'] for r in capture.read()['records'][2:]], ['movement_start', 'movement_outcome'])
+
     def test_a_capture_that_fails_to_start_leaves_no_timer(self):
         reactor = self.hh.mmu.reactor
         with mock.patch.object(reactor, 'register_timer', wraps=reactor.register_timer) as register, \
