@@ -734,8 +734,13 @@ class Console:
                                   'Choose one with --serve PORT.' % (port, self.bridge.port))
         self.bridge_error = None
         self.bridge.restart_profile = self._restart_for_web
+        self.bridge.set_pace = self._pace_for_web
         self.bridge.profile_name = str(self.args.profile)
         self._install_pace_observer()
+
+    def _pace_for_web(self, factor):
+        self.args.pace = self.hh.set_pacing(factor, wall=self._wall_pacing())   # A restart keeps it
+        return self.args.pace
 
     def _restart_for_web(self, profile):
         bridge, previous = self.bridge, self.args.profile
