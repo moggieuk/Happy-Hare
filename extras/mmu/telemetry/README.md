@@ -246,6 +246,11 @@ The bypass is gate and tool `-2`; its loads and unloads are extruder-only moves 
   `color`, `td`, `spool_id`, `temperature`), empty when nothing is. Setting or clearing it is recorded as a
   `state_delta` where it happens.
 
+### Toolhead name
+
+- `printer.mmu_machine.units.<unit>.toolhead`: the `name` of the unit's `[mmu_toolhead]` and its `display_name`, the
+  toolhead selected in menuconfig, empty when none is.
+
 ### TD-1 scanner
 
 - `printer.mmu_machine.units.<unit>.td1_devices`: the scanner serial for each of the unit's gates, in the filament

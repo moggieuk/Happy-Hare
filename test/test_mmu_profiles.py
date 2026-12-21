@@ -131,6 +131,14 @@ class TestEveryBootableProfile(unittest.TestCase):
         self.assertEqual(hh.mmu.gate_initial_weight[0], 1000)
         self.assertEqual(hh.mmu.gate_remaining_weight[1], 0)
 
+    def test_the_toolhead_selected_in_menuconfig_is_its_display_name(self):
+        hh = self._boot('kms')
+        from extras.mmu.telemetry.capture import ReplayState
+        self.assertEqual(hh.mmu.mmu_unit(0).toolhead_wrapper.display_name, 'Jabberwocky')
+        toolhead = ReplayState(hh.mmu)()['printer']['mmu_machine']['units']['unit0']['toolhead']
+        self.assertEqual(toolhead['display_name'], 'Jabberwocky')
+        self.assertEqual(self._boot('boxturtle').mmu.mmu_unit(0).toolhead_wrapper.display_name, '')
+
     def test_boxturtle(self):
         hh = self._check('boxturtle')
         unit = hh.mmu.mmu_unit(0)
