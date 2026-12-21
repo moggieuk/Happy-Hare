@@ -54,10 +54,8 @@ choice CHOICE_TOOLHEAD_TYPE
 
 endchoice
 
+# Prompt is in the "Toolhead sensors/settings" menu
 config PARAM_TOOLHEAD_DISPLAY_NAME
-  string "Toolhead display name"
+  string
   default "" if CHOICE_TOOLHEAD_TYPE_OTHER
   default PARAM_TOOLHEAD_TYPE
-  help
-    The name UI's show for your toolhead. It follows the toolhead
-    selected above until you type your own, and may be left empty.
