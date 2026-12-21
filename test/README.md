@@ -256,7 +256,7 @@ the log away instead of repainting it. The meta-commands, as `/help` groups them
 | Command | Does |
 |---|---|
 | **Filament** | |
-| `/insert GATE` | push a filament into the gate as a user would: the entry sensor fires and Happy Hare reacts (it preloads the gate if set to). A spool recorded as used up (0g) gets its full weight back |
+| `/insert GATE` | push a filament into the gate as a user would: the entry sensor fires and Happy Hare reacts (it preloads the gate if set to). A spool recorded as used up (0g) is replaced by one of a random weight, unless Spoolman keeps its weight |
 | `/remove GATE` | pull the filament out of the gate; Happy Hare sees it go |
 | `/runout GATE` | the spool runs out: the filament ends just past the gate sensor |
 | `/place GATE POS\|out` | move the filament tip to POS mm along the path, or take it away, **without** Happy Hare noticing — for setting up a state it does not know about. `-40` is just inside the gate |
