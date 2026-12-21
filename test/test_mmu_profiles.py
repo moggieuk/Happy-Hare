@@ -57,6 +57,7 @@ import re
 import unittest
 
 from test.hh import session
+from test.hh.profiles import CONSOLE_PROFILES
 
 logging.getLogger().setLevel(logging.CRITICAL)
 
@@ -137,7 +138,12 @@ class TestEveryBootableProfile(unittest.TestCase):
         self.assertEqual(hh.mmu.mmu_unit(0).toolhead_wrapper.display_name, 'Jabberwocky')
         toolhead = ReplayState(hh.mmu)()['printer']['mmu_machine']['units']['unit0']['toolhead']
         self.assertEqual(toolhead['display_name'], 'Jabberwocky')
-        self.assertEqual(self._boot('boxturtle').mmu.mmu_unit(0).toolhead_wrapper.display_name, '')
+        self.assertEqual(self._boot('encoder_shared').mmu.mmu_unit(0).toolhead_wrapper.display_name, '')
+
+    def test_every_console_profile_names_its_toolhead(self):
+        for profile in CONSOLE_PROFILES:
+            hh = self._boot(profile.name)
+            self.assertTrue(hh.mmu.mmu_unit(0).toolhead_wrapper.display_name, profile.name)
 
     def test_boxturtle(self):
         hh = self._check('boxturtle')
