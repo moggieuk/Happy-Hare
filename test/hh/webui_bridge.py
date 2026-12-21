@@ -440,8 +440,15 @@ class WebUiBridge:
     def has_pending_requests(self):
         return bool(self._deferred_requests or self.inbox.qsize())
 
+    # What runs a printer command, or changes the machine: these wait for the command under way to end.
+    # Everything else is answered at once, as Moonraker answers while Klipper is busy
+    COMMAND_METHODS = frozenset((
+        'printer.gcode.script', 'printer.print.pause', 'printer.print.resume', 'printer.print.cancel',
+        'printer.firmware_restart', 'sim.console.sensor', 'sim.console.restart', 'server.spoolman.proxy'))
+
     def service_during_move(self):
-        """Deliver completed moves and status changes without executing another printer command."""
+        """Answer what only reads, and deliver completed moves and status changes, without executing
+        another printer command: a client can connect and subscribe in the middle of one."""
         for _ in range(self.inbox.qsize()):
             try:
                 item = self.inbox.get_nowait()
@@ -451,10 +458,10 @@ class WebUiBridge:
                 method = json.loads(item[1]).get('method')
             except (ValueError, AttributeError):
                 method = None
-            if method in ('server.mmu.telemetry.subscribe', 'server.mmu.telemetry.ack', 'server.mmu.telemetry.unsubscribe'):
-                self._handle(*item)
-            else:
+            if method in self.COMMAND_METHODS:
                 self._deferred_requests.append(item)
+            else:
+                self._handle(*item)
         now = time.monotonic()
         self._pump_telemetry(now)
         self._pump_status(now)                    # as Moonraker does while a command runs
