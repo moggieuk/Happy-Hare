@@ -216,7 +216,7 @@ class TestConsoleHosting(unittest.TestCase):
             self.assertIn(dict(path=path, value=enabled), last['changes'])
         self.assertTrue(initial['state']['printer']['mmu']['sensors'][name]['enabled'])
 
-    def test_the_web_ui_sets_a_sensor_s_state_and_the_pace(self):
+    def test_the_web_ui_sets_a_sensor_s_state_and_the_realtime_factor(self):
         sensors = self.console.hh.mmu.sensor_manager.get_sensor_states(all_sensors=True)
         name = next(n for n in sensors if self.console.hh.sensor(n).kind == 'switch')
         for triggered in (True, False):
@@ -224,11 +224,11 @@ class TestConsoleHosting(unittest.TestCase):
                 reply = self.bridge.rpc_sim_console_sensor(None, dict(name=name, triggered=triggered))
             self.assertEqual(reply['triggered'], triggered)
             self.assertEqual(self.console.hh.sensor(name).present, triggered)
-        self.assertEqual(self.bridge.rpc_sim_console_pace(None, {'factor': 0.25}), {'pace': 0.25})
+        self.assertEqual(self.bridge.rpc_sim_console_realtime(None, {'factor': 0.25}), {'realtime': 0.25})
         self.assertEqual(self.console.hh.pacing, 0.25)
-        self.assertEqual(self.bridge.rpc_sim_console_setup(None, {'unit': 0})['pace'], 0.25)
+        self.assertEqual(self.bridge.rpc_sim_console_setup(None, {'unit': 0})['realtime'], 0.25)
         with self.assertRaises(RpcError):
-            self.bridge.rpc_sim_console_pace(None, {'factor': 2})
+            self.bridge.rpc_sim_console_realtime(None, {'factor': 2})
 
     def test_escaped_string_literals_reach_a_macro_variable_unchanged(self):
         # The Happy Hare Console escapes every character (editor.js); the printer must decode it back exactly.

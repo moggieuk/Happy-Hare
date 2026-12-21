@@ -276,7 +276,7 @@ the log away instead of repainting it. The meta-commands, as `/help` groups them
 | **Clock** | |
 | `/advance [N]` | jump the virtual clock forward N seconds (default 1) |
 | `/live [on\|off]` | run the clock while you sit at the prompt; **on by default** at a terminal, off is the reproducible mode |
-| `/pace [FACTOR]` | how much of each move's real duration to spend — see below |
+| `/realtime [FACTOR]` (`/pace`) | how much of each move's real duration to spend — see below |
 | `/timestamp [on\|off]` | stamp MMU output with the virtual clock; **on by default** at a terminal |
 | **Inspect** | |
 | `/vars [mmu\|machine\|file]` | `get_status()` of the `mmu` object, the `mmu_machine` object, or both; `file` is the saved `mmu_vars.cfg` |
@@ -408,8 +408,8 @@ Useful flags — `make console ARGS='...'`:
 --serve [PORT]                 # choose the web API's port (default 7125, or the next free port); on by default at a terminal
 --serve-host ADDRESS          # listening address (default 127.0.0.1)
 --no-serve                     # don't serve the web API for Mainsail/Fluidd
---pace FACTOR                  # 0=instant, 0.5=twice as fast as real, 1=real time (default)
---wall / --no-wall             # with --pace, whether to sleep in real time (default: interactive only)
+--realtime FACTOR              # 0=instant, 0.5=twice as fast as real, 1=real time (default)
+--wall / --no-wall             # with --realtime, whether to sleep in real time (default: interactive only)
 --script FILE                  # run non-interactively (this is how it is tested)
 ```
 
@@ -437,13 +437,13 @@ Two more things happen at startup that a printer does for itself and a frozen cl
   goes unanswered and an NFC read ends in *"Automatic assignment of id timed out"* 20s later —
   which is what `--no-moonraker` gives you, and what a printer with Moonraker down looks like.
 
-### Watching an operation happen — `/pace`
+### Watching an operation happen — `/realtime`
 
 Moves complete instantly by default: an `MMU_LOAD` finishes without the virtual clock moving at
 all. Fast, but nothing time-driven is observable — an LED effect never reaches a second frame,
 and every action transition lands in the same instant.
 
-`/pace FACTOR` spends that fraction of each move's *real* duration in virtual time: `0` is
+`/realtime FACTOR` (or its alias `/pace`) spends that fraction of each move's *real* duration in virtual time: `0` is
 instant, `0.5` twice as fast as real, `1` roughly real time (the default). While it is on, the
 `machine` header carries `realtime=<n>%` next to the clock — that is the field it explains,
 since `t=` only moves during an operation when pacing is on. Absent at `0`. Each move's duration
@@ -504,7 +504,7 @@ of **when Happy Hare produced the line**, not when it was printed — `_drain()`
 command returns, so stamping there gave every line of a load the same end-of-command reading.
 
 ```
-> /pace 1
+> /realtime 1
 > MMU_LOAD
 23:05:41 Loading filament...
 23:05:41 [T9] ███◉█┈┈┈┈┈┈┈┈┈ ...  ▷▷▷    0.0mm
