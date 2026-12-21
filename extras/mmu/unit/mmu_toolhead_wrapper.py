@@ -64,6 +64,7 @@ class MmuToolheadWrapper():
         self.mmu_unit = mmu_unit                # This physical MMU unit
         self.mmu_machine = mmu_unit.mmu_machine # Entire Logical combined MMU
         self.name = config.get_name().split()[-1]
+        self.display_name = config.get('display_name', '')
         self.printer = config.get_printer()
 
         self.p = self.PARAMS_CLS(config, self)  # mmu_toolhead has own params

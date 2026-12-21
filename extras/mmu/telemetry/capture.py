@@ -181,7 +181,7 @@ class ReplayState:
                 gates=list(unit.gate_range()), selector_type=unit.selector_type,
                 has_per_gate_heaters=any(unit.filament_heaters),
                 filament_always_gripped=bool(unit.filament_always_gripped),
-                toolhead=dict(name=unit.toolhead_wrapper.name),
+                toolhead=dict(name=unit.toolhead_wrapper.name, display_name=unit.toolhead_wrapper.display_name),
                 nfc_reader=unit.nfc_reader or None, has_bypass=bool(unit.has_bypass()),
                 td1_device=unit.td1_device or None, td1_devices=plain(unit.td1_devices) or None,
                 bowden_lengths=plain({str(g): unit.calibrator.get_bowden_length(g) for g in unit.gate_range()}),
