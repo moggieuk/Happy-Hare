@@ -127,12 +127,16 @@ class PrinterMotionQueuing:
             return
 
         spent = duration * factor
-        # Cap the slice COUNT, not the tick: a 60-second paced move should not run 1200
-        # iterations, and past ~20 updates/second there is nothing left for an eye to gain.
-        slices = max(1, min(self.PACE_MAX_SLICES, int(round(spent / self.PACE_TICK))))
         reactor = self.printer.get_reactor()
         observer = getattr(self.printer, 'harness_pace_observer', None)
         wall = getattr(self.printer, 'harness_pace_wall', 0.) or 0.
+        # Sliced by the real time it is watched for, where it is: a move shown ten times faster
+        # needs a tenth of the updates
+        shown = spent * wall if wall > 0. else spent
+        # Cap the slice COUNT, not the tick: a 60-second paced move should not run 1200
+        # iterations, and past ~20 updates/second there is nothing left for an eye to gain.
+        cap = getattr(self.printer, 'harness_pace_max_slices', None) or self.PACE_MAX_SLICES
+        slices = max(1, min(cap, int(round(shown / self.PACE_TICK))))
         applied = elapsed = 0.
         for index in range(slices):
             done = (index + 1) / slices

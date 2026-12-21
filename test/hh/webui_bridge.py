@@ -233,7 +233,9 @@ class WebUiBridge:
         self.console_support = ConsoleSupport(session)
         self.telemetry_stream = simulator_stream(session.mmu, self.console_support.telemetry_capture)
         self.restart_profile = None
-        self.set_realtime = lambda factor: self.session.set_pacing(factor)   # The interactive console's also decides whether moves sleep
+        # The interactive console has its own: how fast moves are shown, not their simulated time
+        self.set_realtime = lambda factor: self.session.set_pacing(factor)
+        self.realtime = lambda: self.session.pacing
         self.profile_name = ""
         self.uploads = tempfile.TemporaryDirectory(prefix="hh-console-")
         self._upload_root = None                  # The configuration directory the running session was booted from, if uploaded
@@ -732,7 +734,7 @@ class WebUiBridge:
         return dict(connection_kind='simulator', profile=self.profile_name,
                     profiles=[dict(name=p.name, description=p.description) for p in CONSOLE_PROFILES],
                     units=[u.name for u in units], parameters=self.console_support.parameters(index),
-                    macro_parameters=self.console_support.macro_parameters(), realtime=self.session.pacing)
+                    macro_parameters=self.console_support.macro_parameters(), realtime=self.realtime())
 
     def rpc_sim_console_realtime(self, conn, params):
         factor = params.get('factor')

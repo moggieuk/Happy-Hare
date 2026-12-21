@@ -677,10 +677,9 @@ class Console:
             self._start_bridge(API_PORT if a.serve is None else a.serve, explicit=a.serve is not None)
 
         # LAST, so startup itself stays instant no matter what pacing is asked for - preloading
-        # 13 gates at --pace 1 would otherwise cost minutes of virtual time before the first
+        # 13 gates in simulated time would otherwise cost minutes of virtual time before the first
         # prompt. /realtime changes it live.
-        if a.pace:
-            self.hh.set_pacing(a.pace, wall=self._wall_pacing())
+        self._apply_realtime()
 
         # Walk past effect_initialized, the 8s unit-wide flash bootup leaves running - UNLESS
         # the clock is about to run live, in which case let it play out for real instead: that
@@ -739,12 +738,28 @@ class Console:
         self.bridge_error = None
         self.bridge.restart_profile = self._restart_for_web
         self.bridge.set_realtime = self._realtime_for_web
+        self.bridge.realtime = lambda: self.args.realtime
         self.bridge.profile_name = str(self.args.profile)
         self._install_pace_observer()
 
     def _realtime_for_web(self, factor):
-        self.args.pace = self.hh.set_pacing(factor, wall=self._wall_pacing())   # A restart keeps it
-        return self.args.pace
+        return self._set_realtime(factor)
+
+    def _set_realtime(self, factor):
+        self.args.realtime = min(1., max(0., float(factor)))   # A restart keeps it
+        self._apply_realtime()
+        return self.args.realtime
+
+    def _apply_realtime(self):
+        """
+        A move always takes its full simulated time, unless that is turned off; realtime is the
+        share of it that is also waited for, where somebody is watching.
+        """
+        if self.args.no_sim_time:
+            self.hh.set_pacing(0.)
+            return
+        watched = self._wall_pacing() * self.args.realtime
+        self.hh.set_pacing(1., wall=watched, slices=None if watched else 1)
 
     def _restart_for_web(self, profile):
         bridge, previous = self.bridge, self.args.profile
@@ -1299,7 +1314,7 @@ class Console:
         # be a row of noise on every prompt. Shown next to the clock because that is the
         # field it explains: with this present, t= moves during an operation.
         if self.hh.pacing:
-            extra.append('realtime=%g%%' % (self.hh.pacing * 100.))
+            extra.append('realtime=%s' % self._realtime_speed())
         out.append('  ' + '  '.join(extra))
         if mmu.is_mmu_paused():
             # Read the reason from status, not psm.reason_for_pause, which persists after
@@ -1716,8 +1731,9 @@ class Console:
             ('/advance [N]', 'move the virtual clock on N seconds (default 1)', None),
             ('/live [on|off]', 'run the clock while you sit at the prompt',
              'Off is the reproducible mode. No argument toggles.'),
-            ('/realtime [FACTOR]', 'fraction of each move\'s real duration to spend',
-             '0 is instant, 0.5 twice as fast as real, 1 real time (the default).'),
+            ('/realtime [FACTOR]', 'how fast moves are shown: the share of their time waited for',
+             '0 is instant, 0.1 ten times faster than real, 1 real time (the default). '
+             'Simulated time is unaffected.'),
             ('/timestamp [on|off]', 'stamp output with the virtual clock',
              'No argument toggles.'),
         )),
@@ -2507,30 +2523,31 @@ class Console:
 
     def _meta_realtime(self, args):
         """
-        Trade speed for observability. Without a factor, just report the current one.
+        How fast an operation is shown. Without a factor, just report the current one.
 
-        At 0 an MMU_LOAD finishes with the clock untouched: fast, but nothing time-driven ever
-        happens - the LED effect never reaches a second frame and every action transition lands
-        in the same instant. Above 0 each move spends that fraction of its real duration in
-        virtual time, so the operation plays out and `/header leds` shows it changing.
-
-        Costs real seconds too: the reactor has to run every timer in the window it skips.
+        A move always takes its own simulated time, so timers, sensor delays and timestamps are
+        a real machine's at any setting. The factor is the share of that time waited for in
+        real time: 1 plays it as the machine would, 0.1 ten times faster, 0 returns at once.
         """
-        if not args:
-            factor = self.hh.pacing
-        else:
-            factor = self.hh.set_pacing(args[0], wall=self._wall_pacing())
-            self.args.pace = factor   # A restart keeps it
-        if not factor:
-            self.info('realtime=0 - moves are instant, the clock does not move')
+        factor = self._set_realtime(args[0]) if args else self.args.realtime
+        if self.args.no_sim_time:
+            self.info('realtime=%g - but --no-sim-time is set: moves take no simulated time' % factor)
             return
-        self.info('realtime=%g - each move spends %g%% of its real duration '
-                  '(%.4gx real time)' % (factor, factor * 100., 1. / factor))
+        if not factor:
+            self.info('realtime=0 - moves take their full simulated time and no real time (instant)')
+            return
+        self.info('realtime=%g - each move takes its full simulated time and %g%% of it for real (%s)'
+                  % (factor, factor * 100., self._realtime_speed()))
         if self.hh.pacing_wall:
             self.info('  operations will take that long for real - Ctrl-C to interrupt one')
         else:
-            self.info('  the virtual clock moves but nothing sleeps, so operations still '
-                      'complete instantly (--wall to sleep)')
+            self.info('  nobody is watching, so nothing sleeps and operations complete at once '
+                      '(--wall to sleep)')
+
+    def _realtime_speed(self):
+        """How many times real time moves are shown at: x1, x10, instant."""
+        factor = self.args.realtime
+        return 'x%g' % round(1. / factor, 1) if factor else 'instant'
 
     def _wall_pacing(self):
         """
@@ -3067,7 +3084,7 @@ class Console:
         # Now there is a human watching, which is the condition wall-clock pacing waits on -
         # re-applied because boot() computed it before this was true. See _wall_pacing.
         self.interactive = True
-        self.hh.set_pacing(self.hh.pacing, wall=self._wall_pacing())
+        self._apply_realtime()
         # The tee first, so the banner is in the scrollback too. isatty() and not the pinning
         # test: --inline-header keeps its history in the terminal's own buffer, but /scroll
         # still ought to work there.
@@ -3660,11 +3677,15 @@ def parse_args(argv=None):
                    help='with --realtime, sleep in real time so an operation can be watched '
                         '(the default at an interactive prompt, off for a script or pipe)')
     p.add_argument('--no-wall', dest='wall', action='store_false',
-                   help='with --realtime, move the virtual clock but never sleep')
-    p.add_argument('--realtime', '--pace', dest='pace', type=float, default=1., metavar='FACTOR',
-                   help='how much of each move\'s real duration to spend in virtual time: '
-                        '0 is instant, 0.5 is twice as fast as real, 1 (default) is real '
-                        'time (--pace is the same). Also settable live with /realtime')
+                   help='never sleep in real time, whatever --realtime says')
+    p.add_argument('--no-sim-time', action='store_true',
+                   help='moves take no simulated time: the virtual clock only moves when it is '
+                        'advanced. For tests and scripts that do not care how long things take')
+    p.add_argument('--realtime', '--pace', dest='realtime', type=float, default=1., metavar='FACTOR',
+                   help='how much of each move\'s duration to wait for in real time: 0 is '
+                        'instant, 0.1 ten times faster than real, 1 (default) real time. The '
+                        'simulated time a move takes is always its own (--pace is the same '
+                        'flag). Also settable live with /realtime')
     p.add_argument('--trace', type=int, choices=range(4), default=0, metavar='0-3',
                    help="Happy Hare log_level; 3 is full narration")
     p.add_argument('--virtual-nfc', dest='virtual_nfc', action='store_true', default=True,

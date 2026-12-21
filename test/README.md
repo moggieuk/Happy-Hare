@@ -232,7 +232,7 @@ Tool change requested: T1
 ...
 ------------------------------------------------------------------------
 T1   gate 1    LOADED IN NOZZLE           868.0mm  Idle
-  print=initialized  SYNCED  t=+2.51s  realtime=100%
+  print=initialized  SYNCED  t=+2.51s  realtime=x1
   mmu_entry_1=1  mmu_exit_1=1  filament_compression=0  filament_tension=0  ...
             nfc pre ent exit/gate shex enc extr comp nozl
    gate 0    ..  ..  ..     ..     ..   ..     ..     ..     -100.0
@@ -276,7 +276,7 @@ the log away instead of repainting it. The meta-commands, as `/help` groups them
 | **Clock** | |
 | `/advance [N]` | jump the virtual clock forward N seconds (default 1) |
 | `/live [on\|off]` | run the clock while you sit at the prompt; **on by default** at a terminal, off is the reproducible mode |
-| `/realtime [FACTOR]` (`/pace`) | how much of each move's real duration to spend — see below |
+| `/realtime [FACTOR]` (`/pace`) | how much of each move's time to wait for in real time (speed) — see below |
 | `/timestamp [on\|off]` | stamp MMU output with the virtual clock; **on by default** at a terminal |
 | **Inspect** | |
 | `/vars [mmu\|machine\|file]` | `get_status()` of the `mmu` object, the `mmu_machine` object, or both; `file` is the saved `mmu_vars.cfg` |
@@ -408,8 +408,9 @@ Useful flags — `make console ARGS='...'`:
 --serve [PORT]                 # choose the web API's port (default 7125, or the next free port); on by default at a terminal
 --serve-host ADDRESS          # listening address (default 127.0.0.1)
 --no-serve                     # don't serve the web API for Mainsail/Fluidd
---realtime FACTOR              # 0=instant, 0.5=twice as fast as real, 1=real time (default)
---wall / --no-wall             # with --realtime, whether to sleep in real time (default: interactive only)
+--realtime FACTOR              # share of each move's time waited for: 0=instant, 0.1=x10, 1=real time (default)
+--wall / --no-wall             # whether to wait in real time at all (default: interactive only)
+--no-sim-time                  # moves take no simulated time either (the test suite's fast path)
 --script FILE                  # run non-interactively (this is how it is tested)
 ```
 
@@ -439,28 +440,32 @@ Two more things happen at startup that a printer does for itself and a frozen cl
 
 ### Watching an operation happen — `/realtime`
 
-Moves complete instantly by default: an `MMU_LOAD` finishes without the virtual clock moving at
-all. Fast, but nothing time-driven is observable — an LED effect never reaches a second frame,
-and every action transition lands in the same instant.
+A move always takes its full simulated time: a 10s bowden move advances the virtual clock 10s,
+so timers, sensor delays, LED effects and the timestamps in the log are those of a real machine.
+Each move's duration is already known — `MmuStepper._submit_move` computes the real trapezoid —
+so this is HH's own arithmetic, not an invented number.
 
-`/realtime FACTOR` (or its alias `/pace`) spends that fraction of each move's *real* duration in virtual time: `0` is
-instant, `0.5` twice as fast as real, `1` roughly real time (the default). While it is on, the
-`machine` header carries `realtime=<n>%` next to the clock — that is the field it explains,
-since `t=` only moves during an operation when pacing is on. Absent at `0`. Each move's duration
-is already known — `MmuStepper._submit_move` computes the real trapezoid — so this is HH's own
-arithmetic, not an invented number.
+`/realtime FACTOR` (or its alias `/pace`) sets how much of that time is waited for in real time:
+`1` is real time (the default), `0.1` ten times as fast, `0` instant. The simulated time is the
+same at every setting. The `machine` header carries it as a speed next to the clock:
+`realtime=x1`, `realtime=x10`, `realtime=instant`.
+
+`--no-sim-time` turns the simulated time off as well: an `MMU_LOAD` finishes without the
+virtual clock moving at all, and nothing time-driven is observable. It is what most of the test
+suite runs with, and the header then has no `realtime=` field.
 
 The pacer advances the reactor, which **runs timers** (a `pause()` would only jump the clock,
 see `reactor._sys_pause`). That is the whole point. It cannot run inside a reactor callback, so
 it no-ops there; top-level dispatch, which is what the console and the tests use, is where
 pacing applies.
 
-**Virtual time is free** — advancing the clock 11 seconds costs milliseconds — so pacing alone
-makes an operation *report* the right timings while still finishing in an instant. To actually
-watch one, it has to sleep, which it does at an interactive prompt and never in a script, a
-pipe or the test suite (`--wall` / `--no-wall` to force it either way).
+**Virtual time is free** — advancing the clock 11 seconds costs milliseconds. The wait is what
+takes real time, and it happens at an interactive prompt and never in a script, a pipe or the
+test suite (`--wall` / `--no-wall` to force it either way). With no wait, each move is a single
+advance of the clock.
 
-A paced move is **walked, not jumped** — sliced at `PACE_TICK` (50ms), with the filament model,
+A paced move is **walked, not jumped** — sliced at `PACE_TICK` (50ms)
+of the time it is watched for, with the filament model,
 the clock, the pinned-header repaint and the sleep all advancing together. One `advance()`
 followed by one `sleep()` would freeze for the whole move: no LED frames, no repaint, no
 intermediate position. A single 13-gate load produces ~240 updates, and the totals stay exact —
@@ -470,7 +475,7 @@ Every kind of move is paced, not just the plain ones: homing moves never reach
 `trapq_append`, so until `pace_move()` became reusable an unload spent all of its seconds
 inside the one bowden move while every home-to-sensor step happened in the same instant.
 
-**Tip forming and purging get a flat `Session.MACRO_DURATION` (4s at pace 1)** rather than a
+**Tip forming and purging get a flat `Session.MACRO_DURATION` (4s)** rather than a
 distance/speed figure. Their bodies never run here, and what the harness models of tip forming
 is only its *net* retraction — but the real macros spend their time ramming, cooling, dipping
 and wiping over that span, so dividing the net distance by any one of the macro's own speeds

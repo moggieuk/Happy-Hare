@@ -1382,7 +1382,7 @@ class Session:
             })
         return spools
 
-    def set_pacing(self, factor, wall=None):
+    def set_pacing(self, factor, wall=None, slices=None):
         """
         How much of each move's real duration to spend in virtual time. Returns the factor.
 
@@ -1397,6 +1397,10 @@ class Session:
         move for as long as it claims to take, which is what makes it watchable; 0 (the
         default) never sleeps, so tests can pace freely. Left as None it is unchanged.
 
+        `slices` caps how many steps a move is walked in; 1 makes each move a single advance of
+        the clock, which is all that is needed when nobody watches it. Left as None there is
+        no cap beyond the pacer's own.
+
         Only meaningful for commands dispatched at TOP LEVEL (the console, and the tests):
         the pacer advances the reactor, which is illegal inside a reactor callback and is
         skipped there. See PrinterMotionQueuing._pace.
@@ -1405,6 +1409,7 @@ class Session:
         self.printer.harness_pacing = factor
         if wall is not None:
             self.printer.harness_pace_wall = max(0., float(wall))
+        self.printer.harness_pace_max_slices = slices
         return factor
 
     @property
