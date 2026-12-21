@@ -63,7 +63,7 @@ class TestConsoleHosting(unittest.TestCase):
     def setUp(self):
         self.out=io.StringIO()
         with contextlib.redirect_stdout(self.out):
-            self.console=Console(parse_args(['--profile','boxturtle','--serve','0','--no-log','--no-live','--pace','0','--plain'])).boot()
+            self.console=Console(parse_args(['--profile','boxturtle','--serve','0','--no-log','--no-live','--no-sim-time','--plain'])).boot()
         self.bridge=self.console.bridge
 
     def tearDown(self):
@@ -231,7 +231,7 @@ class TestConsoleHosting(unittest.TestCase):
             self.assertEqual(reply['triggered'], triggered)
             self.assertEqual(self.console.hh.sensor(name).present, triggered)
         self.assertEqual(self.bridge.rpc_sim_console_realtime(None, {'factor': 0.25}), {'realtime': 0.25})
-        self.assertEqual(self.console.hh.pacing, 0.25)
+        self.assertEqual(self.console.args.realtime, 0.25)
         self.assertEqual(self.bridge.rpc_sim_console_setup(None, {'unit': 0})['realtime'], 0.25)
         with self.assertRaises(RpcError):
             self.bridge.rpc_sim_console_realtime(None, {'factor': 2})

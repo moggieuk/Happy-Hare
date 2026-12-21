@@ -116,7 +116,7 @@ class TestPrintJob(unittest.TestCase):
 
     def console(self):
         console = console_mod.Console(console_mod.parse_args(
-            ['--profile', 'boxturtle', '--plain', '--pace', '0', '--no-log', '--no-serve']))
+            ['--profile', 'boxturtle', '--plain', '--no-sim-time', '--no-log', '--no-serve']))
         self.addCleanup(console.close)
         console.boot()
         return console

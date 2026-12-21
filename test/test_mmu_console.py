@@ -1883,7 +1883,7 @@ class TestConsoleScript(unittest.TestCase):
     multi-unit ERCF+ViViD: it has no per-gate entry sensors on unit0, and MMU_HOME there
     requires a UNIT. The default profile gets its own coverage below instead.
 
-    ALSO PINNED TO --pace 0, now purely because unpaced is faster. It used to be a finding:
+    ALSO PINNED TO --no-sim-time, now purely because unpaced is faster. It used to be a finding:
     BoxTurtle and EMU are the two shipped profiles with per-gate entry sensors AND
     gate_autoload, and paced they PRELOADED TWICE:
 
@@ -1903,7 +1903,7 @@ class TestConsoleScript(unittest.TestCase):
     Fixed in __MMU_SENSOR_INSERT: an entry insert only means "the user pushed filament in"
     when mmu.action is ACTION_IDLE. During a preload, load or scan the MMU is driving filament
     across that sensor itself, so the event is logged and ignored. Both symptoms are gone
-    under --pace 0.5; the pin stays for speed.
+    with simulated time on; the pin stays for speed.
     """
 
     PROFILE = 'boxturtle'
@@ -1917,17 +1917,17 @@ class TestConsoleScript(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             # --profile first so a caller can still override it in extra_args (argparse keeps
             # the last occurrence)
-            # --pace 0: this class is about console MECHANICS on boxturtle, and boxturtle is
+            # --no-sim-time: this class is about console MECHANICS on boxturtle, and boxturtle is
             # one of the two shipped profiles where a PACED load raises a spurious insert event
             # mid-operation (see the note on TestConsoleScript). Unpaced is also faster.
-            rc = console_mod.main(['--profile', self.PROFILE, '--plain', '--pace', '0',
+            rc = console_mod.main(['--profile', self.PROFILE, '--plain', '--no-sim-time',
                                    '--script', path] + list(extra_args))
         return rc, buf.getvalue()
 
     def _make_console(self, argv):
         """A booted Console on THIS class's profile, closed on teardown."""
         console = console_mod.Console(
-            console_mod.parse_args(['--profile', self.PROFILE, '--pace', '0'] + list(argv)))
+            console_mod.parse_args(['--profile', self.PROFILE, '--no-sim-time'] + list(argv)))
         self.addCleanup(console.close)
         console.boot()
         return console
@@ -2812,24 +2812,49 @@ class TestTheDefaultProfile(unittest.TestCase):
         self.assertEqual(self.console.sink, [])
         self.assertEqual(self.console.sink_stamp, [])
 
-    def test_the_header_reports_pacing_only_when_it_is_on(self):
+    def test_the_header_reports_how_fast_moves_are_shown(self):
         """
-        Next to the clock, because that is the field it explains: with pacing on, t= moves
-        during an operation. Absent at 0 - the default means "instant", which is the absence
-        of a mode rather than a mode, and a permanent realtime=0% would be noise.
+        Next to the clock, because that is the field it explains: t= moves by a move's whole
+        duration however fast it is shown. Absent where moves take no simulated time.
         """
-        hh = self.console.hh
-        self.console.args.header = ['machine']
-        self.addCleanup(hh.set_pacing, hh.pacing)
+        console, hh = self.console, self.console.hh
+        console.args.header = ['machine']
+        self.addCleanup(console._set_realtime, console.args.realtime)
 
+        for factor, shown in ((1., 'realtime=x1'), (0.1, 'realtime=x10'), (0., 'realtime=instant')):
+            console._set_realtime(factor)
+            self.assertIn(shown, '\n'.join(console.header_lines()))
         hh.set_pacing(0.)
-        self.assertNotIn('realtime', '\n'.join(self.console.header_lines()))
-        hh.set_pacing(0.5)
-        self.assertIn('realtime=50%', '\n'.join(self.console.header_lines()))
-        hh.set_pacing(1.)
-        self.assertIn('realtime=100%', '\n'.join(self.console.header_lines()))
-        hh.set_pacing(0.)
-        self.assertNotIn('realtime', '\n'.join(self.console.header_lines()))
+        self.assertNotIn('realtime', '\n'.join(console.header_lines()))
+
+    def test_realtime_scales_the_wait_and_not_the_simulated_time(self):
+        """A 10s move is 10s on the simulator's clock at any speed; only the real wait changes."""
+        console, hh = self.console, self.console.hh
+        mq = hh.printer.lookup_object('motion_queuing')
+        module = sys.modules[type(mq).__module__]
+
+        class Clock:
+            now = slept = 0.
+            def monotonic(self):
+                return self.now
+            def sleep(self, seconds):
+                self.now += seconds
+                self.slept += seconds
+        self.addCleanup(console._apply_realtime)            # Last, once the rest is as it was
+        self.addCleanup(setattr, module, 'time', module.time)
+        self.addCleanup(setattr, console.args, 'wall', console.args.wall)
+        self.addCleanup(setattr, console.args, 'realtime', console.args.realtime)
+        console.args.wall = True
+
+        for factor, waited, slices in ((1., 10., 200), (0.1, 1., 20), (0., 0., 1)):
+            module.time = clock = Clock()
+            mq.pace_deadline = None
+            console._set_realtime(factor)
+            before = hh.reactor.monotonic()
+            steps = list(mq.pace_move(10., 5.))
+            self.assertAlmostEqual(hh.reactor.monotonic() - before, 10.)
+            self.assertAlmostEqual(clock.slept, waited)
+            self.assertEqual(len(steps), slices)
 
     def test_a_paced_preload_still_marks_the_gate_available(self):
         """
@@ -3093,7 +3118,7 @@ class TestTd1Simulation(unittest.TestCase):
 
     def _console(self, *argv):
         console = console_mod.Console(console_mod.parse_args(
-            ['--plain', '--no-log', '--header', 'off', '--pace', '0'] + list(argv)))
+            ['--plain', '--no-log', '--header', 'off', '--no-sim-time'] + list(argv)))
         self.addCleanup(console.close)
         console.boot()
         return console
@@ -3278,7 +3303,7 @@ class TestPromptRedraw(unittest.TestCase):
     def _console(self):
         console = console_mod.Console(console_mod.parse_args(
             ['--profile', self.PROFILE, '--plain', '--no-log', '--header', 'off',
-             '--pace', '0']))
+             '--no-sim-time']))
         self.addCleanup(console.close)
         console.boot()
         return console
@@ -3326,7 +3351,7 @@ class TestSharedNfcSimulation(unittest.TestCase):
 
     def setUp(self):
         self.console = console_mod.Console(console_mod.parse_args(
-            ['--plain', '--no-log', '--header', 'off', '--pace', '0']))
+            ['--plain', '--no-log', '--header', 'off', '--no-sim-time']))
         self.addCleanup(self.console.close)
         self.console.boot()
 
@@ -3487,7 +3512,7 @@ class TestToolheadMacrosTakeTime(unittest.TestCase):
         for profile, action in (('ercf_vvd', 'Cutting Tip'), ('tradrack', 'Forming Tip')):
             with self.subTest(profile=profile), no_tty():
                 console = console_mod.Console(console_mod.parse_args(
-                    ['--profile', profile, '--no-serve', '--no-log', '--plain', '--header', 'off', '--pace', '0']))
+                    ['--profile', profile, '--no-serve', '--no-log', '--plain', '--header', 'off', '--no-sim-time']))
                 self.addCleanup(console.close)
                 console.boot()
                 seen = set()
@@ -3500,7 +3525,7 @@ class TestToolheadMacrosTakeTime(unittest.TestCase):
     def test_a_purge_lasts_long_enough_to_be_seen_when_paced(self):
         with no_tty():
             console = console_mod.Console(console_mod.parse_args(
-                ['--profile', 'ercf_vvd', '--no-serve', '--no-log', '--plain', '--header', 'off', '--pace', '0']))
+                ['--profile', 'ercf_vvd', '--no-serve', '--no-log', '--plain', '--header', 'off', '--no-sim-time']))
             self.addCleanup(console.close)
             console.boot()
             seen = set()
@@ -3515,7 +3540,7 @@ class TestToolheadMovesArePaced(unittest.TestCase):
     def _console(self):
         with no_tty():
             console = console_mod.Console(console_mod.parse_args(
-                ['--profile', 'ercf_vvd', '--no-serve', '--no-log', '--plain', '--header', 'off', '--pace', '0']))
+                ['--profile', 'ercf_vvd', '--no-serve', '--no-log', '--plain', '--header', 'off', '--no-sim-time']))
         self.addCleanup(console.close)
         with no_tty():
             console.boot()
@@ -3559,7 +3584,7 @@ class TestCutBeforeTheExtruder(unittest.TestCase):
         """The gear tensions the filament for the cut and returns it after, so the cut check clears the hall sensor."""
         with no_tty():
             console = console_mod.Console(console_mod.parse_args(
-                ['--profile', 'qidi_plus4', '--no-serve', '--no-log', '--plain', '--header', 'off', '--pace', '0']))
+                ['--profile', 'qidi_plus4', '--no-serve', '--no-log', '--plain', '--header', 'off', '--no-sim-time']))
         self.addCleanup(console.close)
         with no_tty():
             console.boot()
@@ -3572,7 +3597,7 @@ class TestCutBeforeTheExtruder(unittest.TestCase):
     def test_a_cut_end_that_springs_clear_of_the_hall_sensor_is_recorded_after_the_cut(self):
         with no_tty():
             console = console_mod.Console(console_mod.parse_args(
-                ['--profile', 'qidi_plus4', '--no-serve', '--no-log', '--plain', '--header', 'off', '--pace', '0']))
+                ['--profile', 'qidi_plus4', '--no-serve', '--no-log', '--plain', '--header', 'off', '--no-sim-time']))
         self.addCleanup(console.close)
         with no_tty():
             console.boot()
@@ -3594,7 +3619,7 @@ class TestEncoderPosition(unittest.TestCase):
     def test_an_encoder_configured_before_the_shared_exit_counts_filament_that_has_not_reached_the_exit(self):
         with no_tty():
             console = console_mod.Console(console_mod.parse_args(
-                ['--profile', 'qidi_plus4', '--no-serve', '--no-log', '--plain', '--header', 'off', '--pace', '0']))
+                ['--profile', 'qidi_plus4', '--no-serve', '--no-log', '--plain', '--header', 'off', '--no-sim-time']))
         self.addCleanup(console.close)
         with no_tty():
             console.boot()
@@ -3611,7 +3636,7 @@ class TestLiveFilamentPosition(unittest.TestCase):
     def test_the_live_position_advances_through_a_paced_move_and_ends_where_it_was_sent(self):
         with no_tty():
             console = console_mod.Console(console_mod.parse_args(
-                ['--profile', 'ercf_vvd', '--no-serve', '--no-log', '--plain', '--header', 'off', '--pace', '0']))
+                ['--profile', 'ercf_vvd', '--no-serve', '--no-log', '--plain', '--header', 'off', '--no-sim-time']))
             self.addCleanup(console.close)
             console.boot()
             mmu, reactor = console.hh.mmu, console.hh.reactor
@@ -3630,7 +3655,7 @@ class TestIdleTimeoutStandIn(unittest.TestCase):
     def test_a_pause_after_a_load_reports_when_the_idle_timeout_expires_and_then_expires(self):
         with no_tty():
             console = console_mod.Console(console_mod.parse_args(
-                ['--profile', 'ercf_vvd', '--no-serve', '--no-log', '--plain', '--header', 'off', '--pace', '0']))
+                ['--profile', 'ercf_vvd', '--no-serve', '--no-log', '--plain', '--header', 'off', '--no-sim-time']))
             self.addCleanup(console.close)
             console.boot()
             hh = console.hh
@@ -3658,14 +3683,14 @@ class TestWebProfileRestart(unittest.TestCase):
             self.addCleanup(console.close)
             console.boot()
             console.bridge = WebUiBridge(console.hh, console._run_for_bridge, port=0)
-            self.assertEqual(console.hh.pacing, 1.)   # Real time unless asked otherwise
+            self.assertEqual(console.args.realtime, 1.)   # Real time unless asked otherwise
             with contextlib.redirect_stdout(io.StringIO()):
                 console.meta('/realtime 0.5')
             console._restart_for_web('boxturtle')
-            self.assertEqual(console.hh.pacing, 0.5)
+            self.assertEqual((console.args.realtime, console.hh.pacing), (0.5, 1.))
             with contextlib.redirect_stdout(io.StringIO()):
                 console.meta('/pace 0.25')       # The old name still works
-            self.assertEqual(console.hh.pacing, 0.25)
+            self.assertEqual(console.args.realtime, 0.25)
 
     def test_restart_rebinds_connected_telemetry_for_same_and_new_profile(self):
         from test.hh.webui_bridge import WebUiBridge
