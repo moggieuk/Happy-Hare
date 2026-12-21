@@ -2227,6 +2227,10 @@ class Console:
         gate = self._gate_argument('insert', args)
         mark = len(self.sink)
         self.fil.refill(gate, sync=False)
+        # A used up spool is replaced by a full one
+        mmu = self.hh.mmu
+        if mmu.gate_remaining_weight[gate] == 0 and mmu.gate_initial_weight[gate] > 0:
+            self.hh.run_gcode('MMU_GATE_MAP GATE=%d WEIGHT=%d QUIET=1' % (gate, mmu.gate_initial_weight[gate]))
         self.hh.place_filament(gate, position=TIP_AT_GATE, quiet=False)
         self._settle_moonraker()
         self._drain(mark)
