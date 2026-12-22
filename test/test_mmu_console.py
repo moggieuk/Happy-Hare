@@ -15,6 +15,7 @@
 import contextlib
 import gc
 import io
+import json
 import logging
 import os
 import shutil
@@ -3536,6 +3537,30 @@ class TestForcedEntrySensor(unittest.TestCase):
             self.console.meta('/sensor mmu_entry_1 auto')
         self.assertFalse(entry.present)
         self.assertEqual(hh.errors, [])
+
+
+class TestEventOutputWhileServing(unittest.TestCase):
+    def test_a_preload_started_from_the_web_ui_prints_its_first_line(self):
+        console = console_mod.Console(console_mod.parse_args(
+            ['--profile', 'kms', '--plain', '--no-log', '--header', 'off', '--serve', '0', '--live']))
+        self.addCleanup(console.close)
+        with contextlib.redirect_stdout(io.StringIO()):
+            console.boot()
+            console.meta('/remove 1')
+            console.advance(3.)                                 # A sensor is ignored just after it changes
+        console.live = console._at_prompt = True
+        console.bridge.clients.add(mock.Mock())
+        request = {'jsonrpc': '2.0', 'id': 1, 'method': 'sim.console.sensor',
+                   'params': {'name': 'mmu_entry_1', 'triggered': True}}
+        console.bridge.inbox.put((None, json.dumps(request), None))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(console_mod, 'raw_stdout', lambda: out), \
+                mock.patch('time.sleep'):
+            for _ in range(8):
+                console._last_tick = time.monotonic() - 1.
+                console._tick()
+        self.assertIn('Preloading gate 1...', out.getvalue())
+        self.assertIn('was not able to complete preload', out.getvalue())
 
 
 class TestWaitsTakeTime(unittest.TestCase):
