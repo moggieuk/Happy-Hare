@@ -759,7 +759,8 @@ class Console:
             self.hh.set_pacing(0.)
             return
         watched = self._wall_pacing() * self.args.realtime
-        self.hh.set_pacing(1., wall=watched, slices=None if watched else 1)
+        # callbacks: _finish_event_moves() runs them on
+        self.hh.set_pacing(1., wall=watched, slices=None if watched else 1, callbacks=True)
 
     def _restart_for_web(self, profile):
         bridge, previous = self.bridge, self.args.profile
@@ -1091,6 +1092,7 @@ class Console:
         # skips its clock assignment, so this also repairs a mid-flight clock.
         try:
             self.hh.reactor.advance(0.)
+            self._finish_event_moves()
         except Exception as exc:                    # noqa: BLE001
             print(error_line('reactor: %s' % exc, self.color))
             if self.bridge is not None:
@@ -1709,7 +1711,7 @@ class Console:
              '"off".'),
         )),
         ('Hardware', (
-            ('/sensor NAME on|off|enable|disable', 'trip a switch, or make Happy Hare ignore it',
+            ('/sensor NAME on|off|auto|enable|disable', 'hold a switch on or off, or make Happy Hare ignore it',
              'on/off drives the switch; enable/disable makes Happy Hare treat the sensor as '
              'not fitted.'),
             ('/selector [POS|gate N|home|end] [UNIT=n]',
@@ -1783,6 +1785,9 @@ class Console:
             return
         try:
             fn(rest)
+            mark = len(self.sink)
+            self._finish_event_moves()
+            self._drain(mark)
         except Exception as exc:                    # noqa: BLE001
             print(error_line('/%s: %s' % (name, exc), self.color))
 
@@ -1854,6 +1859,30 @@ class Console:
             # banks up, to be delivered in one burst by the next command
             self._settle_moonraker()
             left -= step
+
+    def _event_moves_parked(self):
+        parked = getattr(self.hh.printer, 'harness_pace_parked', 0)
+        return type(parked) is int and parked > 0
+
+    def _finish_event_moves(self):
+        """
+        Run the clock on until what a sensor event started has made its moves: a preload begins
+        in a reactor callback, where each move waits for its time and nothing else advances it.
+        Watched, it is shown at the realtime speed.
+        """
+        printer = self.hh.printer
+        watched = self.hh.pacing_wall
+        step = printer.lookup_object('motion_queuing').PACE_TICK if watched else 1.
+        observer = getattr(printer, 'harness_pace_observer', None)
+        deadline = time.monotonic()
+        while self._event_moves_parked():
+            self.hh.reactor.advance(step)
+            self._settle_moonraker()
+            if watched:
+                if observer is not None:
+                    observer()
+                deadline += step * watched
+                time.sleep(max(0., deadline - time.monotonic()))
 
     def _idle_clock(self, active=False):
         """
@@ -2093,11 +2122,12 @@ class Console:
         axis.place(target)
         print('    %s' % axis.describe())
 
-    _SENSOR_ACTIONS = ('on', 'off', 'enable', 'disable')
+    _SENSOR_ACTIONS = ('on', 'off', 'auto', 'enable', 'disable')
 
     def _meta_sensor(self, args):
         """
-        on/off drives the switch through its real button callback. enable/disable flips
+        on/off drives the switch through its real button callback and holds it there, as a stuck
+        switch would be, until 'auto' lets it follow the filament again. enable/disable flips
         runout_helper.sensor_enabled, which is exactly what Happy Hare's own ENABLE= does
         (extras/mmu/mmu_sensor_utils.py:267): a disabled sensor reports None instead of
         True/False and HH stops acting on it - the closest thing to "not fitted".
@@ -2112,7 +2142,11 @@ class Console:
         handle = self.hh.sensor(name)       # raises helpfully if unknown or ambiguous
         mark = len(self.sink)
         if action in ('on', 'off'):
+            self.fil.force(handle.name, action == 'on')
             handle.set(action == 'on')
+        elif action == 'auto':
+            self.fil.release(handle.name)
+            self.hh.reactor.advance(0.)
         else:
             handle.sensor.runout_helper.sensor_enabled = (action == 'enable')
             self.hh.reactor.advance(0.)
@@ -2253,6 +2287,7 @@ class Console:
     def _meta_insert(self, args):
         gate = self._gate_argument('insert', args)
         mark = len(self.sink)
+        self.fil.release(gate=gate, sync=False)
         self.fil.refill(gate, sync=False)
         self._replace_used_up_spool(gate)
         self.hh.place_filament(gate, position=TIP_AT_GATE, quiet=False)
@@ -2276,6 +2311,7 @@ class Console:
     def _meta_remove(self, args):
         gate = self._gate_argument('remove', args)
         mark = len(self.sink)
+        self.fil.release(gate=gate, sync=False)
         # A later insert is a new spool-backed strand, even after a /runout tail
         self.fil.refill(gate, sync=False)
         self.fil.remove(gate)
@@ -2289,6 +2325,7 @@ class Console:
 
     def _meta_place(self, args):
         gate = self._gate_argument('place', args, count=2)
+        self.fil.release(gate=gate, sync=False)
         self.fil.refill(gate, sync=False)
         if args[1].lower() == 'out':
             with self.hh.quiet_sensors():
@@ -2646,6 +2683,7 @@ class Console:
             mark = len(self.sink)
             try:
                 self.advance(dt)
+                self._finish_event_moves()
                 self._idle_clock()
             except Exception as exc:                # noqa: BLE001
                 # Stop rather than reprint the same failure on every tick.

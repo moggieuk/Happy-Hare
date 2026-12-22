@@ -3507,6 +3507,37 @@ class TestBufferAndEncoderCommands(unittest.TestCase):
 if __name__ == '__main__':
     unittest.main()
 
+class TestForcedEntrySensor(unittest.TestCase):
+    """Forcing an empty gate's entry sensor starts a preload that cannot find any filament."""
+
+    def setUp(self):
+        self.console = console_mod.Console(console_mod.parse_args(
+            ['--profile', 'kms', '--plain', '--no-log', '--header', 'off']))
+        self.addCleanup(self.console.close)
+        self.out = io.StringIO()
+        with contextlib.redirect_stdout(self.out):
+            self.console.boot()
+            self.console.meta('/remove 1')
+            self.console.advance(3.)                            # A sensor is ignored just after it changes
+
+    def test_the_preload_takes_its_time_and_the_sensor_holds_until_released(self):
+        hh = self.console.hh
+        entry = hh.sensor('mmu_entry_1')
+        before = hh.reactor.monotonic()
+        with contextlib.redirect_stdout(self.out):
+            self.console.meta('/sensor mmu_entry_1 on')
+            self.console.advance(1.)                            # The insert is acted on after a delay
+        # Two homing attempts of 300mm at 50mm/s
+        self.assertGreaterEqual(hh.reactor.monotonic() - before, 12.)
+        self.assertTrue(entry.present, 'the moves let the forced sensor go')
+        # Not empty: the sensor still says there is filament
+        self.assertEqual(hh.mmu.gate_maps.gate_status[1], -1)
+        with contextlib.redirect_stdout(self.out):
+            self.console.meta('/sensor mmu_entry_1 auto')
+        self.assertFalse(entry.present)
+        self.assertEqual(hh.errors, [])
+
+
 class TestToolheadMacrosTakeTime(unittest.TestCase):
     def test_cutting_and_forming_a_tip_last_long_enough_to_be_seen_when_paced(self):
         for profile, action in (('ercf_vvd', 'Cutting Tip'), ('tradrack', 'Forming Tip')):

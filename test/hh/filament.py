@@ -153,6 +153,7 @@ class FilamentPath:
         # gate -> (endstop landmark, distance) placing the encoder from a gate's configuration, or None
         self.encoder_offset = None
         self.tags = {}                  # gate -> Tag
+        self.forced = {}                # sensor name -> state it is held in, whatever the filament does
         self.tag_window = tag_window
         self._set_sensor = set_sensor
         self.history = []               # [(gate, delta, reason)] for debugging
@@ -440,6 +441,8 @@ class FilamentPath:
 
     def triggered(self, name, gate=None):
         """Would this sensor read triggered right now?"""
+        if name in self.forced:
+            return self.forced[name]
         if self.models_sensor(name):
             return self._buffer_triggered(name, gate)
         position = self.position(name)
@@ -453,6 +456,23 @@ class FilamentPath:
             return any(self.tail[g] <= position <= self.tip[g]
                        for g in self.gates_visible_to(name))
         return self.tail[target_gate] <= position <= self.tip[target_gate]
+
+    def force(self, name, state):
+        """
+        Hold a sensor in a state the filament does not give it, as a stuck switch would be, until
+        release(). Forcing it to what the filament gives it anyway holds nothing.
+        """
+        self.forced.pop(name, None)
+        if self.triggered(name) != bool(state):
+            self.forced[name] = bool(state)
+
+    def release(self, name=None, gate=None, sync=True):
+        """Let a sensor follow the filament again: the one named, a gate's own, or all of them."""
+        for held in list(self.forced):
+            if (name is None or held == name) and (gate is None or self.gate_of(held) == gate):
+                del self.forced[held]
+        if sync:
+            self.sync()
 
     def tag_detected(self, gate):
         reader_pos = self.layout.get('mmu_nfc')
