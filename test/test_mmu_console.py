@@ -3539,6 +3539,33 @@ class TestForcedEntrySensor(unittest.TestCase):
         self.assertEqual(hh.errors, [])
 
 
+class TestEventDuringACommand(unittest.TestCase):
+    def test_an_insert_during_a_tool_change_preloads_once_it_has_finished(self):
+        console = console_mod.Console(console_mod.parse_args(
+            ['--profile', 'kms', '--plain', '--no-log', '--header', 'off']))
+        self.addCleanup(console.close)
+        hh = None
+        with contextlib.redirect_stdout(io.StringIO()):
+            console.boot()
+            hh = console.hh
+            console.meta('/remove 2')
+            console.advance(3.)                                 # A sensor is ignored just after it changes
+
+            def push(eventtime):
+                hh.filament().force('mmu_entry_2', True)
+                hh.sensor('mmu_entry_2').set(True)
+                return hh.reactor.NEVER
+            hh.reactor.register_timer(push, hh.reactor.monotonic() + 3.)
+            mark = len(console.sink)
+            console.run_command('MMU_CHANGE_TOOL TOOL=1')
+            console._finish_event_moves()
+        said = [line for line in console.sink[mark:] if 'Preloading gate 2' in line or 'Load of' in line]
+        # Queued behind the tool change, as Klipper's gcode mutex would have it
+        self.assertEqual(len(said), 2, said)
+        self.assertIn('Load of', said[0])
+        self.assertIn('Preloading gate 2', said[1])
+
+
 class TestEventOutputWhileServing(unittest.TestCase):
     def test_a_preload_started_from_the_web_ui_prints_its_first_line(self):
         console = console_mod.Console(console_mod.parse_args(
