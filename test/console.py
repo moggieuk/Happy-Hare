@@ -840,10 +840,14 @@ class Console:
         """Run what the web UI has asked for, from under the prompt."""
         if self.bridge is None or not (self.bridge.has_pending_requests() or self.bridge.clients):
             return
+        mark = len(self.sink)
         if self.bridge.has_pending_requests():
             self._reprint(self.bridge.service)
         else:
-            self.bridge.service()                   # nothing to print, just the status push
+            self.bridge.service()                   # just the status push
+        # What an event said as it started, when serving the UI let it fall due
+        if len(self.sink) > max(mark, self._printed):
+            self._reprint(lambda: self._drain(mark))
 
     @staticmethod
     def _run_macro_body(macro, gcmd):
