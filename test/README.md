@@ -490,7 +490,12 @@ the honest answer for work that is deliberately not modelled.
 and there every toolhead move (`G0`-`G3`, the move back from a parked position) and `G4`
 dwell takes the time its own speed gives it: the longer of the XYZ and extruder distances
 over the feedrate, acceleration aside, with the extruder fed along as it goes. So a purge
-lasts as long as its `G1 E` moves say, not a round number. Moves issued from inside a
+lasts as long as its `G1 E` moves say, not a round number. The dwells Happy Hare itself asks
+for (a servo settling, the encoder catching up) take their time too, and so do heaters: a
+hotend heats at 3°C a second and cools at 1°C, any other heater at 0.5°C and 0.1°C, so
+`M109` and `TEMPERATURE_WAIT` wait as long as that takes and a heater that is turned off
+cools as the clock runs. A command that pauses (waiting on a TD-1, letting a sensor
+settle) runs the clock through the pause, so timers fire during it. Moves issued from inside a
 reactor callback are still immediate, and a `/print` job times its own moves in batches
 instead of one by one. The unit-test harness does none of this.
 
@@ -598,7 +603,8 @@ What is simulated:
   mode, with `G92` re-basing, go through the fake `gcode_move` to the toolhead and so into the
   filament model and the encoder while the gate is synced. XYZ only costs time.
 - **The extruder heater.** `M104`/`M109` (and `SET_HEATER_TEMPERATURE`/`TEMPERATURE_WAIT`) set
-  the target, and a wait arrives at it. The `machine` header shows `nozzle=temp/target`.
+  the target, and a wait arrives at it once the heater has had the time to get there. The
+  `machine` header shows `nozzle=temp/target`.
   Other heaters are ignored.
 - **Time.** Each move costs distance ÷ feedrate, `G4` costs its dwell, and the clock advances
   in half-second slices as the job plays, so timers fire across the print. Nothing sleeps, so
@@ -849,8 +855,8 @@ leaves the gate-0 gear pins empty and fails with `Invalid pin description ''`.
    renders the body, so `T1`, the print start/end and the park/cut sequences produce
    **silence**. Use `MMU_CHANGE_TOOL TOOL=1`. The console notices a bare `T<n>` and says so.
    The console executes the reference purge macros as individual G1 moves.
-   `MMU_COLD_PULL` is another exception: the console runs its body and simulates its
-   heater waits instantly so the complete maintenance workflow can be exercised. `/print job`
+   `MMU_COLD_PULL` is another exception: the console runs its body, heater waits included,
+   so the complete maintenance workflow can be exercised. `/print job`
    is the other: while a job plays, `T<n>` and the print start/end macros run for real.
 2. **A physical selector must be calibrated and homed before it can select a gate.** The
    console does that for you at startup (`boot(calibrate=True, pre_bootup=...)`);

@@ -250,10 +250,15 @@ class VirtualReactor:
     def _sys_pause(self, waketime):
         """
         pause() outside a running dispatch. Real Klipper time.sleep()s here; we jump
-        the virtual clock instead so a pause during config load or bootup is free.
+        the virtual clock instead so a pause during config load or bootup is free, unless
+        the simulator has asked to spend the time itself (sys_pause_hook).
         """
         if waketime > self._now and waketime < self.NEVER:
-            self._now = waketime
+            # The simulator runs the clock through the pause, so timers fire as they fall due
+            hook = getattr(self, 'sys_pause_hook', None)
+            if hook is not None:
+                hook(waketime - self._now)
+            self._now = max(self._now, waketime)
         return self._now
 
     def pause(self, waketime):
