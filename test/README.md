@@ -450,7 +450,11 @@ so this is HH's own arithmetic, not an invented number.
 same at every setting. The `machine` header carries it as a speed next to the clock:
 `realtime=x1`, `realtime=x10`, `realtime=instant`.
 
-`--no-sim-time` turns the simulated time off as well: an `MMU_LOAD` finishes withouThe pacer advances the reactor, which **runs timers** (a `pause()` would only jump the clock,
+`--no-sim-time` turns the simulated time off as well: an `MMU_LOAD` finishes without the
+virtual clock moving at all, and nothing time-driven is observable. It is what most of the test
+suite runs with, and the header then has no `realtime=` field.
+
+The pacer advances the reactor, which **runs timers** (a `pause()` would only jump the clock,
 see `reactor._sys_pause`). That is the whole point.
 
 An operation a sensor starts, such as the preload after an insert, runs inside a reactor
@@ -462,10 +466,6 @@ so their event-started moves still take no time.
 What an event starts also **queues behind a command that is still running**, as it does on
 Klipper's G-code mutex: filament pushed into a gate in the middle of a tool change is preloaded
 once the tool change has finished, not from inside it.
-
- whole point. It cannot run inside a reactor callback, so
-it no-ops there; top-level dispatch, which is what the console and the tests use, is where
-pacing applies.
 
 **Virtual time is free** — advancing the clock 11 seconds costs milliseconds. The wait is what
 takes real time, and it happens at an interactive prompt and never in a script, a pipe or the
