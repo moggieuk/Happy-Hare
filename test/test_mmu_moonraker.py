@@ -557,6 +557,20 @@ class TestBackendGate(unittest.TestCase):
             hh.close()
 
 
+class TestLaneDataFilamentIdField(MoonrakerTestCase):
+    SPOOLS = (dict(extra={'orca_filament_id': 'MY_PLA'}), dict())
+    KWARGS = dict(options={'lane_data_filament_id_field': 'orca_filament_id'})
+
+    def test_filament_id_comes_from_the_named_extra_field(self):
+        self.hh.klippy.extra_status = {'gate_status': [1, 1, 0, 0], 'gate_material': ['PLA', 'PLA', '', '']}
+
+        self.hh.call_remote('moonraker_push_lane_data', gate_ids=[(0, 1), (1, 2)])
+
+        lanes = self.hh.server.database.store['lane_data']
+        self.assertEqual(lanes['lane0']['filament_id'], 'MY_PLA')
+        self.assertEqual(lanes['lane1']['filament_id'], self.hh.db.spools[2]['filament']['id']) # Field not set
+
+
 class TestLaneData(MoonrakerTestCase):
 
     def test_available_gate_without_spool_id_keeps_local_metadata(self):

@@ -92,7 +92,7 @@ MIN_SM_VER       = (0, 18, 1)
 
 PRINTER_NAME_HEADER = 'X-Printer-Name'  # sent with every request to the configured Spoolman server
 
-LIVE_DETAIL_KEYS = ('material', 'color', 'name', 'temp', 'bed_temp', 'vendor', 'filament_id', 'rfids') # Forwarded to Klipper; weight isn't
+LIVE_DETAIL_KEYS = ('material', 'color', 'name', 'temp', 'bed_temp', 'vendor', 'filament_id', 'slicer_filament_id', 'rfids') # Forwarded to Klipper; weight isn't
 LIVE_OWN_WRITE_WINDOW = 5.0        # Seconds to ignore Spoolman events for a spool Happy Hare just wrote (its own echo)
 LIVE_RETRY_MAX = 60.0              # Longest wait between live-update reconnect attempts
 LIVE_PING_INTERVAL = 30.0          # Seconds between websocket pings (and to wait for a pong) to detect a dead connection
@@ -261,6 +261,8 @@ class MmuServer:
         # Options
         self.update_location = self.config.getboolean("update_spoolman_location", True)
         self.live_updates = self.config.getboolean("spoolman_live_updates", True)
+        # Spoolman filament extra field holding the slicer's preset id (e.g. orca_filament_id) for lane data
+        self.lane_data_filament_id_field = self.config.get("lane_data_filament_id_field", None)
         self._tigertag_task = None # Runs while nfc_tigertag_registry is on
         self._tigertag_schema = None
         self._tigertag_wanted = False
@@ -1247,6 +1249,17 @@ class MmuServer:
             return not summary['errors']
 
 
+    def _get_slicer_filament_id(self, filament) -> str:
+        if not self.lane_data_filament_id_field:
+            return ''
+        raw = (filament.get('extra') or {}).get(self.lane_data_filament_id_field)
+        try:
+            value = json.loads(raw) if isinstance(raw, str) else None # Extra fields are JSON encoded
+        except ValueError:
+            value = raw
+        return value.strip() if isinstance(value, str) else ''
+
+
     def _get_filament_attr(self, spool_info) -> dict:
         spool_id = spool_info["id"]
         filament = spool_info["filament"]
@@ -1259,13 +1272,14 @@ class MmuServer:
         bed_temp = filament.get('settings_bed_temp', '')
         vendor = filament.get('vendor', {}).get('name', '')
         filament_id = filament.get('id', '')
+        slicer_filament_id = self._get_slicer_filament_id(filament)
         rfid_uids = self._get_spool_uid_list(spool_info)
         rfids = ','.join(rfid_uids)
         # Net filament weights in grams (-1 if unknown). A spool without its own initial weight is
         # assumed to have started with the filament's nominal net weight
         remaining_weight = round(self._to_float(spool_info.get('remaining_weight'), -1))
         initial_weight = round(self._to_float(spool_info.get('initial_weight'), self._to_float(filament.get('weight'), -1)))
-        return {'spool_id': spool_id, 'material': material, 'color': color_hex, 'name': name, 'temp': temp, 'bed_temp': bed_temp, 'vendor': vendor, 'filament_id': filament_id, 'rfids': rfids,
+        return {'spool_id': spool_id, 'material': material, 'color': color_hex, 'name': name, 'temp': temp, 'bed_temp': bed_temp, 'vendor': vendor, 'filament_id': filament_id, 'slicer_filament_id': slicer_filament_id, 'rfids': rfids,
                 'remaining_weight': remaining_weight, 'initial_weight': initial_weight}
 
 
@@ -1498,7 +1512,7 @@ class MmuServer:
                 if spool_id < 0:
                     gate_dict[gate] = {'spool_id': -1}
                 elif self.spool_location.get(spool_id):
-                    gate_dict[gate] = self.spool_location.get(spool_id)[2].copy()
+                    gate_dict[gate] = {k: v for k, v in self.spool_location.get(spool_id)[2].items() if k != 'slicer_filament_id'} # Lane data only
                 else:
                     await self._log_n_send(f"SpoolId {spool_id} not found in Spoolman", error=True, silent=False)
             if not gate_dict:
@@ -2975,7 +2989,7 @@ class MmuServer:
                         "scan_time": None, # Happy Hare does not record when a gate was measured
                         "lane": str(lane), # currently orca reads this as a string, but it is actually an int representing the gate number
                         "spool_id": spool_id if spool_id > 0 else None,
-                        "filament_id": spool_attrs.get('filament_id', None) or None
+                        "filament_id": spool_attrs.get('slicer_filament_id') or spool_attrs.get('filament_id', None) or None
                     }
 
                 batch_data[lane_key] = lane_data
