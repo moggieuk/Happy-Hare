@@ -24,6 +24,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
+import greenlet
 import re, shlex, logging
 
 
@@ -144,6 +145,7 @@ class GCodeDispatch:
         # _sys_pause returns immediately, so __enter__ spins forever. Real klipper never
         # sees this because its reactor never stops; our pump has an edge.
         self.mutex = printer.get_reactor().mutex()
+        self.script_owner = None
         # Klipper keeps TWO handler dicts: ready_gcode_handlers is everything, and
         # base_gcode_handlers only the when_not_ready subset that works before klippy:ready.
         # MMU_HELP enumerates ready_gcode_handlers to find the non-Happy-Hare commands
@@ -265,8 +267,38 @@ class GCodeDispatch:
     def run_script_from_command(self, script):
         self._run(script)
 
+    # How often a queued script looks again for the running one to have finished
+    QUEUE_POLL = 0.05
+
     def run_script(self, script):
-        self._run(script)
+        """
+        Run a script, behind whichever one is already running where that can be waited for.
+
+        Klipper serializes scripts on its mutex, so one started by an event (a sensor's insert
+        or runout) waits for the command in progress. Here that is done only for a script
+        started inside a reactor callback, and only where somebody keeps the clock running for
+        callbacks (harness_pace_callbacks, the simulator): the waiter pauses, and whoever runs
+        the clock sees it counted in harness_pace_parked.
+        """
+        printer = self.printer
+        reactor = printer.get_reactor()
+        me = greenlet.getcurrent()
+        if (self.script_owner not in (None, me) and reactor.in_dispatch()
+                and getattr(printer, 'harness_pace_callbacks', False)):
+            printer.harness_pace_parked = getattr(printer, 'harness_pace_parked', 0) + 1
+            try:
+                while self.script_owner is not None:
+                    reactor.pause(reactor.monotonic() + self.QUEUE_POLL)
+            finally:
+                printer.harness_pace_parked -= 1
+        owner = self.script_owner is None
+        if owner:
+            self.script_owner = me
+        try:
+            self._run(script)
+        finally:
+            if owner:
+                self.script_owner = None
 
     def _run(self, script):
         for line in script.split('\n'):

@@ -459,6 +459,10 @@ on a printer, and the console runs the clock on until they are done
 (`Console._finish_event_moves`). Tests that set pacing through the harness do not ask for this,
 so their event-started moves still take no time.
 
+What an event starts also **queues behind a command that is still running**, as it does on
+Klipper's G-code mutex: filament pushed into a gate in the middle of a tool change is preloaded
+once the tool change has finished, not from inside it.
+
  whole point. It cannot run inside a reactor callback, so
 it no-ops there; top-level dispatch, which is what the console and the tests use, is where
 pacing applies.
