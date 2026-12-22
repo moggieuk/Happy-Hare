@@ -752,15 +752,22 @@ class WebUiBridge:
     def rpc_sim_console_sensor(self, conn, params):
         name = params.get('name')
         sensors = self.session.mmu.sensor_manager.get_sensor_states(all_sensors=True)
-        enabled, triggered = params.get('enabled'), params.get('triggered')
-        if name not in sensors or not (isinstance(enabled, bool) or isinstance(triggered, bool)):
-            raise RpcError('Choose an available sensor and an enabled or triggered state')
+        enabled, triggered, follow = params.get('enabled'), params.get('triggered'), params.get('follow')
+        if name not in sensors or not (isinstance(enabled, bool) or isinstance(triggered, bool) or follow is True):
+            raise RpcError('Choose an available sensor and an enabled or triggered state, or to follow the filament')
+        model = self.session.filament()
         if isinstance(enabled, bool):
             self.run_gcode('MMU_SENSORS SENSOR=%s ENABLE=%d' % (name, enabled))
         if isinstance(triggered, bool):
+            # Held, as a stuck switch would be, until it is told to follow the filament again
+            model.force(name, triggered)
             self.session.sensor(name).set(triggered)
+        elif follow is True:
+            model.release(name)
+            self.session.reactor.advance(0.)
         helper = sensors[name][1].runout_helper
-        return {'enabled': bool(helper.sensor_enabled), 'triggered': bool(helper.filament_present)}
+        return {'enabled': bool(helper.sensor_enabled), 'triggered': bool(helper.filament_present),
+                'forced': name in model.forced}
 
     def rpc_sim_console_restart(self, conn, params):
         from test.hh.profiles import CONSOLE_PROFILES

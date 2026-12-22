@@ -265,7 +265,7 @@ the log away instead of repainting it. The meta-commands, as `/help` groups them
 | `/tag [UID [GATE\|UNIT]]` | present an NFC tag, addressed as `MMU_NFC` addresses one. A **gate** puts it on that gate's filament; a **unit** holds it on that unit's shared reader (`off` takes it away). Bare `/tag` lists the readers and the UIDs the fake Spoolman knows |
 | `/td1 [TD [RRGGBB]] [GATE\|SERIAL]` | hold filament measuring TD in front of a TD-1 scanner; `off` takes it away, no argument reports what each one sees. An in-path scanner reads the filament loaded past it by itself (the gate's color, a TD from how light it is, each within 5% as a real measurement would be), and `MMU_TD1 READ=1` reports it; presenting overrides that until `off` |
 | **Hardware** | |
-| `/sensor NAME on\|off\|enable\|disable` | `on/off` drives the switch through its real button callback; `enable/disable` flips `sensor_enabled` so Happy Hare treats it as **not fitted** |
+| `/sensor NAME on\|off\|auto\|enable\|disable` | `on/off` drives the switch through its real button callback and holds it there, as a stuck switch would be, until `auto` lets it follow the filament again (`/insert`, `/remove` and `/place` release a gate's own sensors); `enable/disable` flips `sensor_enabled` so Happy Hare treats it as **not fitted** |
 | `/selector [POS\|gate N\|home\|end] [UNIT=n]` | show where the selector carriage is, or move it as you would by hand |
 | `/buffer [NAME] [RANGE=mm] [MAXRANGE=mm] [SPRING=none\|tension\|neutral\|compression]` | show or change a sync-feedback buffer by object name (omit NAME when there is one); the Happy Hare Console follows the change |
 | `/encoder [NAME] [RESOLUTION=mm] …` | show or change an encoder's runtime numeric settings; `/encoder NAME` lists them |
@@ -450,12 +450,16 @@ so this is HH's own arithmetic, not an invented number.
 same at every setting. The `machine` header carries it as a speed next to the clock:
 `realtime=x1`, `realtime=x10`, `realtime=instant`.
 
-`--no-sim-time` turns the simulated time off as well: an `MMU_LOAD` finishes without the
-virtual clock moving at all, and nothing time-driven is observable. It is what most of the test
-suite runs with, and the header then has no `realtime=` field.
+`--no-sim-time` turns the simulated time off as well: an `MMU_LOAD` finishes withouThe pacer advances the reactor, which **runs timers** (a `pause()` would only jump the clock,
+see `reactor._sys_pause`). That is the whole point.
 
-The pacer advances the reactor, which **runs timers** (a `pause()` would only jump the clock,
-see `reactor._sys_pause`). That is the whole point. It cannot run inside a reactor callback, so
+An operation a sensor starts, such as the preload after an insert, runs inside a reactor
+callback, where the clock cannot be advanced. Its moves wait for their time there, as they do
+on a printer, and the console runs the clock on until they are done
+(`Console._finish_event_moves`). Tests that set pacing through the harness do not ask for this,
+so their event-started moves still take no time.
+
+ whole point. It cannot run inside a reactor callback, so
 it no-ops there; top-level dispatch, which is what the console and the tests use, is where
 pacing applies.
 

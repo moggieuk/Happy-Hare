@@ -1382,7 +1382,7 @@ class Session:
             })
         return spools
 
-    def set_pacing(self, factor, wall=None, slices=None):
+    def set_pacing(self, factor, wall=None, slices=None, callbacks=False):
         """
         How much of each move's real duration to spend in virtual time. Returns the factor.
 
@@ -1403,13 +1403,15 @@ class Session:
 
         Only meaningful for commands dispatched at TOP LEVEL (the console, and the tests):
         the pacer advances the reactor, which is illegal inside a reactor callback and is
-        skipped there. See PrinterMotionQueuing._pace.
+        skipped there. With `callbacks` a move made inside one waits for its time instead, and
+        the caller must keep advancing the clock until it is done, as the console does.
         """
         factor = max(0., float(factor))
         self.printer.harness_pacing = factor
         if wall is not None:
             self.printer.harness_pace_wall = max(0., float(wall))
         self.printer.harness_pace_max_slices = slices
+        self.printer.harness_pace_callbacks = callbacks
         return factor
 
     @property
