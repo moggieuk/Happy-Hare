@@ -597,6 +597,8 @@ class Console:
             self.hh.printer.add_object('fan', types.SimpleNamespace(get_status=lambda eventtime=None: {'speed': 0.}))
         # These bodies are toolhead moves: paced, each takes the time its own speeds give it
         self.hh.printer.harness_pace_toolhead = True
+        # Heaters take time to get to temperature, and cool when off
+        self.hh.printer.harness_thermal = True
         self.cut_rng = random.Random((a.seed or 0) + 5)
         self.cut_fresh = False
         self.cutter_telemetry_unsubscribe = self.hh.mmu.movement_telemetry.subscribe(self._on_cutter_telemetry)
@@ -655,6 +657,8 @@ class Console:
         # Without this HH auto-heats and reports it through log_error, which lands in the
         # error list and makes a clean session look dirty (bootstrap.py:464).
         self.hh.heat_extruder(a.temp)
+        # A command that pauses lets the clock run, as its moves do
+        self.hh.reactor.sys_pause_hook = self._pause_in_command
 
         # A live fake Moonraker + Spoolman, seeded to agree with the primed gate map. Without
         # it every call Happy Hare makes to Moonraker goes into the void, so an NFC read ends
@@ -1883,6 +1887,10 @@ class Console:
                     observer()
                 deadline += step * watched
                 time.sleep(max(0., deadline - time.monotonic()))
+
+    def _pause_in_command(self, duration):
+        for _ in self.hh.printer.lookup_object('motion_queuing').pace_move(duration, 0.):
+            pass
 
     def _idle_clock(self, active=False):
         """

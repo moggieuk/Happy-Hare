@@ -3538,6 +3538,51 @@ class TestForcedEntrySensor(unittest.TestCase):
         self.assertEqual(hh.errors, [])
 
 
+class TestWaitsTakeTime(unittest.TestCase):
+    """What a printer waits for, the simulator waits for."""
+
+    def setUp(self):
+        self.console = console_mod.Console(console_mod.parse_args(
+            ['--profile', 'kms', '--plain', '--no-log', '--header', 'off']))
+        self.addCleanup(self.console.close)
+        self.out = io.StringIO()
+        with contextlib.redirect_stdout(self.out):
+            self.console.boot()
+
+    def test_a_dwell_takes_its_time(self):
+        hh = self.console.hh
+        before = hh.reactor.monotonic()
+        hh.mmu.movequeue_dwell(2.)
+        self.assertAlmostEqual(hh.reactor.monotonic() - before, 2., places=3)
+
+    def test_timers_run_while_a_command_pauses(self):
+        reactor = self.console.hh.reactor
+        fired = []
+        def timer(eventtime):
+            fired.append(eventtime)
+            return reactor.NEVER
+        start = reactor.monotonic()
+        reactor.register_timer(timer, start + 1.)
+        reactor.pause(start + 2.)
+        self.assertAlmostEqual(reactor.monotonic() - start, 2., places=3)
+        self.assertEqual(len(fired), 1, 'the pause skipped over a timer that was due')
+
+    def test_a_heater_takes_time_to_heat_and_cools_when_off(self):
+        hh = self.console.hh
+        heater = hh.printer.lookup_object('extruder').get_heater()
+        start = heater.smoothed_temp
+        before = hh.reactor.monotonic()
+        with contextlib.redirect_stdout(self.out):
+            self.console.run_command('M109 S%d' % (start + 30))
+        self.assertAlmostEqual(heater.smoothed_temp, start + 30)
+        self.assertAlmostEqual(hh.reactor.monotonic() - before, 30 / heater.heat_rate, places=3)
+        with contextlib.redirect_stdout(self.out):
+            self.console.run_command('M104 S0')
+            self.console.advance(10.)
+        self.assertAlmostEqual(heater.smoothed_temp, start + 30 - 10 * heater.cool_rate, places=3)
+        self.assertEqual(hh.errors, [])
+
+
 class TestToolheadMacrosTakeTime(unittest.TestCase):
     def test_cutting_and_forming_a_tip_last_long_enough_to_be_seen_when_paced(self):
         for profile, action in (('ercf_vvd', 'Cutting Tip'), ('tradrack', 'Forming Tip')):

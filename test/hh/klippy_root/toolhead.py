@@ -181,20 +181,19 @@ class ToolHead:
         self.move(newpos, speed)
 
     def dwell(self, delay):
+        # Recorded, and waited only where the simulator paces toolhead moves: otherwise the
+        # virtual clock only moves when the harness advances it
         self.dwells.append(delay)
+        mq = self.printer.lookup_object('motion_queuing', None)
+        if getattr(self.printer, 'harness_pace_toolhead', False) and mq is not None:
+            for _ in mq.pace_move(delay, 0.):
+                pass
 
     def wait_moves(self):
         self.waits += 1
 
     def cmd_G4(self, gcmd):
-        # Recorded, and waited only where the simulator paces toolhead moves: otherwise the
-        # virtual clock only moves when the harness advances it
-        delay = gcmd.get_float('P', 0., minval=0.) / 1000.
-        self.dwell(delay)
-        mq = self.printer.lookup_object('motion_queuing', None)
-        if getattr(self.printer, 'harness_pace_toolhead', False) and mq is not None:
-            for _ in mq.pace_move(delay, 0.):
-                pass
+        self.dwell(gcmd.get_float('P', 0., minval=0.) / 1000.)
 
     def cmd_M400(self, gcmd):
         self.wait_moves()
