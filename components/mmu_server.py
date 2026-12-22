@@ -261,8 +261,8 @@ class MmuServer:
         # Options
         self.update_location = self.config.getboolean("update_spoolman_location", True)
         self.live_updates = self.config.getboolean("spoolman_live_updates", True)
-        # Spoolman filament extra field holding the slicer's preset id (e.g. orca_filament_id) for lane data
-        self.lane_data_filament_id_field = self.config.get("lane_data_filament_id_field", None)
+        # Spoolman filament extra field holding the slicer's preset id for lane data (empty to disable)
+        self.lane_data_filament_id_field = self.config.get("lane_data_filament_id_field", "orca_filament_id").strip()
         self._tigertag_task = None # Runs while nfc_tigertag_registry is on
         self._tigertag_schema = None
         self._tigertag_wanted = False

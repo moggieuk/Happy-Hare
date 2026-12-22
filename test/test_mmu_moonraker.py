@@ -559,9 +559,8 @@ class TestBackendGate(unittest.TestCase):
 
 class TestLaneDataFilamentIdField(MoonrakerTestCase):
     SPOOLS = (dict(extra={'orca_filament_id': 'MY_PLA'}), dict())
-    KWARGS = dict(options={'lane_data_filament_id_field': 'orca_filament_id'})
 
-    def test_filament_id_comes_from_the_named_extra_field(self):
+    def test_filament_id_comes_from_the_orca_extra_field(self):
         self.hh.klippy.extra_status = {'gate_status': [1, 1, 0, 0], 'gate_material': ['PLA', 'PLA', '', '']}
 
         self.hh.call_remote('moonraker_push_lane_data', gate_ids=[(0, 1), (1, 2)])
