@@ -54,17 +54,13 @@ class MmuDryRotateCommand(BaseCommand):
         mmu = self.mmu
         em = mmu_unit.environment_manager
         finish = bool(gcmd.get_int('FINISH', 0, minval=0, maxval=1))
+        action = em.finish_loaded_rotation if finish else em.run_loaded_rotation
 
         if not mmu.is_enabled:
             # Nothing moves: a finish only reports a gate left in the bowden, a step just clears its queued flag
-            if finish:
-                em.finish_loaded_rotation()
-            else:
-                em.run_loaded_rotation()
+            action()
             return
 
+        # As for other load/unload commands: restore gear sync and grip state after the moves
         with mmu.wrap_sync_gear_to_extruder():
-            if finish:
-                em.finish_loaded_rotation()
-            else:
-                em.run_loaded_rotation()
+            action()

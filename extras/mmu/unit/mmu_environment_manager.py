@@ -33,16 +33,18 @@
 # is initiated with this option. IMPORTANT: filament must be removed from the MMU inlet and
 # fastened to the spool and the GATES parameter must be supplied.
 #
-# Rotation of loaded gates (ROTATE=2, type-B MMU with an eSpooler or a gear that turns the spool):
-# while the toolhead is empty and no print is running, the loaded gates being dried are rotated one
-# at a time. A gate is loaded part way into the bowden ('heater_rotate_distance' at a time, every
-# 'heater_rotate_interval' minutes) which pulls its spool round, until it has been fed half the
-# bowden length. It is then unloaded back to its gate (the eSpooler or the gear rewinds it) and the
-# next loaded gate starts, looping until the cycle ends. Empty gates are still rotated as for
-# ROTATE=1, though a gear-turned empty spool waits while a loaded gate is in the bowden, since
-# turning it selects its gate. When the cycle ends the gate being fed
-# is unloaded and the gate selected before is selected again. A tool change or unload stops the
-# rotation of loaded gates for the rest of the cycle, unloading the gate being fed first.
+# Rotation of loaded gates (ROTATE=2): needs a type-B MMU (VirtualSelector) with a calibrated
+# bowden whose gear grips the filament ('filament_always_gripped', an eSpooler or a gear that turns
+# the spool). While the toolhead is empty and no print is running, the loaded gates being dried are
+# rotated one at a time. A gate is loaded part way into the bowden ('heater_rotate_distance' at a
+# time, every 'heater_rotate_interval' minutes), which pulls its spool round, until it has been fed
+# half the bowden length. It is then unloaded back to its gate with a normal unload (the eSpooler or
+# the gear rewinds the spool) and the next loaded gate starts, looping until the cycle ends. Empty
+# gates are still rotated as for ROTATE=1 if the unit can turn an empty spool, though a gear-turned
+# empty spool waits while a loaded gate is in the bowden, since turning it selects its gate. When
+# the cycle ends the gate being fed is unloaded and the gate selected before is selected again. A
+# print start, tool change or unload stops the rotation of loaded gates for the rest of the cycle,
+# unloading the gate being fed first.
 #
 # Implements printer variables:
 #   drying_state   [{string} : list indexed by gate with values:
@@ -80,7 +82,7 @@ ENV_SENSOR_CHIPS = ["bme280", "htu21d", "sht3x", "lm75", "aht10"]
 
 # MMU_HEATER ROTATE= modes
 ROTATE_EMPTY  = 1 # Rotate empty gates (filament end fastened to the spool)
-ROTATE_LOADED = 2 # Also rotate loaded gates by feeding them part way into the bowden (type-B)
+ROTATE_LOADED = 2 # Also rotate loaded gates by feeding them part way into the bowden (type-B, gripping gear)
 
 DRY_ROTATE_GCODE = "__MMU_DRY_ROTATE"
 
@@ -1470,7 +1472,7 @@ class MmuEnvironmentManager:
 
     def _walk_unload(self):
         """
-        Unload the gate being rotated back to its gate (the eSpooler rewinds the spool)
+        Unload the gate being rotated back to its gate (the eSpooler, or the gear, rewinds the spool)
         """
         gate, fed = self._walk_gate, self._walk_fed
         self.mmu.log_info("Rotating spool in gate %d for drying: unloading it from the bowden..." % gate)
@@ -1548,8 +1550,10 @@ class MmuEnvironmentManager:
 
     def _rotate_spools_in_gates(self, gates):
         """
-        eSpooler-driven spool rotation.
-        Move the spools in the retract direction a small distance, 90 degrees is perfect
+        Rotation of empty spools, by eSpooler or by a gear that turns the spool.
+        Move the spools in the retract direction a small distance, 90 degrees is perfect.
+        Callers check can_rotate_empty_spools() first: without a gear that turns the spool this
+        assumes an eSpooler
         """
         if self.mmu_unit.gear_rotates_spool and self.mmu.is_in_print():
             self._rotate_gears_in_print(gates)

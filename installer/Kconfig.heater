@@ -174,7 +174,9 @@ if MMU_HAS_HEATER
       default 5
       depends on MMU_HAS_ESPOOLER || MMU_GEAR_ROTATES_SPOOL || MMU_CAN_ROTATE_LOADED_SPOOLS
       help
-        Interval in minutes to rotate filament (requires the filament end attached to spool)
+        Interval in minutes to rotate spools. Empty gates (ROTATE=1) need the
+        filament end secured to the spool. Loaded gates (ROTATE=2) are rotated
+        one at a time with a partial load and unload
 
     config PARAM_HEATER_ROTATE_DISTANCE
       float "Rotate distance           "
@@ -193,7 +195,8 @@ if MMU_HAS_HEATER
       depends on MMU_GEAR_ROTATES_SPOOL || MMU_HAS_ESPOOLER || MMU_CAN_ROTATE_LOADED_SPOOLS
       help
         Speed in mm/s of the rotation move. 0 uses the default gear speed.
-        With ROTATE=2 the first move of each loaded gate is a normal load
+        With ROTATE=2 the first move of each loaded gate is a normal load,
+        at the usual load speeds, and only the feeds after it use this speed
 
     config PARAM_HEATER_ROTATE_IN_PRINT
       boolint "EXPERIMENTAL: Rotate while printing?"
