@@ -16,8 +16,8 @@
 #   PARAM_HEATER_PAUSE_TEMP
 #   PARAM_HEATER_VENT_OPEN_ANGLE, PARAM_HEATER_VENT_CLOSE_ANGLE, PARAM_HEATER_VENT_RUN_FAN,
 #   PARAM_HEATER_VENT_DURATION, PARAM_HEATER_VENT_SERVO_DURATION
-#   PARAM_HEATER_ROTATE_INTERVAL (if MMU_HAS_ESPOOLER or MMU_GEAR_ROTATES_SPOOL)
-#   PARAM_HEATER_ROTATE_DISTANCE, PARAM_HEATER_ROTATE_SPEED (if MMU_GEAR_ROTATES_SPOOL)
+#   PARAM_HEATER_ROTATE_INTERVAL (if MMU_HAS_ESPOOLER, MMU_GEAR_ROTATES_SPOOL or MMU_CAN_ROTATE_LOADED_SPOOLS)
+#   PARAM_HEATER_ROTATE_DISTANCE, PARAM_HEATER_ROTATE_SPEED (same)
 #   PARAM_HEATER_ROTATE_IN_PRINT (if MMU_GEAR_ROTATES_SPOOL and MULTIGEAR)
 #
 # Heater fan parameter tokens:
@@ -172,14 +172,14 @@ if MMU_HAS_HEATER
     config PARAM_HEATER_ROTATE_INTERVAL
       float "Rotate interval           "
       default 5
-      depends on MMU_HAS_ESPOOLER || MMU_GEAR_ROTATES_SPOOL
+      depends on MMU_HAS_ESPOOLER || MMU_GEAR_ROTATES_SPOOL || MMU_CAN_ROTATE_LOADED_SPOOLS
       help
         Interval in minutes to rotate filament (requires the filament end attached to spool)
 
     config PARAM_HEATER_ROTATE_DISTANCE
       float "Rotate distance           "
       default 100
-      depends on MMU_GEAR_ROTATES_SPOOL || MMU_HAS_ESPOOLER
+      depends on MMU_GEAR_ROTATES_SPOOL || MMU_HAS_ESPOOLER || MMU_CAN_ROTATE_LOADED_SPOOLS
       help
         Gear move in mm that turns a spool at every rotation. With a gear
         that turns the spool it is the retract of each empty gate. With
@@ -190,7 +190,7 @@ if MMU_HAS_HEATER
     config PARAM_HEATER_ROTATE_SPEED
       float "Rotate speed              "
       default 0
-      depends on MMU_GEAR_ROTATES_SPOOL || MMU_HAS_ESPOOLER
+      depends on MMU_GEAR_ROTATES_SPOOL || MMU_HAS_ESPOOLER || MMU_CAN_ROTATE_LOADED_SPOOLS
       help
         Speed in mm/s of the rotation move. 0 uses the default gear speed.
         With ROTATE=2 the first move of each loaded gate is a normal load

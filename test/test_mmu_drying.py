@@ -1057,6 +1057,44 @@ class TestDryingRotationOfLoadedGatesOnAGearTurnedUnit(TestDryingRotationOfLoade
         self.assertEqual(self.hh.errors, [])
 
 
+class TestDryingRotationOfLoadedGatesOnAGrippedUnit(TestDryingRotationOfLoadedGates):
+    """A QIDI Box set up as vendor 'Other' with filament_always_gripped: 1, as on a real machine.
+    The gear grips the filament but isn't known to turn the spool, and there is no eSpooler.
+    Loaded spools are a normal partial load and unload, so they still rotate; empty ones can't."""
+
+    PROFILE = 'qidi'
+
+    def setUp(self):
+        super().setUp()
+        self.unit.gear_rotates_spool = False
+        self.assertTrue(self.unit.filament_always_gripped)
+        self.assertFalse(self.unit.has_espooler())
+
+    def test_only_loaded_spools_rotate(self):
+        output = self._dry()
+        self.assertIn('Only loaded spools will rotate', output)
+        self.assertNotIn('ignoring', output)
+        self.assertTrue(self.manager.get_drying_snapshot()['rotate_loaded'])
+        self._rotate(len(self._gate_walk(0)) + 1)
+        self.assertEqual(self.events[:len(self._gate_walk(0))], self._gate_walk(0))
+        self.assertEqual(self.retracts, []) # The empty gate 3 is never turned
+        self.assertEqual(self.hh.errors, [])
+
+    def test_rotate_1_is_ignored(self):
+        output = self._dry(rotate=1)
+        self.assertIn('Rotation requested but no eSpooler and the gear motor cannot turn the spool - ignoring', output)
+        self.assertFalse(self.manager.get_drying_snapshot()['rotate_enabled'])
+
+    def test_needs_a_gripping_gear(self):
+        self.unit.filament_always_gripped = False
+        output = self._dry()
+        self.assertIn('its gear does not always grip the filament', output)
+        self.assertIn('No spools will rotate', output)
+        self.assertFalse(self.manager.get_drying_snapshot()['rotate_enabled'])
+        self._rotate(3)
+        self.assertEqual(self.events, [])
+
+
 class TestDryingRotationOfLoadedGatesUnavailable(unittest.TestCase):
 
     def test_needs_a_type_b_unit(self):

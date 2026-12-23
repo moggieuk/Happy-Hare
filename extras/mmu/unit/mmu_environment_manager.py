@@ -713,7 +713,7 @@ class MmuEnvironmentManager:
                     except Exception:
                         pass
 
-                if gates_to_rotate:
+                if gates_to_rotate and self.can_rotate_empty_spools():
                     if self._rotate_loaded and self.mmu_unit.gear_rotates_spool:
                         # Turning an empty spool with its gear selects that gate, so it waits for the
                         # queued command below, where it can't clash with a loaded gate in the bowden
@@ -1293,16 +1293,24 @@ class MmuEnvironmentManager:
     # Rotation of loaded gates (ROTATE=2)
     #
 
+    def can_rotate_empty_spools(self):
+        """
+        Can a spool with no filament in its gate be turned? Needs an eSpooler or a gear that turns the spool
+        """
+        return self.mmu_unit.has_espooler() or self.mmu_unit.gear_rotates_spool
+
+
     def loaded_rotation_unavailable(self):
         """
-        Why loaded gates can't be rotated by feeding them part way into the bowden, or None if they can
+        Why loaded gates can't be rotated by feeding them part way into the bowden, or None if they can.
+        It is a normal partial load and unload, so a gear that grips the filament is enough
         """
         from ..mmu_unit import SELECTOR_VIRTUAL # Deferred: mmu_unit imports this module
         u = self.mmu_unit
         if u.selector_type != SELECTOR_VIRTUAL:
             return "it needs a type-B MMU (a gear per gate and no selector)"
-        if not (u.has_espooler() or u.gear_rotates_spool):
-            return "it needs an eSpooler or a gear motor that turns the spool, to rewind it on unload"
+        if not (u.filament_always_gripped or u.has_espooler() or u.gear_rotates_spool):
+            return "its gear does not always grip the filament (filament_always_gripped is 0)"
         if not u.require_bowden_move:
             return "it needs a bowden between the MMU and the extruder"
         if u.calibrator.get_bowden_length(u.first_gate) <= 0:

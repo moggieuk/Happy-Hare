@@ -191,19 +191,25 @@ class MmuHeaterCommand(BaseCommand):
                 self.mmu.log_always("MMU already in filament drying cycle. Stop current cycle first")
                 return
 
-            # Optional spool rotation (requires eSpooler or gear that turns the spool)
+            # Optional spool rotation. Empty spools need an eSpooler or a gear that turns the spool.
+            # Loaded spools (ROTATE=2) only need a gear that grips the filament, as for a normal load.
             # A shared heater rotates every empty gate so only per-gate heaters need explicit gates
-            if rotate and not (mmu_unit.has_espooler() or mmu_unit.gear_rotates_spool):
-                self.mmu.log_warning("Rotation requested but no eSpooler and the gear motor cannot turn the spool - ignoring")
-                rotate = 0
-
             if rotate == ROTATE_LOADED:
                 reason = em.loaded_rotation_unavailable()
                 if reason:
-                    self.mmu.log_warning("ROTATE=2 cannot rotate loaded spools on %s because %s. Rotating empty spools only" % (mmu_unit.name, reason))
+                    self.mmu.log_warning("ROTATE=2 cannot rotate loaded spools on %s because %s. %s" % (
+                        mmu_unit.name, reason,
+                        "Rotating empty spools only" if em.can_rotate_empty_spools() else "No spools will rotate"))
                     rotate = ROTATE_EMPTY
-                elif self.mmu.filament_pos != FILAMENT_POS_UNLOADED:
-                    self.mmu.log_info("Loaded spools will rotate once the toolhead is unloaded")
+                else:
+                    if not em.can_rotate_empty_spools():
+                        self.mmu.log_info("Only loaded spools will rotate: empty spools need an eSpooler or a gear motor that turns the spool")
+                    if self.mmu.filament_pos != FILAMENT_POS_UNLOADED:
+                        self.mmu.log_info("Loaded spools will rotate once the toolhead is unloaded")
+
+            if rotate == ROTATE_EMPTY and not em.can_rotate_empty_spools():
+                self.mmu.log_warning("Rotation requested but no eSpooler and the gear motor cannot turn the spool - ignoring")
+                rotate = 0
 
             if rotate and not gates_param and em.has_per_gate_heaters():
                 raise gcmd.error("ROTATE requires explicit GATES parameter")
