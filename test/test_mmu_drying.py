@@ -824,5 +824,228 @@ class TestDryingRotation(unittest.TestCase):
         self.assertEqual(self.moves, [(0, -50.0, 80.0), (1, -50.0, 80.0)])
 
 
+# BoxTurtle is type-B with an eSpooler; give it an enclosure heater and environment sensor
+BOXTURTLE_DRYER = profiles.BOXTURTLE.derive(
+    'boxturtle_dryer',
+    syms={
+        'MMU_HAS_HEATER': True,
+        'MMU_HAS_ENVIRONMENT_SENSOR': True,
+        'PARAM_FILAMENT_HEATER': 'unit0_heater',
+    },
+    extra_params={'PARAM_MISC_HARDWARE': """[heater_generic unit0_heater]
+heater_pin: unit0:PB10
+sensor_type: Generic 3950
+sensor_pin: unit0:PB2
+control: watermark
+min_temp: 0
+max_temp: 70
+"""},
+    description='BoxTurtle 1.0 (4 gates) · eSpooler · enclosure heater')
+
+TIP_AT_GATE = -40.0 # Past the entry switch: where a user's push leaves it
+
+
+class TestDryingRotationOfLoadedGates(unittest.TestCase):
+    """ROTATE=2 rotates loaded spools one at a time by feeding each part way into the bowden."""
+
+    def setUp(self):
+        self.hh = session(BOXTURTLE_DRYER)
+        self.addCleanup(self.hh.close)
+        self.hh.boot(calibrate=True)
+        self.mmu = self.hh.mmu
+        self.unit = self.mmu.mmu_unit(0)
+        self.manager = self.unit.environment_manager
+        for gate in (0, 1, 2): # Gate 3 stays empty
+            self.hh.place_filament(gate, position=TIP_AT_GATE)
+            self.hh.run_gcode('MMU_PRELOAD GATE=%d' % gate)
+        self.mmu.select_gate(3)
+        self.assertEqual(self.hh.errors, [])
+        self.length = self.unit.calibrator.get_bowden_length(0) / 2.
+
+        # What each gate did: ('load'|'unload', gate, bowden_move) or ('feed', gate, dist, speed)
+        self.events = []
+        real_load, real_unload, real_move = self.mmu.load_sequence, self.mmu.unload_sequence, self.mmu.move_filament
+
+        def load(bowden_move=None, **kwargs):
+            self.events.append(('load', self.mmu.gate_selected, bowden_move))
+            return real_load(bowden_move=bowden_move, **kwargs)
+
+        def unload(bowden_move=None, **kwargs):
+            self.events.append(('unload', self.mmu.gate_selected, bowden_move))
+            return real_unload(bowden_move=bowden_move, **kwargs)
+
+        def move(trace_str, dist, speed=None, **kwargs):
+            if trace_str == "Rotating spool for drying":
+                self.events.append(('feed', self.mmu.gate_selected, dist, speed))
+            return real_move(trace_str, dist, speed=speed, **kwargs)
+
+        self.mmu.load_sequence, self.mmu.unload_sequence, self.mmu.move_filament = load, unload, move
+
+    def _dry(self, rotate=2, extra=''):
+        at = len(self.hh.console)
+        self.hh.run_gcode('MMU_HEATER DRY=1 TEMP=45 TIMER=600 ROTATE=%d ROTATE_INTERVAL=1 %s' % (rotate, extra))
+        self.hh.settle()
+        return '\n'.join(self.hh.console[at:])
+
+    def _rotate(self, times=1):
+        # One rotation every 90s with a 1 minute interval checked every 30s
+        for _ in range(times):
+            self.hh.reactor.advance(90)
+            self.hh.settle()
+
+    def _gate_walk(self, gate):
+        # Half the 550mm bowden fed 100mm at a time, then unloaded in the same rotation as the last feed
+        return [('load', gate, 100.), ('feed', gate, 100., None), ('feed', gate, self.length - 200., None),
+                ('unload', gate, self.length)]
+
+    def test_loaded_gates_rotate_one_at_a_time_and_loop(self):
+        self._dry()
+        self._rotate(10)
+        self.assertEqual(self.events,
+                         self._gate_walk(0) + self._gate_walk(1) + self._gate_walk(2) + [('load', 0, 100.)])
+        self.assertTrue(self.manager.is_drying())
+        self.assertEqual(self.hh.errors, [])
+
+    def test_nothing_moves_before_the_first_interval(self):
+        self._dry()
+        self.hh.reactor.advance(30)
+        self.hh.settle()
+        self.assertEqual(self.events, [])
+
+    def test_rotation_distance_and_speed_are_configurable(self):
+        self.unit.p.heater_rotate_distance = 200.
+        self.unit.p.heater_rotate_speed = 30.
+        self._dry()
+        self._rotate(2)
+        self.assertEqual(self.events, [
+            ('load', 0, 200.), ('feed', 0, self.length - 200., 30.), ('unload', 0, self.length),
+        ])
+
+    def test_gate_rests_in_the_bowden_between_rotations(self):
+        self._dry()
+        self._rotate()
+        self.assertEqual(self.mmu.gate_selected, 0)
+        self.assertEqual(self.mmu.filament_pos, 3) # FILAMENT_POS_IN_BOWDEN
+        gear = self.unit.drive_obj(0).mmu_gear_stepper.stepper.get_name()
+        self.assertFalse(self.hh.printer.lookup_object('stepper_enable').lookup_enable(gear).is_motor_enabled())
+        at = len(self.hh.console)
+        self.hh.run_gcode('MMU_HEATER')
+        self.assertIn('gate 0 is 100 of %.0fmm into the bowden' % self.length, '\n'.join(self.hh.console[at:]))
+
+    def test_explicit_gates_are_the_only_ones_rotated(self):
+        self._dry(extra='GATES=1,3')
+        self._rotate(5)
+        self.assertEqual({e[1] for e in self.events}, {1})
+
+    def test_rotate_1_never_moves_loaded_gates(self):
+        self._dry(rotate=1)
+        self._rotate(4)
+        self.assertEqual(self.events, [])
+
+    def test_stop_unloads_the_gate_and_restores_the_selection(self):
+        self._dry()
+        self._rotate()
+        self.hh.run_gcode('MMU_HEATER STOP=1')
+        self.hh.settle()
+        self.assertEqual(self.events[-1], ('unload', 0, 100.))
+        self.assertEqual(self.mmu.filament_pos, 0) # FILAMENT_POS_UNLOADED
+        self.assertEqual(self.mmu.gate_selected, 3)
+        self.assertEqual(self.mmu.gate_status[0], 1) # Still available, parked at its gate
+        self.assertEqual(self.hh.errors, [])
+
+    def test_cycle_end_unloads_the_gate(self):
+        self.hh.run_gcode('MMU_HEATER DRY=1 TEMP=45 TIMER=2 ROTATE=2 ROTATE_INTERVAL=1')
+        self.hh.settle()
+        self._rotate(2)
+        self.hh.reactor.advance(120)
+        self.hh.settle()
+        self.assertFalse(self.manager.is_drying())
+        self.assertEqual(self.events[-1][0], 'unload')
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.assertEqual(self.mmu.gate_selected, 3)
+        self.assertEqual(self.hh.errors, [])
+
+    def test_waits_while_the_toolhead_is_loaded(self):
+        self.hh.heat_extruder(220)
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1')
+        self.assertEqual(self.mmu.filament_pos, 10) # FILAMENT_POS_LOADED
+        self.events.clear()
+        output = self._dry()
+        self.assertIn('Loaded spools will rotate once the toolhead is unloaded', output)
+        self._rotate(3)
+        self.assertEqual(self.events, [])
+        self.assertTrue(self.manager.is_drying())
+
+    def test_tool_change_unloads_the_gate_first_and_stops_rotation(self):
+        self._dry()
+        self._rotate()
+        self.hh.heat_extruder(220)
+        at = len(self.hh.console)
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.events[1], ('unload', 0, 100.)) # Before the tool change's own load
+        self.assertEqual(self.events[2][:2], ('load', 1))
+        self.assertEqual(self.mmu.gate_selected, 1)
+        self.assertEqual(self.mmu.filament_pos, 10)
+        self.assertIn('stopped for the rest of the drying cycle', '\n'.join(self.hh.console[at:]))
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.events.clear()
+        self._rotate(3)
+        self.assertEqual(self.events, [])
+        self.assertTrue(self.manager.is_drying())
+
+    def test_print_start_unloads_the_gate_and_stops_rotation(self):
+        self._dry()
+        self._rotate()
+        self.hh.printer.send_event("mmu:printing", self.hh.reactor.monotonic())
+        self.hh.settle()
+        self.assertEqual(self.events[-1], ('unload', 0, 100.))
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.assertFalse(self.manager.get_drying_snapshot()['rotate_loaded'])
+        self.assertEqual(self.manager.get_drying_snapshot()['rotate_stopped'], 'a print started')
+
+    def test_a_failed_move_stops_rotation_but_not_drying(self):
+        from extras.mmu.mmu_utils import MmuError
+        self._dry()
+        self._rotate()
+        real_move = self.mmu.move_filament
+
+        def fail(trace_str, dist, **kwargs):
+            if trace_str == "Rotating spool for drying":
+                raise MmuError("simulated jam")
+            return real_move(trace_str, dist, **kwargs)
+        self.mmu.move_filament = fail
+        self._rotate()
+        self.assertEqual(len(self.hh.errors), 1)
+        self.assertIn('Drying rotation of gate 0 failed: simulated jam', self.hh.errors[0])
+        self.assertTrue(self.manager.is_drying())
+        self.assertFalse(self.manager.get_drying_snapshot()['rotate_loaded'])
+
+    def test_another_operation_moving_the_gate_is_noticed(self):
+        self._dry()
+        self._rotate()
+        self.hh.run_gcode('MMU_UNLOAD') # Stops rotation too, as any unload does
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.assertIsNone(self.manager.get_drying_snapshot()['rotate_gate'])
+
+
+class TestDryingRotationOfLoadedGatesUnavailable(unittest.TestCase):
+
+    def test_needs_an_espooler(self):
+        hh = session('qidi')
+        self.addCleanup(hh.close)
+        hh.boot()
+        at = len(hh.console)
+        hh.run_gcode('MMU_HEATER DRY=1 TEMP=45 TIMER=60 ROTATE=2')
+        hh.settle()
+        output = '\n'.join(hh.console[at:])
+        self.assertIn('ROTATE=2 cannot rotate loaded spools on', output)
+        self.assertIn('it needs an eSpooler', output)
+        manager = hh.mmu.mmu_unit(0).environment_manager
+        self.assertTrue(manager.is_drying())
+        self.assertTrue(manager.get_drying_snapshot()['rotate_enabled'])
+        self.assertFalse(manager.get_drying_snapshot()['rotate_loaded'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -4021,6 +4021,11 @@ class MmuController(MmuFilamentMovement):
 
     # Primary method to unload current tool but retain selection
     def _unload_tool(self, form_tip=None, prev_tool=None):
+        # A gate that drying rotation fed part way into the bowden is unloaded first (it knows how
+        # far in it is) and rotation of loaded gates stops for the rest of the drying cycle
+        for mmu_unit in self.mmu_machine.units:
+            mmu_unit.environment_manager.release_loaded_rotation("a tool change or unload was requested")
+
         if self.filament_pos == FILAMENT_POS_UNLOADED:
             self.log_info("Tool already unloaded")
             return

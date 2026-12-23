@@ -179,16 +179,21 @@ if MMU_HAS_HEATER
     config PARAM_HEATER_ROTATE_DISTANCE
       float "Rotate distance           "
       default 100
-      depends on MMU_GEAR_ROTATES_SPOOL
+      depends on MMU_GEAR_ROTATES_SPOOL || MMU_HAS_ESPOOLER
       help
-        Gear retract in mm that turns each spool at every rotation
+        Gear move in mm that turns a spool at every rotation. With a gear
+        that turns the spool it is the retract of each empty gate. With an
+        eSpooler and MMU_HEATER ROTATE=2 it is how far a loaded gate is fed
+        into the bowden each time, until it has been fed half the bowden
+        length and is unloaded again
 
     config PARAM_HEATER_ROTATE_SPEED
       float "Rotate speed              "
       default 0
-      depends on MMU_GEAR_ROTATES_SPOOL
+      depends on MMU_GEAR_ROTATES_SPOOL || MMU_HAS_ESPOOLER
       help
-        Speed in mm/s of the rotation retract. 0 uses the default gear speed
+        Speed in mm/s of the rotation move. 0 uses the default gear speed.
+        With ROTATE=2 the first move of each loaded gate is a normal load
 
     config PARAM_HEATER_ROTATE_IN_PRINT
       boolint "EXPERIMENTAL: Rotate while printing?"
