@@ -3630,8 +3630,8 @@ class TestWaitsTakeTime(unittest.TestCase):
         self.assertAlmostEqual(hh.reactor.monotonic() - before, 30 / heater.heat_rate, places=3)
         with contextlib.redirect_stdout(self.out):
             self.console.run_command('M104 S0')
-            self.console.advance(10.)
-        self.assertAlmostEqual(heater.smoothed_temp, start + 30 - 10 * heater.cool_rate, places=3)
+            self.console.advance(5.)
+        self.assertAlmostEqual(heater.smoothed_temp, start + 30 - 5 * heater.cool_rate, places=3)
         self.assertEqual(hh.errors, [])
 
 

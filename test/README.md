@@ -496,7 +496,7 @@ dwell takes the time its own speed gives it: the longer of the XYZ and extruder 
 over the feedrate, acceleration aside, with the extruder fed along as it goes. So a purge
 lasts as long as its `G1 E` moves say, not a round number. The dwells Happy Hare itself asks
 for (a servo settling, the encoder catching up) take their time too, and so do heaters: a
-hotend heats at 3°C a second and cools at 1°C, any other heater at 0.5°C and 0.1°C, so
+hotend heats at 12°C a second and cools at 4°C, any other heater at 0.5°C and 0.1°C, so
 `M109` and `TEMPERATURE_WAIT` wait as long as that takes and a heater that is turned off
 cools as the clock runs. A command that pauses (waiting on a TD-1, letting a sensor
 settle) runs the clock through the pause, so timers fire during it. Moves issued from inside a
