@@ -9,9 +9,13 @@
 # Implements commands:
 #   MMU_HEATER
 #
-# The environment manager will support automatic spool rotation if equipped with eSpooler and the
-# dry cycle is initiated with this option. IMPORTANT: filament must be removed from the MMU inlet and
-# fastened to the spool. Also, the GATES parameter must be supplied to this command.
+# The environment manager can rotate spools periodically while drying (ROTATE parameter):
+#   ROTATE=1  Rotates empty spools. Needs an eSpooler or a gear that turns the spool. IMPORTANT: the
+#             filament must be removed from the MMU inlet and its end fastened to the spool. With
+#             per-gate heaters the GATES parameter must name the gates to rotate.
+#   ROTATE=2  Also rotates loaded spools, one at a time, with a partial load into the bowden and a
+#             normal unload, so the filament stays in its gate. Needs a type-B MMU with a calibrated
+#             bowden and a gear that grips the filament, and only runs while the toolhead is empty.
 #
 # (\_/)
 # ( *,*)

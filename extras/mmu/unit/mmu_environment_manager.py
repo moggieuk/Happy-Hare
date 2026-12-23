@@ -29,9 +29,10 @@
 # to that temperature while the print is paused, and the drying temperature is restored on resume.
 # The drying timer keeps running. -1 (default) keeps drying through a pause.
 #
-# The manager will support automatic spool rotation if equipped with eSpooler and the dry cycle
-# is initiated with this option. IMPORTANT: filament must be removed from the MMU inlet and
-# fastened to the spool and the GATES parameter must be supplied.
+# Rotation of empty gates (ROTATE=1): needs an eSpooler or a gear that turns the spool. IMPORTANT:
+# the filament must be removed from the MMU inlet and its end fastened to the spool. A shared heater
+# rotates every empty gate being dried; with per-gate heaters the GATES parameter names them.
+# Loaded gates don't need this: see ROTATE=2 below.
 #
 # Rotation of loaded gates (ROTATE=2): needs a type-B MMU (VirtualSelector) with a calibrated
 # bowden whose gear grips the filament ('filament_always_gripped', an eSpooler or a gear that turns
