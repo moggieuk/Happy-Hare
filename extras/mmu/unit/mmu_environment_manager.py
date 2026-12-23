@@ -33,12 +33,14 @@
 # is initiated with this option. IMPORTANT: filament must be removed from the MMU inlet and
 # fastened to the spool and the GATES parameter must be supplied.
 #
-# Rotation of loaded gates (ROTATE=2, type-B MMU with eSpooler): while the toolhead is empty and no
-# print is running, the loaded gates being dried are rotated one at a time. A gate is loaded part
-# way into the bowden ('heater_rotate_distance' at a time, every 'heater_rotate_interval' minutes)
-# which pulls its spool round, until it has been fed half the bowden length. It is then unloaded
-# back to its gate (the eSpooler rewinds it) and the next loaded gate starts, looping until the
-# cycle ends. Empty gates are still rotated as for ROTATE=1. When the cycle ends the gate being fed
+# Rotation of loaded gates (ROTATE=2, type-B MMU with an eSpooler or a gear that turns the spool):
+# while the toolhead is empty and no print is running, the loaded gates being dried are rotated one
+# at a time. A gate is loaded part way into the bowden ('heater_rotate_distance' at a time, every
+# 'heater_rotate_interval' minutes) which pulls its spool round, until it has been fed half the
+# bowden length. It is then unloaded back to its gate (the eSpooler or the gear rewinds it) and the
+# next loaded gate starts, looping until the cycle ends. Empty gates are still rotated as for
+# ROTATE=1, though a gear-turned empty spool waits while a loaded gate is in the bowden, since
+# turning it selects its gate. When the cycle ends the gate being fed
 # is unloaded and the gate selected before is selected again. A tool change or unload stops the
 # rotation of loaded gates for the rest of the cycle, unloading the gate being fed first.
 #
@@ -78,7 +80,7 @@ ENV_SENSOR_CHIPS = ["bme280", "htu21d", "sht3x", "lm75", "aht10"]
 
 # MMU_HEATER ROTATE= modes
 ROTATE_EMPTY  = 1 # Rotate empty gates (filament end fastened to the spool)
-ROTATE_LOADED = 2 # Also rotate loaded gates by feeding them part way into the bowden (type-B with eSpooler)
+ROTATE_LOADED = 2 # Also rotate loaded gates by feeding them part way into the bowden (type-B)
 
 DRY_ROTATE_GCODE = "__MMU_DRY_ROTATE"
 
@@ -154,6 +156,7 @@ class MmuEnvironmentManager:
         self._walk_restore = None       # (tool, gate) selected before the first gate was fed
         self._walk_step_queued = False  # A rotation step is waiting to run
         self._walk_stopped = None       # Why rotation of loaded gates stopped early, None if it didn't
+        self._walk_empty_gates = []     # Empty gates whose gear turns the spool, rotated by the next step
 
 
     def _handle_connect(self):
@@ -711,7 +714,12 @@ class MmuEnvironmentManager:
                         pass
 
                 if gates_to_rotate:
-                    self._rotate_spools_in_gates(gates_to_rotate)
+                    if self._rotate_loaded and self.mmu_unit.gear_rotates_spool:
+                        # Turning an empty spool with its gear selects that gate, so it waits for the
+                        # queued command below, where it can't clash with a loaded gate in the bowden
+                        self._walk_empty_gates = gates_to_rotate
+                    else:
+                        self._rotate_spools_in_gates(gates_to_rotate)
 
                 # Loaded gates are moved by a queued command so the move never cuts into another
                 if self._rotate_loaded:
@@ -1293,8 +1301,8 @@ class MmuEnvironmentManager:
         u = self.mmu_unit
         if u.selector_type != SELECTOR_VIRTUAL:
             return "it needs a type-B MMU (a gear per gate and no selector)"
-        if not u.has_espooler():
-            return "it needs an eSpooler to rewind the spool on unload"
+        if not (u.has_espooler() or u.gear_rotates_spool):
+            return "it needs an eSpooler or a gear motor that turns the spool, to rewind it on unload"
         if not u.require_bowden_move:
             return "it needs a bowden between the MMU and the extruder"
         if u.calibrator.get_bowden_length(u.first_gate) <= 0:
@@ -1372,6 +1380,7 @@ class MmuEnvironmentManager:
         length is unloaded again so the next loaded gate can start
         """
         self._walk_step_queued = False
+        empty_gates, self._walk_empty_gates = self._walk_empty_gates, []
         if not (self.is_drying() and self._rotate_loaded):
             return
 
@@ -1379,6 +1388,10 @@ class MmuEnvironmentManager:
             if self._walk_gate is not None and not self._walk_owns_filament():
                 self.mmu.log_info("Gate %d was moved by another operation, so drying rotation moves on to the next loaded gate" % self._walk_gate)
                 self._walk_last_gate, self._walk_gate, self._walk_fed = self._walk_gate, None, 0.
+
+            # Empty gates turned by their gear (selecting each), only while no loaded gate is in the bowden
+            if empty_gates and self._walk_gate is None:
+                self._rotate_spools_in_gates(empty_gates)
 
             reason = self._walk_blocked(starting=self._walk_gate is None)
             if reason:

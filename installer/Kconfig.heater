@@ -182,10 +182,10 @@ if MMU_HAS_HEATER
       depends on MMU_GEAR_ROTATES_SPOOL || MMU_HAS_ESPOOLER
       help
         Gear move in mm that turns a spool at every rotation. With a gear
-        that turns the spool it is the retract of each empty gate. With an
-        eSpooler and MMU_HEATER ROTATE=2 it is how far a loaded gate is fed
-        into the bowden each time, until it has been fed half the bowden
-        length and is unloaded again
+        that turns the spool it is the retract of each empty gate. With
+        MMU_HEATER ROTATE=2 it is also how far a loaded gate is fed into
+        the bowden each time, until it has been fed half the bowden length
+        and is unloaded again
 
     config PARAM_HEATER_ROTATE_SPEED
       float "Rotate speed              "
