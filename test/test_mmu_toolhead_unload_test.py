@@ -107,6 +107,17 @@ class UnloadTestCase(unittest.TestCase):
     def unload_warnings(self):
         return [w for w in self.warnings if 'to clear the' in w]
 
+    def limit_extruder_grip(self):
+        """The extruder alone can't pull back a filament end that has left its gears"""
+        advance = self.fil.advance
+
+        def gripped(gate, delta, reason='', motor_mode=None):
+            if (motor_mode or self.fil._motion_mode(gate, reason)) == 'extruder' and delta < 0:
+                delta = max(delta, -max(0., self.fil.tip[gate] - self.fil._extruder_position(gate)))
+            return advance(gate, delta, reason, motor_mode)
+
+        self.fil.advance = gripped
+
 
 class TestExtruderEntrySensor(UnloadTestCase):
 
@@ -268,17 +279,6 @@ class TestFragmentCoversToolheadSensor(UnloadTestCase):
         self.assertEqual(mmu.filament_pos, FILAMENT_POS_UNLOADED)
         self.assertTrue(any('Cut fragment covers toolhead sensor' in d for d in self.debug))
 
-    def limit_extruder_grip(self):
-        """The extruder alone can't pull back a filament end that has left its gears"""
-        advance = self.fil.advance
-
-        def gripped(gate, delta, reason='', motor_mode=None):
-            if (motor_mode or self.fil._motion_mode(gate, reason)) == 'extruder' and delta < 0:
-                delta = max(delta, -max(0., self.fil.tip[gate] - self.fil._extruder_position(gate)))
-            return advance(gate, delta, reason, motor_mode)
-
-        self.fil.advance = gripped
-
     def test_good_cut_passes_when_checking_the_sensor_ejects_the_filament(self):
         self.unit.p.toolhead_unload_safety_margin = 20. # Longer than the encoder step, so the exit move is validated
         self.limit_extruder_grip()
@@ -323,6 +323,22 @@ class TestEncoderCheck(UnloadTestCase):
         self.set_level(2)
         self.unload()
         self.assertTrue(any('Encoder not sensing any movement' in e for e in self.hh.errors), self.hh.errors)
+
+
+class TestEncoderCheckNearTheGears(UnloadTestCase):
+    """Unsynced, the safety margin part of the exit move shifts nothing, so it can't make the move worth checking"""
+    PROFILE = 'ercf_vvd'
+    DISABLE_SENSORS = ('extruder', 'toolhead')
+
+    def test_good_cut_passes_with_the_filament_end_left_at_the_gears(self):
+        self.set_level(2)
+        self.unit.p.toolhead_unload_safety_margin = 20. # Longer than the encoder step
+        self.hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS').variables['pushback_length'] = 0
+        self.tip_effect(36.) # Leaves the end 0.1mm inside the gears: too little travel for the encoder to see
+        self.limit_extruder_grip()
+        self.unload()
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.hh.mmu.filament_pos, FILAMENT_POS_UNLOADED)
 
 
 class TestOvershoot(UnloadTestCase):

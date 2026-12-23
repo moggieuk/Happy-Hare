@@ -2428,6 +2428,8 @@ class MmuFilamentMovement:
                     length = length + probed if synced else u.toolhead_wrapper.p.toolhead_extruder_to_nozzle - park_pos
                     measured += probe_measured
                     delta += probe_delta
+                elif not synced:
+                    length -= u.p.toolhead_unload_safety_margin # Moves nothing once the filament end leaves the gears
 
                 # Best guess of filament position is right at extruder entrance or just beyond if synced
                 if not synced:
