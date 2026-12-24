@@ -45,7 +45,8 @@
 # empty spool waits while a loaded gate is in the bowden, since turning it selects its gate. When
 # the cycle ends the gate being fed is unloaded and the gate selected before is selected again. A
 # print start stops the rotation of loaded gates for the rest of the cycle, and so does a tool change
-# or unload while a gate is in the bowden. The gate being fed is unloaded first.
+# or unload while a gate is in the bowden. The gate being fed is unloaded first. A gate of unknown
+# status is tried like a loaded one; if its load finds no filament it is marked empty and skipped.
 #
 # Implements printer variables:
 #   drying_state   [{string} : list indexed by gate with values:
@@ -66,7 +67,7 @@ import logging
 
 # Happy Hare imports
 from ..mmu_constants    import *
-from ..mmu_utils        import MmuError, MmuGateHomingMiss
+from ..mmu_utils        import MmuError
 from .mmu_fan_manager   import FAN_ON
 
 VENT_SERVO_LEAD_TIME = 0.100 # Seconds ahead of the mcu clock to schedule a vent servo move
@@ -160,6 +161,7 @@ class MmuEnvironmentManager:
         self._walk_step_queued = False  # A rotation step is waiting to run
         self._walk_stopped = None       # Why rotation of loaded gates stopped early, None if it didn't
         self._walk_empty_gates = []     # Empty gates whose gear turns the spool, rotated by the next step
+        self._walk_idle_noted = False   # Said this cycle that no loaded gate can be rotated
 
 
     def _handle_connect(self):
@@ -271,6 +273,7 @@ class MmuEnvironmentManager:
         self._rotate_loaded = rotate == ROTATE_LOADED
         self._walk_last_gate = None
         self._walk_stopped = None
+        self._walk_idle_noted = False
         self._rotate_print_warned = False
         self._rotate_timer = self._drying_rotate_interval * 60.0 if self._rotate_enabled else None
 
@@ -1353,12 +1356,15 @@ class MmuEnvironmentManager:
 
     def _next_walk_gate(self):
         """
-        The loaded gate to feed next: the first after the last one fed, looping round
+        The loaded gate to feed next: the first after the last one fed, looping round. A gate of
+        unknown status (often '?' after a restart) is tried as a tool change would: if its load
+        finds no filament, the gate is marked empty and skipped
         """
         gates = self._get_active_gates() if self.has_per_gate_heaters() else self._drying_gates
         loaded = sorted(
             g for g in gates
-            if self.mmu.gate_status[g] in (GATE_AVAILABLE, GATE_AVAILABLE_FROM_BUFFER) and self._walk_length(g) > 0
+            if self.mmu.gate_status[g] in (GATE_AVAILABLE, GATE_AVAILABLE_FROM_BUFFER, GATE_UNKNOWN)
+            and self._walk_length(g) > 0
         )
         if not loaded:
             return None
@@ -1413,6 +1419,9 @@ class MmuEnvironmentManager:
             if self._walk_gate is None:
                 gate = self._next_walk_gate()
                 if gate is None:
+                    if not self._walk_idle_noted:
+                        self._walk_idle_noted = True
+                        self.mmu.log_info("No loaded gate to rotate among the gates being dried on %s" % self.mmu_unit.name)
                     return
                 self._walk_start(gate)
             else:
@@ -1421,14 +1430,14 @@ class MmuEnvironmentManager:
             if self._walk_gate is not None and self._walk_fed >= self._walk_length(self._walk_gate) - 0.01:
                 self._walk_unload()
 
-        except MmuGateHomingMiss as e:
-            # The gate turned out to be empty (now recorded as such): carry on with the others
-            self.mmu.log_warning("Drying rotation skipped gate %s: %s" % (self._walk_gate, str(e)))
-            self._walk_last_gate, self._walk_gate, self._walk_fed = self._walk_gate, None, 0.
-
         except MmuError as e:
             gate = self._walk_gate
             self._walk_gate, self._walk_fed = None, 0.
+            if gate is not None and self.mmu.gate_status[gate] == GATE_EMPTY and self.mmu.filament_pos == FILAMENT_POS_UNLOADED:
+                # The load found no filament and marked the gate empty: carry on with the others
+                self.mmu.log_info("Gate %d has no filament, so drying rotation skips it" % gate)
+                self._walk_last_gate = gate
+                return
             self._stop_loaded_rotation("moving gate %s failed" % gate)
             self.mmu.log_error("Drying rotation of gate %s failed: %s\nDrying continues. Check the gate and run MMU_RECOVER if needed" % (gate, str(e)))
 

@@ -12,6 +12,7 @@ from test.hh import profiles, session
 from test.hh.bootstrap import PRINTER_STUB
 
 ENV_CHECK_INTERVAL = 30
+GATE_UNKNOWN, GATE_EMPTY = -1, 0 # As in mmu_constants
 
 
 class _FakeHumidityChip:
@@ -961,6 +962,50 @@ class TestDryingRotationOfLoadedGates(unittest.TestCase):
         self._dry(extra='GATES=1,3')
         self._rotate(5)
         self.assertEqual({e[1] for e in self.events}, {1})
+
+    def test_a_new_cycle_after_stop_rotates_its_own_gates(self):
+        # As on a real QIDI Box: GATES=0,2, gate 0 is fed once, STOP, then GATES=2,3
+        self._dry(extra='GATES=0,2')
+        self._rotate()
+        self.assertEqual(self.events, [('load', 0, self.step)])
+        self.hh.run_gcode('MMU_HEATER STOP=1')
+        self.hh.settle()
+        self.assertEqual(self.events[-1], ('unload', 0, self.step))
+        self.events.clear()
+        self._dry(extra='GATES=2,3')
+        self._rotate(2)
+        self.assertEqual(self.events[:1], [('load', 2, self.step)])
+        self.assertEqual(self.hh.errors, [])
+
+    def test_a_gate_of_unknown_status_is_rotated(self):
+        # After a restart the gate map can show '?' for loaded gates, as on a real QIDI Box
+        self.mmu.gate_maps.set_gate_status(2, GATE_UNKNOWN)
+        self._dry(extra='GATES=2,3')
+        self._rotate()
+        self.assertEqual(self.events, [('load', 2, self.step)])
+        self.assertEqual(self.hh.errors, [])
+
+    def test_a_gate_found_empty_is_skipped(self):
+        # Gate 3 has no filament but isn't known to be empty: the load misses, the gate is
+        # marked empty and the walk carries on with the next gate
+        self.mmu.gate_maps.set_gate_status(3, GATE_UNKNOWN)
+        output = self._dry(extra='GATES=0,3')
+        self.manager._walk_last_gate = 0 # Start at gate 3
+        self._rotate()
+        self.assertEqual(self.mmu.gate_status[3], GATE_EMPTY)
+        self.assertTrue(self.manager.get_drying_snapshot()['rotate_loaded'])
+        self._rotate()
+        self.assertEqual([e for e in self.events if e[1] == 0][:1], [('load', 0, self.step)])
+        self.assertTrue(self.manager.is_drying())
+        self.assertEqual(self.hh.errors, [])
+        self.assertNotIn('stopped for the rest', output)
+
+    def test_says_when_no_gate_is_loaded(self):
+        output = self._dry(extra='GATES=3')
+        self._rotate(3)
+        said = '\n'.join(self.hh.console)
+        self.assertEqual(said.count('No loaded gate to rotate'), 1)
+        self.assertEqual(self.events, [])
 
     def test_rotate_1_never_moves_loaded_gates(self):
         self._dry(rotate=1)
