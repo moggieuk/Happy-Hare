@@ -35,8 +35,8 @@
 # Loaded gates don't need this: see ROTATE=2 below.
 #
 # Rotation of loaded gates (ROTATE=2): needs a type-B MMU (VirtualSelector) with a calibrated
-# bowden whose gear grips the filament ('filament_always_gripped', an eSpooler or a gear that turns
-# the spool). While the toolhead is empty and no print is running, the loaded gates being dried are
+# bowden whose gear always grips the filament ('filament_always_gripped: 1', as on most type-B
+# designs). While the toolhead is empty and no print is running, the loaded gates being dried are
 # rotated one at a time. A gate is loaded part way into the bowden ('heater_rotate_distance' at a
 # time, every 'heater_rotate_interval' minutes), which pulls its spool round, until it has been fed
 # half the bowden length. It is then unloaded back to its gate with a normal unload (the eSpooler or
@@ -44,8 +44,8 @@
 # gates are still rotated as for ROTATE=1 if the unit can turn an empty spool, though a gear-turned
 # empty spool waits while a loaded gate is in the bowden, since turning it selects its gate. When
 # the cycle ends the gate being fed is unloaded and the gate selected before is selected again. A
-# print start, tool change or unload stops the rotation of loaded gates for the rest of the cycle,
-# unloading the gate being fed first.
+# print start stops the rotation of loaded gates for the rest of the cycle, and so does a tool change
+# or unload while a gate is in the bowden. The gate being fed is unloaded first.
 #
 # Implements printer variables:
 #   drying_state   [{string} : list indexed by gate with values:
@@ -1306,13 +1306,14 @@ class MmuEnvironmentManager:
     def loaded_rotation_unavailable(self):
         """
         Why loaded gates can't be rotated by feeding them part way into the bowden, or None if they can.
-        It is a normal partial load and unload, so a gear that grips the filament is enough
+        It is a normal partial load and unload, so a type-B gear that always grips the filament is
+        enough (the same test that lets an idle type-B gear be turned off between moves)
         """
         from ..mmu_unit import SELECTOR_VIRTUAL # Deferred: mmu_unit imports this module
         u = self.mmu_unit
         if u.selector_type != SELECTOR_VIRTUAL:
             return "it needs a type-B MMU (a gear per gate and no selector)"
-        if not (u.filament_always_gripped or u.has_espooler() or u.gear_rotates_spool):
+        if not u.filament_always_gripped:
             return "its gear does not always grip the filament (filament_always_gripped is 0)"
         if not u.require_bowden_move:
             return "it needs a bowden between the MMU and the extruder"
@@ -1527,14 +1528,18 @@ class MmuEnvironmentManager:
 
     def release_loaded_rotation(self, reason):
         """
-        An unload was requested (tool change or MMU_UNLOAD): stop rotating loaded gates for the rest of
-        the cycle and unload the gate fed into the bowden now, so the unload starts from a parked gate.
-        Runs inside that command, so errors are left to it to handle
+        An unload was requested (tool change or MMU_UNLOAD). If a loaded gate is out in the bowden, it
+        is unloaded now, so the unload starts from a parked gate, and rotation of loaded gates stops for
+        the rest of the cycle. With no gate out nothing stops: emptying the toolhead is what lets
+        rotation start. Runs inside that command, so errors are left to it to handle
         """
-        self._stop_loaded_rotation(reason)
+        self._walk_restore = None # The command selects what it needs, and the walk restores what it finds next
         gate, fed = self._walk_gate, self._walk_fed
-        self._walk_gate, self._walk_fed, self._walk_restore = None, 0., None # The command selects what it needs
-        if gate is not None and self.mmu.gate_selected == gate and self.mmu.filament_pos == FILAMENT_POS_IN_BOWDEN:
+        if gate is None:
+            return
+        self._walk_gate, self._walk_fed = None, 0.
+        self._stop_loaded_rotation(reason)
+        if self.mmu.gate_selected == gate and self.mmu.filament_pos == FILAMENT_POS_IN_BOWDEN:
             self.mmu.log_info("Unloading gate %d from the bowden, where drying rotation left it..." % gate)
             self.mmu.unload_sequence(bowden_move=fed)
 

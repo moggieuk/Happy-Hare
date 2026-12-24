@@ -4024,7 +4024,7 @@ class MmuController(MmuFilamentMovement):
         # A gate that drying rotation fed part way into the bowden is unloaded first (it knows how
         # far in it is) and rotation of loaded gates stops for the rest of the drying cycle
         for mmu_unit in self.mmu_machine.units:
-            mmu_unit.environment_manager.release_loaded_rotation("a tool change or unload was requested")
+            mmu_unit.environment_manager.release_loaded_rotation("a tool change or unload was requested while a gate was in the bowden")
 
         if self.filament_pos == FILAMENT_POS_UNLOADED:
             self.log_info("Tool already unloaded")

@@ -927,6 +927,17 @@ class TestDryingRotationOfLoadedGates(unittest.TestCase):
         self.hh.settle()
         self.assertEqual(self.events, [])
 
+    def test_needs_a_gripping_gear(self):
+        # filament_always_gripped is the one test, even with an eSpooler or a gear that turns the spool
+        self.unit.filament_always_gripped = False
+        output = self._dry()
+        self.assertIn('its gear does not always grip the filament', output)
+        self.assertIn('Rotating empty spools only', output)
+        self.assertFalse(self.manager.get_drying_snapshot()['rotate_loaded'])
+        self.assertTrue(self.manager.get_drying_snapshot()['rotate_enabled'])
+        self._rotate(3)
+        self.assertEqual(self.events, [])
+
     def test_rotation_distance_and_speed_are_configurable(self):
         self.unit.p.heater_rotate_distance = 200.
         self.unit.p.heater_rotate_speed = 30.
@@ -989,6 +1000,22 @@ class TestDryingRotationOfLoadedGates(unittest.TestCase):
         self._rotate(3)
         self.assertEqual(self.events, [])
         self.assertTrue(self.manager.is_drying())
+
+    def test_starts_once_the_toolhead_is_unloaded(self):
+        # As the start message promises: an unload with no gate out in the bowden doesn't stop rotation
+        self.hh.heat_extruder(220)
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1')
+        self._dry()
+        self._rotate()
+        at = len(self.hh.console)
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.assertNotIn('stopped for the rest of the drying cycle', '\n'.join(self.hh.console[at:]))
+        self.events.clear()
+        self._rotate()
+        self.assertEqual(self.events[0][0], 'load')
+        self.assertTrue(self.manager.get_drying_snapshot()['rotate_loaded'])
+        self.assertEqual(self.hh.errors, [])
 
     def test_tool_change_unloads_the_gate_first_and_stops_rotation(self):
         self._dry()
@@ -1090,9 +1117,55 @@ class TestDryingRotationOfLoadedGatesOnAGrippedUnit(TestDryingRotationOfLoadedGa
         output = self._dry()
         self.assertIn('its gear does not always grip the filament', output)
         self.assertIn('No spools will rotate', output)
+        self.assertNotIn('ignoring', output) # Said once, not again as for ROTATE=1
         self.assertFalse(self.manager.get_drying_snapshot()['rotate_enabled'])
         self._rotate(3)
         self.assertEqual(self.events, [])
+
+    def test_status_says_rotation_is_not_enabled(self):
+        self._dry(rotate=0)
+        at = len(self.hh.console)
+        self.hh.run_gcode('MMU_HEATER')
+        self.assertIn('Spool rotation not enabled', '\n'.join(self.hh.console[at:]))
+
+
+class TestDryingRotationOfLoadedGatesPerGate(unittest.TestCase):
+    """With a heater per gate (EMU) ROTATE=2 dries and rotates the loaded gates without GATES."""
+
+    def setUp(self):
+        profile = profiles.get('emu').derive('emu_heaters_rotate', syms={
+            'MMU_HAS_HEATER': True, 'PARAM_MAX_CONCURRENT_HEATERS': 4})
+        self.hh = session(profile, printer_stub=EMU_HEATERS_STUB)
+        self.addCleanup(self.hh.close)
+        self.hh.boot(calibrate=True)
+        self.mmu = self.hh.mmu
+        self.manager = self.mmu.mmu_unit(0).environment_manager
+        for gate in (0, 1):
+            self.hh.place_filament(gate, position=TIP_AT_GATE)
+            self.hh.run_gcode('MMU_PRELOAD GATE=%d' % gate)
+        self.assertEqual(self.hh.errors, [])
+
+    def test_loaded_gates_rotate_without_gates(self):
+        self.assertTrue(self.manager.has_per_gate_heaters())
+        loads = []
+        real_load = self.mmu.load_sequence
+
+        def load(bowden_move=None, **kwargs):
+            loads.append(self.mmu.gate_selected)
+            return real_load(bowden_move=bowden_move, **kwargs)
+        self.mmu.load_sequence = load
+
+        at = len(self.hh.console)
+        self.hh.run_gcode('MMU_HEATER DRY=1 TEMP=45 TIMER=600 ROTATE=2 ROTATE_INTERVAL=1')
+        self.hh.settle()
+        output = '\n'.join(self.hh.console[at:])
+        self.assertNotIn('requires explicit GATES', output)
+        self.assertTrue(self.manager.is_drying())
+        self.assertTrue(self.manager.get_drying_snapshot()['rotate_loaded'])
+        self.hh.reactor.advance(90)
+        self.hh.settle()
+        self.assertEqual(loads, [0])
+        self.assertEqual(self.hh.errors, [])
 
 
 class TestDryingRotationOfLoadedGatesUnavailable(unittest.TestCase):
