@@ -1897,7 +1897,7 @@ class MmuFilamentMovement:
         u = self.mmu_unit()
         self.log_trace_entry(f"_load_extruder(extruder_only={extruder_only}, extra_homing={extra_homing})")
 
-        with self.wrap_action(ACTION_LOADING_EXTRUDER):
+        with self.wrap_action(ACTION_LOADING_EXTRUDER), self.wrap_extruder_progress(-extra_homing):
             self.log_debug("Loading filament into extruder")
             self.set_filament_direction(DIRECTION_LOAD)
 
@@ -1951,6 +1951,9 @@ class MmuFilamentMovement:
 
                 if fhomed:
                     self.set_filament_pos_state(FILAMENT_POS_HOMED_TS)
+                    self._set_extruder_progress(
+                        u.toolhead_wrapper.p.toolhead_extruder_to_nozzle - u.toolhead_wrapper.p.toolhead_sensor_to_nozzle
+                    )
                     # Bowden part of move is homing distance minus the distance between entrance and toolhead sensor
                     bowden_extra = max(
                         actual
@@ -2249,7 +2252,7 @@ class MmuFilamentMovement:
             u.toolhead_wrapper.p.toolhead_extruder_to_nozzle
         )
 
-        with self.wrap_action(ACTION_UNLOADING_EXTRUDER):
+        with self.wrap_action(ACTION_UNLOADING_EXTRUDER), self.wrap_extruder_progress():
             self.log_debug("Extracting filament from extruder")
             self.set_filament_direction(DIRECTION_UNLOAD)
 
@@ -3238,7 +3241,8 @@ class MmuFilamentMovement:
             # Perform the tip forming move and establish park_pos
             initial_encoder_position = self.get_encoder_distance()
             pushback = self.cut_pushback_length(live=True) if self.cut_tip_vars() is not None else None
-            park_pos, remaining, reported = self._do_form_tip()
+            with self.wrap_extruder_progress(u.toolhead_wrapper.p.toolhead_extruder_to_nozzle - self.park_retracted_length()):
+                park_pos, remaining, reported = self._do_form_tip()
             measured = self.get_encoder_distance(dwell=None) - initial_encoder_position
 
             # Encoder based validation test

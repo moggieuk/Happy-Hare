@@ -1313,6 +1313,8 @@ class Console:
             extra.append('SYNCED')
         if bowden >= 0:
             extra.append('bowden=%d%%' % bowden)
+        if st.get('extruder_progress', -1) >= 0:
+            extra.append('extruder=%d%%' % st['extruder_progress'])
         extra.append('t=%+.2fs' % (self.hh.reactor.monotonic() - 1000.))
         extruder = self.hh.printer.lookup_object('extruder', None)
         if extruder is not None:

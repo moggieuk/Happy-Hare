@@ -82,6 +82,36 @@ class TestUnsyncedPositionAccounting(unittest.TestCase):
         for progress, tip in samples:
             self.assertAlmostEqual(progress, (tip - homing_point) / bowden_length * 100., delta=3)
 
+    def test_extruder_progress_follows_the_filament_end(self):
+        """0% is the extruder gears and 100% the nozzle, held where the last extruder move left it"""
+        status = lambda: self.mmu.get_status(self.hh.reactor.monotonic())['extruder_progress']
+        self.assertGreater(status(), 90)
+        self.hh.set_pacing(1.)
+        self.addCleanup(self.hh.set_pacing, 0.)
+        samples = []
+        def sample(eventtime):
+            progress = status()
+            if progress >= 0:
+                samples.append(progress)
+            return eventtime + 0.25
+        timer = self.hh.reactor.register_timer(sample, self.hh.reactor.monotonic())
+        self.addCleanup(self.hh.reactor.unregister_timer, timer)
+
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.hh.errors, [])
+        self.assertGreater(samples[0], 90)
+        self.assertEqual(samples, sorted(samples, reverse=True))
+        self.assertEqual(samples[-1], 0)
+        self.assertEqual(status(), 0)
+
+        del samples[:]
+        self.hh.run_gcode('MMU_LOAD')
+        self.assertEqual(self.hh.errors, [])
+        self.assertLess(samples[0], 10)
+        self.assertEqual(samples, sorted(samples))
+        self.assertGreater(samples[-1], 90)
+        self.assertEqual(status(), samples[-1])
+
     def _queued_retraction(self, command, wait_first=False, synced=False):
         if synced:
             from extras.mmu.mmu_constants import DRIVE_GEAR_SYNCED_TO_EXTRUDER

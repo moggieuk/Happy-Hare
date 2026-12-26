@@ -119,7 +119,9 @@ class MmuTestFormTipCommand(BaseCommand):
                     synced = mmu.reset_sync_gear_to_extruder(not extruder_only and (before_extruder or mmu.mmu_unit().p.sync_form_tip), force_grip=True)
                     test = not mmu.is_in_print()
                     pushback = mmu.cut_pushback_length(live=True) if mmu.cut_tip_vars() is not None else None
-                    park_pos, remaining, reported = mmu._do_form_tip(test=test)
+                    tetn = mmu.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle
+                    with mmu.wrap_extruder_progress(tetn - mmu.park_retracted_length()):
+                        park_pos, remaining, reported = mmu._do_form_tip(test=test)
 
                     if before_extruder and reported:
                         mmu._verify_cut_before_extruder(park_pos, extruder_only=extruder_only)
