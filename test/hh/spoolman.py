@@ -161,7 +161,7 @@ class InMemorySpoolman:
     def add_filament(self, name='PLA Basic', material='PLA', vendor='TestVendor',
                      color_hex='FF0000', extruder_temp=220, bed_temp=55,
                      density=1.24, external_id=None, multi_color_hexes=None,
-                     diameter=FILAMENT_DIAMETER, weight=FILAMENT_WEIGHT):
+                     diameter=FILAMENT_DIAMETER, weight=FILAMENT_WEIGHT, extra=None):
         """`weight` is what a full spool of it holds; None is a filament nobody gave a weight."""
         vid = self.add_vendor(vendor)
         fid = self._take_id('filament')
@@ -172,7 +172,7 @@ class InMemorySpoolman:
             'settings_bed_temp': bed_temp,
             'external_id': external_id,
             'vendor': dict(self.vendors[vid]),
-            'extra': {},
+            'extra': {k: json.dumps(v) for k, v in (extra or {}).items()},
         }
         if weight is not None:
             self.filaments[fid]['weight'] = weight
