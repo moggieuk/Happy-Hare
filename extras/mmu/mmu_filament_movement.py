@@ -1452,8 +1452,7 @@ class MmuFilamentMovement:
                 self.selector().filament_drive() # Ensure encoder reading is not disturbed by initial filament gripping
                 self.set_filament_pos_state(FILAMENT_POS_START_BOWDEN)
 
-                # Record starting position for bowden progress tracking. Prefer encoder if available
-                self.bowden_start_pos = (self.get_encoder_distance(dwell=None) if self.has_encoder() else self._get_live_bowden_position()) - start_pos
+                self._start_bowden_progress(start_pos)
 
                 if self.gate_selected > 0 and not u.calibrator.is_gear_rd_calibrated():
                     self.log_warning("Warning: gate %d not calibrated! Using default rotation distance" % self.gate_selected)
@@ -1624,6 +1623,7 @@ class MmuFilamentMovement:
                 self.log_debug("Unloading bowden tube")
                 self.set_filament_direction(DIRECTION_UNLOAD)
                 self.selector().filament_drive() # Ensure encoder reading is not disturbed by initial filament gripping
+                self._start_bowden_progress(start_pos)
 
                 # Optional pre-unload safety step
                 if (full and self.has_encoder() and u.p.bowden_pre_unload_test and
@@ -1645,9 +1645,6 @@ class MmuFilamentMovement:
                         self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
 
                 self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
-
-                # Record starting position for bowden progress tracking. Prefer encoder if available
-                self.bowden_start_pos = self.get_encoder_distance(dwell=None) if self.has_encoder() else self._get_live_bowden_position()
 
                 # Sensor validation
                 if self.sensor_manager.check_all_sensors_before(FILAMENT_POS_START_BOWDEN, self.gate_selected, loading=False) is False:
@@ -1900,7 +1897,7 @@ class MmuFilamentMovement:
         u = self.mmu_unit()
         self.log_trace_entry(f"_load_extruder(extruder_only={extruder_only}, extra_homing={extra_homing})")
 
-        with self.wrap_action(ACTION_LOADING_EXTRUDER):
+        with self.wrap_action(ACTION_LOADING_EXTRUDER), self.wrap_extruder_progress(-extra_homing):
             self.log_debug("Loading filament into extruder")
             self.set_filament_direction(DIRECTION_LOAD)
 
@@ -1954,6 +1951,9 @@ class MmuFilamentMovement:
 
                 if fhomed:
                     self.set_filament_pos_state(FILAMENT_POS_HOMED_TS)
+                    self._set_extruder_progress(
+                        u.toolhead_wrapper.p.toolhead_extruder_to_nozzle - u.toolhead_wrapper.p.toolhead_sensor_to_nozzle
+                    )
                     # Bowden part of move is homing distance minus the distance between entrance and toolhead sensor
                     bowden_extra = max(
                         actual
@@ -2252,7 +2252,7 @@ class MmuFilamentMovement:
             u.toolhead_wrapper.p.toolhead_extruder_to_nozzle
         )
 
-        with self.wrap_action(ACTION_UNLOADING_EXTRUDER):
+        with self.wrap_action(ACTION_UNLOADING_EXTRUDER), self.wrap_extruder_progress():
             self.log_debug("Extracting filament from extruder")
             self.set_filament_direction(DIRECTION_UNLOAD)
 
@@ -3241,7 +3241,8 @@ class MmuFilamentMovement:
             # Perform the tip forming move and establish park_pos
             initial_encoder_position = self.get_encoder_distance()
             pushback = self.cut_pushback_length(live=True) if self.cut_tip_vars() is not None else None
-            park_pos, remaining, reported = self._do_form_tip()
+            with self.wrap_extruder_progress(u.toolhead_wrapper.p.toolhead_extruder_to_nozzle - self.park_retracted_length()):
+                park_pos, remaining, reported = self._do_form_tip()
             measured = self.get_encoder_distance(dwell=None) - initial_encoder_position
 
             # Encoder based validation test

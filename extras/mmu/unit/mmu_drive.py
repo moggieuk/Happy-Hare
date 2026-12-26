@@ -222,16 +222,6 @@ class MmuDrive():
         return extruder_pos - self._extruder_anchor
 
 
-    def get_live_filament_position(self):
-        """
-        Return the approximate live (non-based) filament position for dynamic feedback of position
-        This is a non-based measurement so only useful for relative movement tracking
-        """
-        mcu_stepper = self._driving_stepper.stepper
-        mcu_pos = mcu_stepper.get_mcu_position()
-        return mcu_pos * mcu_stepper.get_step_dist()
-
-
     def driving_stepper(self):
         return self._driving_stepper
 
