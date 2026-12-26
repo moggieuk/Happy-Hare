@@ -664,6 +664,12 @@ not served gets a JSON-RPC error, and `http://127.0.0.1:7125/sim/unsupported` li
 a port named with `--serve` is never changed. Scripts and tests never start
 it unless `--serve` is given, so they cannot fight over the port.
 
+Spoolman is served to the page as Moonraker serves it: `server.spoolman.proxy` reaches the
+fake Spoolman, whose spools carry what a real one sends (initial, remaining and used weight,
+the lengths, the filament's weight and diameter), so a UI shows each spool's percentage. The
+active spool is read and set with `server.spoolman.get_spool_id` and `post_spool_id`; the
+spool Happy Hare activates on a load is the active spool, and the page is told when it changes.
+
 Point Mainsail at it by running its dev server with that address, from a Mainsail checkout:
 
 ```bash

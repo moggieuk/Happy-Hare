@@ -17,10 +17,16 @@
 #     spool['filament']['vendor']['name'] (_get_filament_attr, :404-415).
 #   - UIDs are normalized uppercase with ':', '-' and ' ' stripped (_normalise_uid,
 #     :376-385), so the store normalizes on write too.
+#   - a spool is served as Spoolman serves it, which is more than is stored: `registered`,
+#     `archived`, `used_weight` and the two lengths are always there, and a value that is not
+#     set is left out rather than sent as null. Web UIs read these - a page works a spool's
+#     percentage out from `initial_weight` or the filament's `weight`, and its progress from
+#     `used_weight` - so a thinner record leaves them blank where a real Spoolman would not.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
 import json
+import math
 import re
 import urllib.parse
 
@@ -34,6 +40,18 @@ FIELD_RFID = 'rfid_tag'
 
 SPOOLMAN_VERSION = '0.18.1'      # >= MIN_SM_VER (0,18,1) at mmu_server.py:86
 TAG_API_VERSION = '0.27.0'       # First Spoolman release with native tag links
+
+REGISTERED = '2026-01-01T00:00:00Z'     # When everything in the store was added: a fixed time, so output repeats
+FILAMENT_DIAMETER = 1.75                # mm
+FILAMENT_WEIGHT = 1000                  # g of filament on a full spool
+
+
+def filament_length(weight, filament):
+    """mm of filament in `weight` grams, as Spoolman derives a spool's lengths. None when it cannot be known."""
+    density, diameter = filament.get('density'), filament.get('diameter')
+    if weight is None or not density or not diameter:
+        return None
+    return weight / density / (math.pi * (diameter / 2.) ** 2) * 1000.
 
 # The two hardcoded donkie.github.io SpoolmanDB URLs (mmu_server.py:95-96) have no
 # config flag to disable them, so they MUST be intercepted or tests hit the real
@@ -137,22 +155,27 @@ class InMemorySpoolman:
             if v['name'].lower() == name.lower():
                 return vid
         vid = self._take_id('vendor')
-        self.vendors[vid] = {'id': vid, 'name': name}
+        self.vendors[vid] = {'id': vid, 'registered': REGISTERED, 'name': name, 'extra': {}}
         return vid
 
     def add_filament(self, name='PLA Basic', material='PLA', vendor='TestVendor',
                      color_hex='FF0000', extruder_temp=220, bed_temp=55,
-                     density=1.24, external_id=None, multi_color_hexes=None):
+                     density=1.24, external_id=None, multi_color_hexes=None,
+                     diameter=FILAMENT_DIAMETER, weight=FILAMENT_WEIGHT):
+        """`weight` is what a full spool of it holds; None is a filament nobody gave a weight."""
         vid = self.add_vendor(vendor)
         fid = self._take_id('filament')
         self.filaments[fid] = {
-            'id': fid, 'name': name, 'material': material,
-            'color_hex': color_hex, 'density': density,
+            'id': fid, 'registered': REGISTERED, 'name': name, 'material': material,
+            'color_hex': color_hex, 'density': density, 'diameter': diameter,
             'settings_extruder_temp': extruder_temp,
             'settings_bed_temp': bed_temp,
             'external_id': external_id,
             'vendor': dict(self.vendors[vid]),
+            'extra': {},
         }
+        if weight is not None:
+            self.filaments[fid]['weight'] = weight
         if multi_color_hexes:
             # Spoolman leaves color_hex unset on a multi-colour filament
             self.filaments[fid].update(color_hex=None, multi_color_hexes=multi_color_hexes)
@@ -160,7 +183,11 @@ class InMemorySpoolman:
 
     def add_spool(self, filament_id=None, uid=None, printer=None, gate=None,
                   remaining_weight=1000, initial_weight=None, archived=False, skip_ids=0, **filament_kwargs):
+        if initial_weight is None:
+            initial_weight = remaining_weight
         if filament_id is None:
+            # Its filament comes in spools of this size, and has no weight where the spool has none
+            filament_kwargs.setdefault('weight', initial_weight)
             filament_id = self.add_filament(**filament_kwargs)
         self._next_id['spool'] += skip_ids      # ids of spools since deleted
         sid = self._take_id('spool')
@@ -177,10 +204,11 @@ class InMemorySpoolman:
             extra[FIELD_GATE] = str(gate)
         self.spools[sid] = {
             'id': sid,
+            'registered': REGISTERED,
             'filament': dict(self.filaments[filament_id]),
             'extra': extra,
             'remaining_weight': remaining_weight,
-            'initial_weight': remaining_weight if initial_weight is None else initial_weight,
+            'initial_weight': initial_weight,
         }
         if archived:
             self.spools[sid]['archived'] = True
@@ -222,11 +250,26 @@ class InMemorySpoolman:
                 for u, holder in self.tag_links.items() if holder == (kind, ident)]
 
     def _render_spool(self, sid):
+        """
+        The spool as Spoolman serves it. The store keeps what was set; Spoolman also always sends
+        when it was registered, whether it is archived and how much has been used, sends the
+        lengths that follow from the weights, and leaves out whatever has no value.
+        """
         spool = self.spools[sid]
-        if not self.has_tag_api:
-            return spool
-        out = dict(spool)
-        out['tags'] = self._tags_for('spool', sid)
+        filament = spool.get('filament') or {}
+        out = {key: value for key, value in spool.items() if value is not None}
+        out.setdefault('registered', REGISTERED)
+        out.setdefault('archived', False)
+        remaining = out.get('remaining_weight')
+        full = out.get('initial_weight', filament.get('weight'))
+        if 'used_weight' not in out:
+            out['used_weight'] = max(0, full - remaining) if None not in (full, remaining) else 0
+        out['used_length'] = filament_length(out['used_weight'], filament) or 0
+        remaining_length = filament_length(remaining, filament)
+        if remaining_length is not None:
+            out['remaining_length'] = remaining_length
+        if self.has_tag_api:
+            out['tags'] = self._tags_for('spool', sid)
         return out
 
     def spool_uid(self, spool_id):
@@ -373,16 +416,17 @@ class InMemorySpoolman:
         sid = self._take_id('spool')
         self.spools[sid] = {
             'id': sid,
+            'registered': REGISTERED,
             'filament': dict(self.filaments[filament_id]),
             'extra': dict(body.get('extra') or {}),
             'remaining_weight': body.get('remaining_weight'),
-            'initial_weight': body.get('remaining_weight'),
+            'initial_weight': body.get('initial_weight', body.get('remaining_weight')),
             'spool_weight': body.get('spool_weight'),
             'lot_nr': body.get('lot_nr'),
         }
         self.created_spools.append(sid)
         self.emit('added', 'spool', self._render_spool(sid))
-        return Response(200, self.spools[sid])
+        return Response(200, self._render_spool(sid))
 
     def _tag_scan(self, body):
         self.scans.append(dict(body))
@@ -471,15 +515,20 @@ class InMemorySpoolman:
             vendor = self.vendors.get(vendor_id, {'id': vendor_id, 'name': ''})
             self.filaments[fid] = {
                 'id': fid,
+                'registered': REGISTERED,
                 'name': data.get('name', ''),
                 'material': data.get('material', ''),
                 'color_hex': data.get('color_hex', ''),
                 'density': data.get('density'),
+                'diameter': data.get('diameter', FILAMENT_DIAMETER),
                 'settings_extruder_temp': data.get('settings_extruder_temp'),
                 'settings_bed_temp': data.get('settings_bed_temp'),
                 'external_id': data.get('external_id'),
                 'vendor': dict(vendor),
+                'extra': dict(data.get('extra') or {}),
             }
+            if data.get('weight') is not None:
+                self.filaments[fid]['weight'] = data['weight']
             return Response(200, self.filaments[fid])
         return Response(405)
 
