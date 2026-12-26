@@ -1559,13 +1559,35 @@ class MmuController(MmuFilamentMovement):
                 "Unknown") # Error case - should not happen
 
 
+    def _bowden_travel(self, use_encoder):
+        if use_encoder:
+            return self.get_encoder_distance(dwell=None)
+        return self.drive().get_filament_position_at(self.reactor.monotonic())
+
+
+    def _start_bowden_progress(self, start_pos):
+        """
+        Begin tracking a bowden move that starts start_pos from the end of the bowden it is leaving.
+        The encoder is used only where it validates moves, otherwise filament movement
+        """
+        use_encoder = self.can_use_encoder()
+        self.bowden_start_pos = (self._bowden_travel(use_encoder), start_pos, use_encoder)
+
+
     def _get_bowden_progress(self):
+        """
+        Where the filament is in the calibrated bowden: 0% at the gate homing point, 100% at the extruder entrance
+        """
         if self.bowden_start_pos is not None:
             bowden_length = self.mmu_unit().calibrator.get_bowden_length()
             if bowden_length > 0:
-                current = self.get_encoder_distance(dwell=None) if self.has_encoder() else self._get_live_bowden_position()
-                progress = abs(current - self.bowden_start_pos) / bowden_length
-                if self.filament_direction == DIRECTION_UNLOAD:
+                start, start_pos, use_encoder = self.bowden_start_pos
+                moved = abs(self._bowden_travel(use_encoder) - start)
+                unload = self.filament_direction == DIRECTION_UNLOAD
+                if use_encoder and moved > 0 and not unload:
+                    moved += self.get_encoder_dead_space() # Travelled before the encoder saw it
+                progress = (moved + start_pos) / bowden_length
+                if unload:
                     progress = 1 - progress
                 return round(max(0, min(100, progress * 100)))
         return -1
@@ -3354,13 +3376,6 @@ class MmuController(MmuFilamentMovement):
     def initialize_filament_position(self, dwell=False):
         self.initialize_encoder(dwell=dwell)
         self.drive().set_filament_position(0.)
-
-
-    def _get_live_bowden_position(self):
-        """
-        Return the approximate live filament position for dynamic feedback of position
-        """
-        return self.drive().get_live_filament_position()
 
 
     def set_filament_direction(self, direction):

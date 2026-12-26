@@ -1452,8 +1452,7 @@ class MmuFilamentMovement:
                 self.selector().filament_drive() # Ensure encoder reading is not disturbed by initial filament gripping
                 self.set_filament_pos_state(FILAMENT_POS_START_BOWDEN)
 
-                # Record starting position for bowden progress tracking. Prefer encoder if available
-                self.bowden_start_pos = (self.get_encoder_distance(dwell=None) if self.has_encoder() else self._get_live_bowden_position()) - start_pos
+                self._start_bowden_progress(start_pos)
 
                 if self.gate_selected > 0 and not u.calibrator.is_gear_rd_calibrated():
                     self.log_warning("Warning: gate %d not calibrated! Using default rotation distance" % self.gate_selected)
@@ -1624,6 +1623,7 @@ class MmuFilamentMovement:
                 self.log_debug("Unloading bowden tube")
                 self.set_filament_direction(DIRECTION_UNLOAD)
                 self.selector().filament_drive() # Ensure encoder reading is not disturbed by initial filament gripping
+                self._start_bowden_progress(start_pos)
 
                 # Optional pre-unload safety step
                 if (full and self.has_encoder() and u.p.bowden_pre_unload_test and
@@ -1645,9 +1645,6 @@ class MmuFilamentMovement:
                         self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
 
                 self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
-
-                # Record starting position for bowden progress tracking. Prefer encoder if available
-                self.bowden_start_pos = self.get_encoder_distance(dwell=None) if self.has_encoder() else self._get_live_bowden_position()
 
                 # Sensor validation
                 if self.sensor_manager.check_all_sensors_before(FILAMENT_POS_START_BOWDEN, self.gate_selected, loading=False) is False:
