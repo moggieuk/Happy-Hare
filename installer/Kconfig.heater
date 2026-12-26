@@ -16,8 +16,8 @@
 #   PARAM_HEATER_PAUSE_TEMP
 #   PARAM_HEATER_VENT_OPEN_ANGLE, PARAM_HEATER_VENT_CLOSE_ANGLE, PARAM_HEATER_VENT_RUN_FAN,
 #   PARAM_HEATER_VENT_DURATION, PARAM_HEATER_VENT_SERVO_DURATION
-#   PARAM_HEATER_ROTATE_INTERVAL (if MMU_HAS_ESPOOLER or MMU_GEAR_ROTATES_SPOOL)
-#   PARAM_HEATER_ROTATE_DISTANCE, PARAM_HEATER_ROTATE_SPEED (if MMU_GEAR_ROTATES_SPOOL)
+#   PARAM_HEATER_ROTATE_INTERVAL (if MMU_HAS_ESPOOLER, MMU_GEAR_ROTATES_SPOOL or MMU_CAN_ROTATE_LOADED_SPOOLS)
+#   PARAM_HEATER_ROTATE_DISTANCE, PARAM_HEATER_ROTATE_SPEED (if MMU_GEAR_ROTATES_SPOOL or MMU_CAN_ROTATE_LOADED_SPOOLS)
 #   PARAM_HEATER_ROTATE_IN_PRINT (if MMU_GEAR_ROTATES_SPOOL and MULTIGEAR)
 #
 # Heater fan parameter tokens:
@@ -172,23 +172,31 @@ if MMU_HAS_HEATER
     config PARAM_HEATER_ROTATE_INTERVAL
       float "Rotate interval           "
       default 5
-      depends on MMU_HAS_ESPOOLER || MMU_GEAR_ROTATES_SPOOL
+      depends on MMU_HAS_ESPOOLER || MMU_GEAR_ROTATES_SPOOL || MMU_CAN_ROTATE_LOADED_SPOOLS
       help
-        Interval in minutes to rotate filament (requires the filament end attached to spool)
+        Interval in minutes to rotate spools. Empty gates (ROTATE=1) need the
+        filament end secured to the spool. Loaded gates (ROTATE=2) are rotated
+        one at a time with a partial load and unload
 
     config PARAM_HEATER_ROTATE_DISTANCE
       float "Rotate distance           "
       default 100
-      depends on MMU_GEAR_ROTATES_SPOOL
+      depends on MMU_GEAR_ROTATES_SPOOL || MMU_CAN_ROTATE_LOADED_SPOOLS
       help
-        Gear retract in mm that turns each spool at every rotation
+        Gear move in mm that turns a spool at every rotation. With a gear
+        that turns the spool it is the retract of each empty gate. With
+        MMU_HEATER ROTATE=2 it is also how far a loaded gate is fed into
+        the bowden each time, until it has been fed half the bowden length
+        and is unloaded again
 
     config PARAM_HEATER_ROTATE_SPEED
       float "Rotate speed              "
       default 0
-      depends on MMU_GEAR_ROTATES_SPOOL
+      depends on MMU_GEAR_ROTATES_SPOOL || MMU_CAN_ROTATE_LOADED_SPOOLS
       help
-        Speed in mm/s of the rotation retract. 0 uses the default gear speed
+        Speed in mm/s of the rotation move. 0 uses the default gear speed.
+        With ROTATE=2 the first move of each loaded gate is a normal load,
+        at the usual load speeds, and only the feeds after it use this speed
 
     config PARAM_HEATER_ROTATE_IN_PRINT
       boolint "EXPERIMENTAL: Rotate while printing?"

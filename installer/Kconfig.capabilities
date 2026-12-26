@@ -73,6 +73,11 @@ config MMU_HAS_ESPOOLER
 config MMU_GEAR_ROTATES_SPOOL
   def_bool n
 
+# MMU_HEATER ROTATE=2 turns a loaded spool with a normal partial load and
+# unload, which any type-B design whose gear always grips the filament can do.
+config MMU_CAN_ROTATE_LOADED_SPOOLS
+  def_bool VIRTUAL_SELECTOR && PARAM_FILAMENT_ALWAYS_GRIPPED
+
 config MMU_HAS_LEDS
   def_bool n
 
