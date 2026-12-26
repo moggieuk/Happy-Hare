@@ -1167,6 +1167,7 @@ templates** from them, so a broken template shows up as a test failure.
 | `pico_mmu` | PicoMMU's `ServoSelector`; deliberately boots uncalibrated because its gate angles depend on the physical cam build |
 | `mmx` | MMX's `ServoSelector` with its vendor gate-angle order; also used for a full load/unload selector test |
 | `night_owl` | Night Owl at 2 gates on the OwlFC-Mini, with a shared PN532 reader, a bowden TD-1, and an enclosure heater with an AHT2X temperature and humidity sensor |
+| `night_owl_fan` | `night_owl` plus a managed fan following the environment sensor. Not a practical machine: it is there to show how a UI copes with a small unit that reports everything |
 | `qidi` | QIDI Box at its shipped defaults: fixed board, shared hub endstop, tension buffer, dryer, and the Q2 toolhead with its cutter |
 | `qidi_plus4` | QIDI Box on a Plus4: the Plus4 toolhead preset at its defaults, so a hall-sensor extruder entry, a cutter before the extruder and the hub's motion sensor as the encoder (no buffer). The hall sensor sits where it was measured on a real Plus4, 24mm above the gears |
 | `quattrobox_v2` | QuattroBox v2 on its Chameleon X5 board: eject buttons, Binky encoder, PSF-style proportional buffer, heater on two 3950 thermistors, two BME280s, and a shared PN532 reader and bowden TD-1 |
