@@ -121,7 +121,8 @@ class MoonrakerLink:
     def _dispatch(self, name, kwargs):
         if name in BUILTIN_METHODS:
             self.builtin_calls.append((name, kwargs))
-            return None
+            # Moonraker's spoolman component holds the active spool, where a web page asks for it
+            return self.moonraker.run(self.moonraker.server.spoolman.set_active_spool(kwargs.get('spool_id')))
         handler = self.moonraker.server.remote_methods.get(name)
         if handler is None:
             raise AssertionError(

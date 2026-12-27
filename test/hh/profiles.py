@@ -654,6 +654,15 @@ max_temp: 70
 """},
     description='Night Owl 1.0 (2 gates) · NFC shared PN532 · TD-1 bowden · buffer · form tip')
 
+# Night Owl with every optional environment feature at once: the reader, TD-1, heater and
+# environment sensor above, plus a managed fan following that sensor. Not a practical machine
+# (the OwlFC-Mini's fan header is always on, so the fan pin here is an MCU pin the board does
+# not break out); it exists to show how a UI copes with a small unit that reports everything.
+NIGHT_OWL_FAN = NIGHT_OWL.derive(
+    'night_owl_fan',
+    syms={'MMU_HAS_FANS': True, 'PIN_FAN': 'unit0:PA1'},
+    description='Night Owl 1.0 (2 gates) + fan · NFC shared PN532 · TD-1 bowden · buffer · form tip')
+
 # QIDI Box at its shipped defaults: fixed STM32F401xC controller, four hardware-current-
 # controlled gear drivers, shared hub endstop, the buffer hub's tension feedback, the dryer
 # heater and environment sensor, and the default Q2 toolhead with its cutter and an
@@ -1292,7 +1301,7 @@ BOXTURTLE_MAX_GATES = BOXTURTLE.derive(
 # thing. The buffered and dual-extruder ERCF variants below are registered for tests but are
 # deliberately absent: one is synthetic and the other needs EXTRA_EXTRUDER_STUB. So is the
 # TD-1 profile with no scanner, which runs as a plain BoxTurtle.
-CONSOLE_PROFILES = (ERCF_VVD, ERCF_QUATTROBOX, BOXTURTLE2_ERCF, ERCF_MMU_CUTTER, BOXTURTLE, TRADRACK, TRADRACK_ENCODER, THREE_MS, CHAMELEON, HTLF, PICO_MMU, MMX, KMS, NIGHT_OWL, QIDI, QIDI_BLOBIFIER, QIDI_PLUS4,
+CONSOLE_PROFILES = (ERCF_VVD, ERCF_QUATTROBOX, BOXTURTLE2_ERCF, ERCF_MMU_CUTTER, BOXTURTLE, TRADRACK, TRADRACK_ENCODER, THREE_MS, CHAMELEON, HTLF, PICO_MMU, MMX, KMS, NIGHT_OWL, NIGHT_OWL_FAN, QIDI, QIDI_BLOBIFIER, QIDI_PLUS4,
                     QIDI_PLUS4_ENCODER_PER_GATE,
                     QUATTROBOX_V2, EMU, EMU_EBB, EMU_EMB_C, ENCODER,
                     NFC_SINGLE, NFC_PER_GATE, NFC_PER_GATE_SPARSE, NFC_NEIGHBOR_CHECK,

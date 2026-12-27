@@ -226,6 +226,7 @@ class WebUiBridge:
         self.database = {}                        # namespace -> {key: value}
         self.gcode_store = collections.deque(maxlen=GCODE_STORE_LINES)
         self.unsupported = collections.Counter()  # method -> times asked for
+        self._sent_active_spool = None            # the active spool the pages were last told of
         self.started = time.time()
         self._next_status = 0.0
         self._next_telemetry = 0.0
@@ -393,6 +394,8 @@ class WebUiBridge:
         method = parsed.path.strip('/').replace('/', '.')
         if method == 'server.database.item':
             method = 'server.database.get_item' if body is None else 'server.database.post_item'
+        if method == 'server.spoolman.spool_id':
+            method = 'server.spoolman.get_spool_id' if body is None else 'server.spoolman.post_spool_id'
         done = threading.Event()
         box = {}
         request = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params})
@@ -478,6 +481,7 @@ class WebUiBridge:
         now = time.monotonic()
         self._pump_telemetry(now)
         self._pump_status(now)
+        self._pump_active_spool()
 
     def _handle(self, conn, text, waiter):
         try:
@@ -611,8 +615,38 @@ class WebUiBridge:
         """The session's fake Spoolman, where it has a Moonraker."""
         return getattr(getattr(self.session, 'moonraker', None), 'db', None)
 
+    def _spoolman_component(self):
+        """Moonraker's own [spoolman], which holds the active spool."""
+        return getattr(getattr(getattr(self.session, 'moonraker', None), 'server', None), 'spoolman', None)
+
+    def _active_spool(self):
+        return getattr(self._spoolman_component(), 'spool_id', None)
+
+    def _pump_active_spool(self):
+        """Tell the pages when the active spool changes, whether Happy Hare or a page set it."""
+        spool_id = self._active_spool()
+        if spool_id != self._sent_active_spool:
+            self._sent_active_spool = spool_id
+            self.notify('notify_active_spool_set', [{'spool_id': spool_id}])
+
     def rpc_server_spoolman_status(self, conn, params):
-        return {'spoolman_connected': self._spoolman() is not None, 'pending_reports': [], 'spool_id': None}
+        return {'spoolman_connected': self._spoolman() is not None, 'pending_reports': [],
+                'spool_id': self._active_spool()}
+
+    def rpc_server_spoolman_get_spool_id(self, conn, params):
+        return {'spool_id': self._active_spool()}
+
+    def rpc_server_spoolman_post_spool_id(self, conn, params):
+        """A page picks the active spool, or clears it by sending none."""
+        component, db = self._spoolman_component(), self._spoolman()
+        if component is None or db is None:
+            raise RpcError('Spoolman server not available')
+        spool_id = params.get('spool_id')
+        if spool_id is not None and spool_id not in db.spools:
+            raise RpcError('Spool id %s not found' % spool_id)
+        component.spool_id = spool_id
+        self._pump_active_spool()
+        return {'spool_id': spool_id}
 
     def rpc_server_spoolman_proxy(self, conn, params):
         """Moonraker's pass-through to Spoolman's REST API, in its v1 and v2 reply forms."""

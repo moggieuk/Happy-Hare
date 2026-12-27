@@ -23,8 +23,8 @@ class Heater:
             self.min_extrude_temp = config.getfloat('min_extrude_temp', 170.)
         # Degrees a second, in the simulator: a hotend is quick, a chamber or dryer is not
         hotend = name.startswith('extruder')
-        self.heat_rate = 3. if hotend else .5
-        self.cool_rate = 1. if hotend else .1
+        self.heat_rate = 12. if hotend else .5
+        self.cool_rate = 4. if hotend else .1
         # Harness default: hot enough to extrude, so a bootup/load test is not
         # blocked on heating. A test wanting the cold path sets this False.
         self._can_extrude = True

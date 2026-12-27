@@ -543,6 +543,25 @@ class TestEveryBootableProfile(unittest.TestCase):
         self.assertIn('Target humidity: 25.0% (current: 40.0%)', '\n'.join(hh.console[at:]))
         self.assertEqual(hh.errors, [])
 
+    def test_night_owl_fan(self):
+        """The everything-at-once Night Owl adds a managed fan to what night_owl has."""
+        hh = session('night_owl_fan', virtual_nfc=True)
+        self.addCleanup(hh.close)
+        with self.assertNoLogs(level='WARNING'):
+            hh.boot()
+        self.assertEqual(hh.errors, [])
+        unit = hh.mmu.mmu_unit(0)
+        self.assertEqual(unit.filament_heater, 'heater_generic unit0_heater')
+        self.assertEqual(unit.environment_sensor, 'temperature_sensor unit0_Env')
+        self.assertEqual(unit.td1_devices, ['TD1-OWL'] * 2)
+        self.assertEqual(sorted(hh.nfc_chips), ['unit0_nfc'])
+        self.assertIsNotNone(hh.printer.lookup_object('fan_generic _unit0_fan', None))
+
+        at = len(hh.console)
+        hh.run_gcode('MMU_FAN')
+        self.assertTrue(hh.console[at:])
+        self.assertEqual(hh.errors, [])
+
     def test_qidi_toolchange_after_seeded_calibration(self):
         """The seeded bowden length runs from the shared-exit gate endstop, not the gate."""
         hh = session('qidi')

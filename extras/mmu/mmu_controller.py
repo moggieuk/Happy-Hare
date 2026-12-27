@@ -65,6 +65,8 @@ class MmuController(MmuFilamentMovement):
         self.toolhead = None                    # Printer toolhead, looked up on connect
         self.config_changes = {}                # Runtime changes to configfile values: {section: {name: value}}
         self.bowden_start_pos = None            # If set then we can measure bowden progress
+        self.extruder_progress_ref = None       # If set then we can measure extruder progress
+        self.extruder_progress_held = None      # Filament end past the extruder gears (mm) when last measured
         self.step_unload_overshoot = 0.         # Handed from _MMU_STEP_UNLOAD_TOOLHEAD to _MMU_STEP_UNLOAD_BOWDEN
         self.step_unload_homing_buffer = 0.     # Handed from _MMU_STEP_UNLOAD_BOWDEN to _MMU_STEP_UNLOAD_GATE
         self.has_blobifier = False              # Post load purging macro (like BLOBIFIER)
@@ -176,6 +178,7 @@ class MmuController(MmuFilamentMovement):
         self.calibrating = False        # True when calibrating
         self.bypass_filament = {}       # Bypass has no gate-map row so its filament attributes live here
         self.filament_pos = FILAMENT_POS_UNKNOWN
+        self.extruder_progress_ref = self.extruder_progress_held = None
         self.filament_direction = DIRECTION_UNKNOWN
         self.action = ACTION_IDLE
         self._old_action = None
@@ -969,6 +972,7 @@ class MmuController(MmuFilamentMovement):
             'pause_hint': (self.psm.pause_hint or "") if self.is_mmu_paused() else "",
             'spoolman_support': self.p.spoolman_support,
             'bowden_progress': self._get_bowden_progress(), # Simple 0-100%. -1 if not performing bowden move
+            'extruder_progress': self._get_extruder_progress(), # Simple 0-100% from extruder gears to nozzle, held between moves. -1 if not known
             'print_start_detection': self.p.print_start_detection, # For Klippain. Not really sure it is necessary
             'encoder': None,
 
@@ -1559,16 +1563,102 @@ class MmuController(MmuFilamentMovement):
                 "Unknown") # Error case - should not happen
 
 
+    def _bowden_travel(self, use_encoder):
+        if use_encoder:
+            return self.get_encoder_distance(dwell=None)
+        return self.drive().get_filament_position_at(self.reactor.monotonic())
+
+
+    def _start_bowden_progress(self, start_pos):
+        """
+        Begin tracking a bowden move that starts start_pos from the end of the bowden it is leaving.
+        The encoder is used only where it validates moves, otherwise filament movement
+        """
+        use_encoder = self.can_use_encoder()
+        self.bowden_start_pos = (self._bowden_travel(use_encoder), start_pos, use_encoder)
+
+
     def _get_bowden_progress(self):
+        """
+        Where the filament is in the calibrated bowden: 0% at the gate homing point, 100% at the extruder entrance
+        """
         if self.bowden_start_pos is not None:
             bowden_length = self.mmu_unit().calibrator.get_bowden_length()
             if bowden_length > 0:
-                current = self.get_encoder_distance(dwell=None) if self.has_encoder() else self._get_live_bowden_position()
-                progress = abs(current - self.bowden_start_pos) / bowden_length
-                if self.filament_direction == DIRECTION_UNLOAD:
+                start, start_pos, use_encoder = self.bowden_start_pos
+                moved = abs(self._bowden_travel(use_encoder) - start)
+                unload = self.filament_direction == DIRECTION_UNLOAD
+                if use_encoder and moved > 0 and not unload:
+                    moved += self.get_encoder_dead_space() # Travelled before the encoder saw it
+                progress = (moved + start_pos) / bowden_length
+                if unload:
                     progress = 1 - progress
                 return round(max(0, min(100, progress * 100)))
         return -1
+
+
+    def _set_extruder_progress(self, from_gears=None):
+        """
+        Fix where the filament end is, as a distance past the extruder gears. Without one the
+        filament position is taken to be relative to the nozzle, as it is throughout an unload
+        """
+        tetn = self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle
+        if from_gears is None:
+            self.extruder_progress_ref = (-tetn, 0.)
+        else:
+            self.extruder_progress_ref = (self.drive().get_filament_position_at(self.reactor.monotonic()), from_gears)
+
+
+    @contextlib.contextmanager
+    def wrap_extruder_progress(self, from_gears=None):
+        self._set_extruder_progress(from_gears)
+        try:
+            yield
+        finally:
+            self.extruder_progress_held = self._extruder_from_gears()
+            self.extruder_progress_ref = None
+
+
+    def _extruder_from_gears(self):
+        """
+        How far past the extruder gears the filament end is: live during an extruder move, then
+        where that move left it until the filament position state changes. Loaded filament
+        reaches the nozzle. None if not known
+        """
+        if self.extruder_progress_ref is not None:
+            ref, from_gears = self.extruder_progress_ref
+            return from_gears + self.drive().get_filament_position_at(self.reactor.monotonic()) - ref
+        if self.extruder_progress_held is None and self.filament_pos == FILAMENT_POS_LOADED:
+            return self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle
+        return self.extruder_progress_held
+
+
+    def hold_extruder_progress(self, from_gears):
+        """
+        Fix where the filament end is known to rest, until the filament position state next changes
+        """
+        self.extruder_progress_held = from_gears
+
+
+    def formed_tip_from_gears(self):
+        """
+        Where the filament end is as tip forming starts: at the nozzle less any park retraction, if not held elsewhere
+        """
+        from_gears = self._extruder_from_gears()
+        if from_gears is None:
+            from_gears = self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle
+        return from_gears - self.park_retracted_length()
+
+
+    def _get_extruder_progress(self):
+        """
+        Where the filament end is in the extruder: 0% at the extruder gears, 100% at the nozzle
+        """
+        tetn = self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle
+        from_gears = self._extruder_from_gears()
+        if from_gears is None or tetn <= 0:
+            return -1
+        return round(max(0, min(100, from_gears / tetn * 100)))
 
 
     def _get_filament_char(self, gate, show_letter=False, show_swatch=False, symbol=None):
@@ -3356,13 +3446,6 @@ class MmuController(MmuFilamentMovement):
         self.drive().set_filament_position(0.)
 
 
-    def _get_live_bowden_position(self):
-        """
-        Return the approximate live filament position for dynamic feedback of position
-        """
-        return self.drive().get_live_filament_position()
-
-
     def set_filament_direction(self, direction):
         self.filament_direction = direction
 
@@ -3374,6 +3457,11 @@ class MmuController(MmuFilamentMovement):
         changed = previous != state
         if changed:
             self.filament_pos = state
+        if self.extruder_progress_ref is None:
+            self.extruder_progress_held = None # No longer where an extruder move left it
+        if state == FILAMENT_POS_LOADED and self.extruder_progress_ref is not None:
+            # The filament has joined the melt, so it reaches the nozzle
+            self._set_extruder_progress(self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle)
         # A repeated position can still carry a sensor-anchored homing result
         if self.movement_telemetry.listeners and (changed or source is not None or homing_overshoot_mm is not None):
             self.movement_telemetry.state('filament_pos_changed',

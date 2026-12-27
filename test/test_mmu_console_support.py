@@ -91,6 +91,58 @@ class TestConsoleHosting(unittest.TestCase):
             'request_method': 'GET', 'path': '/v1/spool/999999', 'use_v2_response': True})
         self.assertEqual((missing['response'], missing['error']['status_code']), (None, 404))
 
+    def test_a_spool_is_served_with_what_a_page_reads_from_spoolman(self):
+        # A page works the percentage out from initial_weight or the filament's weight, and the
+        # progress of the active spool from used_weight. Unset values are left out, never null
+        spools = self.bridge.rpc_server_spoolman_proxy(None, {
+            'request_method': 'GET', 'path': '/v1/spool', 'use_v2_response': True})['response']
+        weighed = [spool for spool in spools if 'remaining_weight' in spool]
+        unweighed = [spool for spool in spools if 'remaining_weight' not in spool]
+        self.assertTrue(weighed)
+        self.assertTrue(unweighed)
+        for spool in spools:
+            self.assertNotIn(None, spool.values())
+            self.assertFalse(spool['archived'])
+            for record in (spool, spool['filament'], spool['filament']['vendor']):
+                self.assertIn('registered', record)
+            self.assertEqual(spool['filament']['diameter'], 1.75)
+        for spool in weighed:
+            self.assertEqual(spool['filament']['weight'], spool['initial_weight'])
+            self.assertAlmostEqual(spool['used_weight'] + spool['remaining_weight'], spool['initial_weight'])
+            self.assertGreaterEqual(spool['used_length'], 0)
+            self.assertIn('remaining_length', spool)
+        for spool in unweighed:
+            self.assertNotIn('initial_weight', spool)
+            self.assertNotIn('weight', spool['filament'])
+            self.assertEqual((spool['used_weight'], spool['used_length']), (0, 0))
+        full = next(spool for spool in weighed if spool['remaining_weight'] == spool['initial_weight'] == 1000
+                    and spool['filament']['density'] == 1.24)
+        self.assertAlmostEqual(full['remaining_length'], 335284, delta=1)    # 1kg of 1.75mm PLA is 335m
+
+    def test_a_page_reads_and_sets_the_active_spool(self):
+        sent = []
+        self.bridge.notify = lambda method, params: sent.append((method, params))
+        self.assertEqual(self.bridge.rpc_server_spoolman_get_spool_id(None, {}), {'spool_id': None})
+        spool_id = next(iter(self.console.hh.moonraker.db.spools))
+        self.assertEqual(self.bridge.rpc_server_spoolman_post_spool_id(None, {'spool_id': spool_id}),
+                         {'spool_id': spool_id})
+        self.assertEqual(self.bridge.rpc_server_spoolman_get_spool_id(None, {}), {'spool_id': spool_id})
+        self.assertEqual(self.bridge.rpc_server_spoolman_status(None, {})['spool_id'], spool_id)
+        self.assertEqual(sent, [('notify_active_spool_set', [{'spool_id': spool_id}])])
+        with self.assertRaises(Exception):
+            self.bridge.rpc_server_spoolman_post_spool_id(None, {'spool_id': 999999})
+        self.bridge.rpc_server_spoolman_post_spool_id(None, {})
+        self.assertEqual(self.bridge.rpc_server_spoolman_get_spool_id(None, {}), {'spool_id': None})
+
+    def test_the_spool_happy_hare_activates_is_the_active_spool(self):
+        sent = []
+        self.bridge.notify = lambda method, params: sent.append((method, params))
+        self.console.hh.moonraker_link._dispatch('spoolman_set_active_spool', {'spool_id': 7})
+        self.assertEqual(self.bridge.rpc_server_spoolman_get_spool_id(None, {}), {'spool_id': 7})
+        self.bridge._pump_active_spool()
+        self.bridge._pump_active_spool()
+        self.assertEqual(sent, [('notify_active_spool_set', [{'spool_id': 7}])])
+
     def test_spools_from_the_library_keep_the_primed_weights(self):
         mmu = self.console.hh.mmu
         held = [gate for gate, spool in enumerate(mmu.gate_spool_id) if spool > 0]

@@ -129,12 +129,14 @@ class FakeSpoolmanComponent:
         self.spoolman_url = url
         self.http_client = http_client
         self.set_active_calls = []      # served by Moonraker, not mmu_server
+        self.spool_id = None            # the active spool: the one Moonraker counts extruded filament against
 
     def _get_response_error(self, response):
         return getattr(response, 'error', None) or 'http %s' % (response.status_code,)
 
     async def set_active_spool(self, spool_id):
         self.set_active_calls.append(spool_id)
+        self.spool_id = spool_id
 
 
 class FakeKlippyApis:

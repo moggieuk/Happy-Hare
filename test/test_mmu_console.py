@@ -647,8 +647,8 @@ class TestBootupOutput(unittest.TestCase):
         self.assertEqual(console.failures, 0)
         self.assertEqual(console.hh.errors, [])
 
-    def test_vivid_unload_by_eject_leaves_filament_at_its_park(self):
-        """An unload by MMU_EJECT must leave the filament where Happy Hare parked it."""
+    def test_vivid_gate_that_stays_available_keeps_its_park(self):
+        """A gate map change between available values must leave the filament where Happy Hare parked it."""
         console = console_mod.Console(console_mod.parse_args(
             ['--profile', 'ercf_vvd', '--no-log', '--plain']))
         self.addCleanup(console.close)
@@ -656,9 +656,11 @@ class TestBootupOutput(unittest.TestCase):
 
         with contextlib.redirect_stdout(io.StringIO()):
             console.run_command('T9')
-            console.run_command('MMU_EJECT')
+            console.run_command('MMU_UNLOAD')
+            self.assertEqual(console.hh.mmu.gate_status[10], 2)
+            console.run_command('MMU_GATE_MAP GATE=10 AVAILABLE=1')
 
-        self.assertEqual(console.hh.mmu.gate_status[10], 2)
+        self.assertEqual(console.hh.mmu.gate_status[10], 1)
         self.assertTrue(console.hh.sensor('mmu_exit_10').present)
         self.assertEqual(console.failures, 0)
 
@@ -1058,6 +1060,15 @@ class TestScrollbackTee(unittest.TestCase):
         tee, _, buf = self._tee(maxlen=3)
         tee.write(''.join('%d\n' % i for i in range(10)))
         self.assertEqual(list(buf), ['7', '8', '9'])
+        self.assertEqual(tee.lines, 10, 'the count of lines written stopped at the bound')
+
+    def test_a_quiet_tee_keeps_the_line_and_shows_nothing(self):
+        """While the pager has the screen: output belongs in the log, not across the pane."""
+        tee, stream, buf = self._tee()
+        tee.quiet = True
+        tee.write('said while scrolled back\n')
+        self.assertEqual(stream.getvalue(), '')
+        self.assertEqual(list(buf), ['said while scrolled back'])
 
     def test_the_tee_forwards_everything_input_needs(self):
         """
@@ -1335,8 +1346,13 @@ class TestPagerView(unittest.TestCase):
         self.assertEqual(self.move(5, 'home', 100, 20), 80)
         self.assertEqual(self.move(50, 'end', 100, 20), 0)
 
+    def test_half_a_page_is_half_a_screenful(self):
+        self.assertEqual(self.move(0, 'halfup', 100, 20), 10)
+        self.assertEqual(self.move(10, 'halfdn', 100, 20), 0)
+        self.assertEqual(self.move(0, 'halfup', 100, 1), 1, 'a one-row pane did not move')
+
     def test_a_buffer_shorter_than_the_screen_never_scrolls(self):
-        for key in ('up', 'pgup', 'home'):
+        for key in ('up', 'pgup', 'halfup', 'home'):
             self.assertEqual(self.move(0, key, 5, 20), 0, key)
 
     def test_an_opening_offset_is_clamped(self):
@@ -1370,8 +1386,20 @@ class TestPagerKeys(unittest.TestCase):
         self.assertEqual(self._key(b'\x1bOB'), 'down')
 
     def test_a_modified_arrow_falls_back_to_its_final_byte(self):
-        """Shift-Up is ESC[1;2A. Anything else that ends in 'A' should still scroll up."""
-        self.assertEqual(self._key(b'\x1b[1;2A'), 'up')
+        """Ctrl-Up is ESC[1;5A. Anything that ends in 'A' should still scroll up."""
+        self.assertEqual(self._key(b'\x1b[1;5A'), 'up')
+
+    def test_shift_arrows_page(self):
+        """Shift-Up opens the pager where readline can bind it, so it carries on upwards."""
+        self.assertEqual(self._key(b'\x1b[1;2A'), 'pgup')
+        self.assertEqual(self._key(b'\x1b[1;2B'), 'pgdn')
+
+    def test_the_vi_control_keys_page(self):
+        """Ctrl-D is not quit in here: it is vi's half page down, beside Ctrl-U."""
+        self.assertEqual(self._key(b'\x15'), 'halfup')
+        self.assertEqual(self._key(b'\x04'), 'halfdn')
+        self.assertEqual(self._key(b'\x02'), 'pgup')
+        self.assertEqual(self._key(b'\x06'), 'pgdn')
 
     def test_paging_and_jump_keys_are_decoded(self):
         self.assertEqual(self._key(b'\x1b[5~'), 'pgup')
@@ -1393,6 +1421,85 @@ class TestPagerKeys(unittest.TestCase):
 
     def test_an_unknown_plain_key_does_nothing(self):
         self.assertIsNone(self._key(b'z'))
+
+
+class TestPagerKeepsTheSimulatorRunning(unittest.TestCase):
+    """
+    The pager is modal for the keyboard only. The prompt's idle timer is disarmed while it is
+    open, so it runs the same tick itself: a web UI is still answered, and what the simulator
+    says goes to the end of the log instead of across the pane.
+    """
+
+    def _paging(self, lines=50):
+        import collections
+        with no_tty():
+            console = console_mod.Console(console_mod.parse_args(['--live']))
+        console.hh = mock.Mock()
+        console.hh.reactor.monotonic.return_value = 1000.0
+        console.hh.reactor._g_dispatch = None
+        console.clock_epoch = 1000.0
+        console.scrollback = collections.deque(maxlen=100)
+        self.screen = io.StringIO()
+        console.tee = console_mod.ScrollbackTee(self.screen, console.scrollback)
+        console.tee.write(''.join('line %d\n' % i for i in range(lines)))
+        self.screen.truncate(0)
+        self.screen.seek(0)
+        pager = console_mod.LogPager(console)
+        pager.geometry = lambda: (1, 11, 80)        # a ten-row pane and its status bar
+        pager._rows = pager._wrap(80)
+        pager._seen = pager._log_mark()
+        console._pager, console.tee.quiet = pager, True     # as run() leaves them
+        return console, pager
+
+    def test_the_tick_runs_away_from_the_prompt_while_the_pager_is_open(self):
+        console, pager = self._paging()
+        console.advance = mock.Mock()
+        self.assertFalse(console._at_prompt)
+        console._last_tick = time.monotonic() - 1.
+        with mock.patch.object(console_mod, 'raw_stdout', lambda: self.screen):
+            pager._service()
+        console.advance.assert_called_once()
+
+    def test_output_goes_to_the_end_of_the_log_and_not_over_the_pane(self):
+        console, pager = self._paging()
+        with mock.patch.object(sys, 'stdout', console.tee):
+            console._reprint(lambda: print('said by the simulator'))
+        self.assertEqual(self.screen.getvalue(), '', 'printed over the pager, prompt and all')
+        self.assertEqual(console.scrollback[-1], 'said by the simulator')
+
+    def test_a_view_at_the_end_follows_new_output(self):
+        console, pager = self._paging()
+        console.tee.write('new\n')
+        with mock.patch.object(console_mod, 'raw_stdout', lambda: self.screen):
+            pager.refresh()
+        self.assertEqual(pager.offset, 0)
+        self.assertIn('new', self.screen.getvalue())
+
+    def test_a_view_scrolled_back_stays_on_the_rows_being_read(self):
+        console, pager = self._paging()
+        pager.offset = 20
+        console.tee.write('new 1\nnew 2\n')
+        with mock.patch.object(console_mod, 'raw_stdout', lambda: self.screen):
+            pager.refresh()
+        self.assertEqual(pager.offset, 22)
+        self.assertIn('line 20', self.screen.getvalue())
+        self.assertNotIn('new 1', self.screen.getvalue())
+
+    def test_a_full_log_still_takes_new_lines(self):
+        """len() of a full deque does not change, so the count of lines written is what tells."""
+        console, pager = self._paging(lines=100)
+        console.tee.write('new\n')
+        with mock.patch.object(console_mod, 'raw_stdout', lambda: self.screen):
+            pager.refresh()
+        self.assertEqual(pager._rows[-1], 'new')
+
+    def test_a_log_cleared_underneath_is_wrapped_afresh(self):
+        console, pager = self._paging()
+        console.scrollback.clear()
+        console.tee.write('after the clear\n')
+        with mock.patch.object(console_mod, 'raw_stdout', lambda: self.screen):
+            pager.refresh()
+        self.assertEqual(pager._rows, ['after the clear'])
 
 
 class TestScrollBindings(unittest.TestCase):
@@ -3630,8 +3737,8 @@ class TestWaitsTakeTime(unittest.TestCase):
         self.assertAlmostEqual(hh.reactor.monotonic() - before, 30 / heater.heat_rate, places=3)
         with contextlib.redirect_stdout(self.out):
             self.console.run_command('M104 S0')
-            self.console.advance(10.)
-        self.assertAlmostEqual(heater.smoothed_temp, start + 30 - 10 * heater.cool_rate, places=3)
+            self.console.advance(5.)
+        self.assertAlmostEqual(heater.smoothed_temp, start + 30 - 5 * heater.cool_rate, places=3)
         self.assertEqual(hh.errors, [])
 
 

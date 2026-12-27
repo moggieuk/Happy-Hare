@@ -450,7 +450,11 @@ so this is HH's own arithmetic, not an invented number.
 same at every setting. The `machine` header carries it as a speed next to the clock:
 `realtime=x1`, `realtime=x10`, `realtime=instant`.
 
-`--no-sim-time` turns the simulated time off as well: an `MMU_LOAD` finishes withouThe pacer advances the reactor, which **runs timers** (a `pause()` would only jump the clock,
+`--no-sim-time` turns the simulated time off as well: an `MMU_LOAD` finishes without the
+virtual clock moving at all, and nothing time-driven is observable. It is what most of the test
+suite runs with, and the header then has no `realtime=` field.
+
+The pacer advances the reactor, which **runs timers** (a `pause()` would only jump the clock,
 see `reactor._sys_pause`). That is the whole point.
 
 An operation a sensor starts, such as the preload after an insert, runs inside a reactor
@@ -462,10 +466,6 @@ so their event-started moves still take no time.
 What an event starts also **queues behind a command that is still running**, as it does on
 Klipper's G-code mutex: filament pushed into a gate in the middle of a tool change is preloaded
 once the tool change has finished, not from inside it.
-
- whole point. It cannot run inside a reactor callback, so
-it no-ops there; top-level dispatch, which is what the console and the tests use, is where
-pacing applies.
 
 **Virtual time is free** — advancing the clock 11 seconds costs milliseconds. The wait is what
 takes real time, and it happens at an interactive prompt and never in a script, a pipe or the
@@ -496,7 +496,7 @@ dwell takes the time its own speed gives it: the longer of the XYZ and extruder 
 over the feedrate, acceleration aside, with the extruder fed along as it goes. So a purge
 lasts as long as its `G1 E` moves say, not a round number. The dwells Happy Hare itself asks
 for (a servo settling, the encoder catching up) take their time too, and so do heaters: a
-hotend heats at 3°C a second and cools at 1°C, any other heater at 0.5°C and 0.1°C, so
+hotend heats at 12°C a second and cools at 4°C, any other heater at 0.5°C and 0.1°C, so
 `M109` and `TEMPERATURE_WAIT` wait as long as that takes and a heater that is turned off
 cools as the clock runs. A command that pauses (waiting on a TD-1, letting a sensor
 settle) runs the clock through the pause, so timers fire during it. Moves issued from inside a
@@ -664,6 +664,12 @@ not served gets a JSON-RPC error, and `http://127.0.0.1:7125/sim/unsupported` li
 a port named with `--serve` is never changed. Scripts and tests never start
 it unless `--serve` is given, so they cannot fight over the port.
 
+Spoolman is served to the page as Moonraker serves it: `server.spoolman.proxy` reaches the
+fake Spoolman, whose spools carry what a real one sends (initial, remaining and used weight,
+the lengths, the filament's weight and diameter), so a UI shows each spool's percentage. The
+active spool is read and set with `server.spoolman.get_spool_id` and `post_spool_id`; the
+spool Happy Hare activates on a load is the active spool, and the page is told when it changes.
+
 Point Mainsail at it by running its dev server with that address, from a Mainsail checkout:
 
 ```bash
@@ -797,13 +803,20 @@ Inside the viewer, `q`/Esc/Enter returns you to the prompt and these scroll:
 | Keys | |
 |---|---|
 | Up/Down, or `j`/`k` | a line |
-| `b`/`f`, or space | a page |
+| `b`/`f`, space, Ctrl-B/Ctrl-F, or Shift-Up/Shift-Down | a page |
+| Ctrl-U/Ctrl-D | half a page, as in vi |
 | `g`/`G` | oldest / newest |
 | PgUp/PgDn | a page — *if your terminal lets them through*, see below |
 
 It is **modal on purpose**: it runs between `input()` calls, so readline is not active and
 plain Up/Down keep meaning *previous command* at the prompt, which is the whole reason not
 to bind the arrows to scrolling instead.
+
+Only the keyboard is modal. **The simulator keeps running while you scroll**: the viewer runs
+the prompt's idle tick itself between keys, so the live clock moves and the web UI is still
+answered. Whatever that prints is added to the end of the log rather than written across
+the pane: a view at the end follows it, and a view scrolled back stays on the rows you are
+reading (the "N back" in the status bar grows).
 
 **PgUp may never reach the console at all.** Terminal.app and iTerm2 keep fn-Up/PgUp for
 their own window scrollback, and a key the emulator swallows cannot be seen by any program
@@ -1167,6 +1180,7 @@ templates** from them, so a broken template shows up as a test failure.
 | `pico_mmu` | PicoMMU's `ServoSelector`; deliberately boots uncalibrated because its gate angles depend on the physical cam build |
 | `mmx` | MMX's `ServoSelector` with its vendor gate-angle order; also used for a full load/unload selector test |
 | `night_owl` | Night Owl at 2 gates on the OwlFC-Mini, with a shared PN532 reader, a bowden TD-1, and an enclosure heater with an AHT2X temperature and humidity sensor |
+| `night_owl_fan` | `night_owl` plus a managed fan following the environment sensor. Not a practical machine: it is there to show how a UI copes with a small unit that reports everything |
 | `qidi` | QIDI Box at its shipped defaults: fixed board, shared hub endstop, tension buffer, dryer, and the Q2 toolhead with its cutter |
 | `qidi_plus4` | QIDI Box on a Plus4: the Plus4 toolhead preset at its defaults, so a hall-sensor extruder entry, a cutter before the extruder and the hub's motion sensor as the encoder (no buffer). The hall sensor sits where it was measured on a real Plus4, 24mm above the gears |
 | `quattrobox_v2` | QuattroBox v2 on its Chameleon X5 board: eject buttons, Binky encoder, PSF-style proportional buffer, heater on two 3950 thermistors, two BME280s, and a shared PN532 reader and bowden TD-1 |
