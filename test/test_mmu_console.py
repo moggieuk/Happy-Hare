@@ -647,8 +647,8 @@ class TestBootupOutput(unittest.TestCase):
         self.assertEqual(console.failures, 0)
         self.assertEqual(console.hh.errors, [])
 
-    def test_vivid_unload_by_eject_leaves_filament_at_its_park(self):
-        """An unload by MMU_EJECT must leave the filament where Happy Hare parked it."""
+    def test_vivid_gate_that_stays_available_keeps_its_park(self):
+        """A gate map change between available values must leave the filament where Happy Hare parked it."""
         console = console_mod.Console(console_mod.parse_args(
             ['--profile', 'ercf_vvd', '--no-log', '--plain']))
         self.addCleanup(console.close)
@@ -656,9 +656,11 @@ class TestBootupOutput(unittest.TestCase):
 
         with contextlib.redirect_stdout(io.StringIO()):
             console.run_command('T9')
-            console.run_command('MMU_EJECT')
+            console.run_command('MMU_UNLOAD')
+            self.assertEqual(console.hh.mmu.gate_status[10], 2)
+            console.run_command('MMU_GATE_MAP GATE=10 AVAILABLE=1')
 
-        self.assertEqual(console.hh.mmu.gate_status[10], 2)
+        self.assertEqual(console.hh.mmu.gate_status[10], 1)
         self.assertTrue(console.hh.sensor('mmu_exit_10').present)
         self.assertEqual(console.failures, 0)
 
