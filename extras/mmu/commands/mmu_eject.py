@@ -24,19 +24,19 @@ class MmuEjectCommand(UnloadEjectMixin, BaseCommand):
 
     CMD = "MMU_EJECT"
 
-    HELP_BRIEF = "Ejects filament from MMU on chosen gate. If current gate then performs unload first if not already unloaded"
+    HELP_BRIEF = "Ejects filament from MMU on chosen gate, unloading it first if it is loaded"
     HELP_PARAMS = (
         f"{CMD}: {HELP_BRIEF}\n"
         + "GATE          = #(int)\n"
-        + "FORCE         = [0|1]\n"
         + "EXTRUDER_ONLY = [0|1]\n"
         + "SKIP_TIP      = [0|1]\n"
         + "RESTORE       = [0|1]\n"
     )
     HELP_SUPPLEMENT = (
         "Examples:\n"
-        + f"{CMD}        ...Eject filament from current gate\n"
+        + f"{CMD}        ...Unload if necessary then eject filament from current gate\n"
         + f"{CMD} GATE=5 ...Eject filament on gate 5\n"
+        + f"{CMD} EXTRUDER_ONLY=1 ...Unload the extruder only, leaving the filament in the gate\n"
     )
 
     def __init__(self, mmu):
@@ -76,7 +76,6 @@ class MmuEjectCommand(UnloadEjectMixin, BaseCommand):
         if self.check_if_not_calibrated(CALIBRATED_ESSENTIAL, check_gates=[gate], mmu_unit=eject_unit): return
         mmu.fix_started_state()
 
-        force = bool(gcmd.get_int('FORCE', 0, minval=0, maxval=1))
         in_bypass = (mmu.gate_selected == TOOL_GATE_BYPASS)
         extruder_only = bool(gcmd.get_int('EXTRUDER_ONLY', 0)) or in_bypass
 
@@ -96,13 +95,8 @@ class MmuEjectCommand(UnloadEjectMixin, BaseCommand):
             self.mmu.log_error("Operation not possible: Can't crossload on this mmu type")
             return
 
-        # Technically possible, now determine if we can fully eject_from_gate
-        # rather than be an alias for UNLOAD
-        can_eject_from_gate = (
-            not extruder_only
-            and gate >= 0
-            and (is_unloaded or force or gate != current_gate)
-        )
+        # Bypass and EXTRUDER_ONLY have no gate to eject from so are an alias for UNLOAD
+        can_eject_from_gate = not extruder_only and gate >= 0
 
         if not can_eject_from_gate and filament_pos == FILAMENT_POS_UNLOADED:
             mmu.log_always("Filament not loaded")

@@ -1012,6 +1012,16 @@ class TestPreload(MotionTestCase):
         self.assertEqual(banners, ['Ejecting gate 1...'])
         self.assertEqual(self.hh.mmu.gate_status[1], GATE_EMPTY)
 
+    def test_eject_of_a_loaded_gate_unloads_then_ejects(self):
+        self.hh.place_filament(1, position=TIP_AT_GATE)
+        self.hh.run_gcode('MMU_PRELOAD GATE=1')
+        self.hh.run_gcode('MMU_SELECT GATE=1')
+        self.hh.run_gcode('MMU_LOAD')
+        self.assertEqual(self.hh.mmu.filament_pos, FILAMENT_POS_LOADED)
+        self.hh.run_gcode('MMU_EJECT')
+        self.assertEqual(self.hh.mmu.filament_pos, FILAMENT_POS_UNLOADED)
+        self.assertEqual(self.hh.mmu.gate_status[1], GATE_EMPTY)
+
     def test_blind_eject_does_not_rewind_espooler(self):
         """
         #715: without an entry sensor the final eject is a blind move, and a rewinding
