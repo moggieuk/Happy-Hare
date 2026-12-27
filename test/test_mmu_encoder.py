@@ -170,6 +170,17 @@ class TestEncoderMeasuresTravel(EncoderTestCase):
         self.preload()
         self.assertTrue(self.hh.sensor('unit0:encoder').present)
 
+    def test_the_derived_encoder_sensor_clears_once_movement_stops(self):
+        """
+        The sensor un-triggers after no_movement_samples counter reports with no pulse,
+        so it only clears if the counter keeps reporting while the filament is still.
+        """
+        self.preload()
+        self.assertTrue(self.hh.sensor('unit0:encoder').present)
+        idle = self.encoder.no_movement_samples * self.encoder.counter.sample_time
+        self.hh.reactor.advance(idle + 0.5)
+        self.assertFalse(self.hh.sensor('unit0:encoder').present)
+
     def test_movement_stays_latched_until_flowguard_consumes_it(self):
         """
         MCU counter reports arrive every 100ms, while FlowGuard samples every 250ms.
