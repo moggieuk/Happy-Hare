@@ -23,6 +23,7 @@ class MCU_counter:
         self.sample_time = sample_time
         self.poll_time = poll_time
         self._last_time = 0.
+        self._last_count_time = 0.
         ppins = printer.lookup_object('pins')
         self._pin_obj = ppins.setup_pin('counter', pin)
         # mmu_encoder.py:53 keeps the counter in a local, so there is no way to reach
@@ -33,18 +34,33 @@ class MCU_counter:
         printer.harness_counters[pin] = self
         # Deliver a baseline sample once the machine is up. Real hardware streams counts
         # every poll_time from connect onwards, so by the time anything moves the
-        # consumer has long since seen a first sample. Here the counter is only driven
-        # by filament travel, so without this the FIRST move of the session is silently
+        # consumer has long since seen a first sample. Here nothing is reported before
+        # connect, so without this the FIRST move of the session is silently
         # eaten: mmu_encoder._counter_callback (:386) uses its first sample as a
         # baseline and returns before accumulating. The symptom was an encoder
         # gate-home whose opening 200mm move measured 0.0mm and retried.
         #
         # It has to be connect, not here: mmu_encoder.py:53 constructs the counter
         # part-way through its own __init__, before self.endstop_sensor exists.
-        printer.register_event_handler('klippy:connect', lambda: self.pulse(0))
+        printer.register_event_handler('klippy:connect', self._handle_connect)
 
     def setup_callback(self, cb):
         self._callback = cb
+
+    def _handle_connect(self):
+        self.pulse(0)
+        reactor = self.printer.get_reactor()
+        reactor.register_timer(self._idle_sample, reactor.monotonic() + self.sample_time)
+
+    def _idle_sample(self, eventtime):
+        """
+        The MCU reports every sample_time whether or not the count changed, and the consumer
+        depends on it: mmu_encoder._counter_callback clears its derived sensor after
+        no_movement_samples reports without a pulse. count_time stays at the last edge, as
+        the MCU's count_clock does.
+        """
+        self.pulse(0, count_time=self._last_count_time)
+        return eventtime + self.sample_time
 
     def get_mcu(self):
         return getattr(self._pin_obj, 'get_mcu', lambda: None)()
@@ -68,5 +84,7 @@ class MCU_counter:
             read_time = max(reactor.monotonic(), self._last_time + self.sample_time)
         if count_time is None:
             count_time = read_time
+        if count:
+            self._last_count_time = count_time
         self._last_time = max(self._last_time, read_time, count_time)
         self._callback(read_time, self._count, count_time)
