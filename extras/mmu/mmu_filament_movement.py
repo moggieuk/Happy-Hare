@@ -1623,7 +1623,9 @@ class MmuFilamentMovement:
                 self.log_debug("Unloading bowden tube")
                 self.set_filament_direction(DIRECTION_UNLOAD)
                 self.selector().filament_drive() # Ensure encoder reading is not disturbed by initial filament gripping
-                self._start_bowden_progress(start_pos)
+                # Reverse homing off the extruder entry sensor leaves the filament end that far from the extruder
+                at_entry = self.filament_pos == FILAMENT_POS_HOMED_ENTRY
+                self._start_bowden_progress(start_pos + (u.toolhead_wrapper.p.toolhead_entry_to_extruder if at_entry else 0.))
 
                 # Optional pre-unload safety step
                 if (full and self.has_encoder() and u.p.bowden_pre_unload_test and

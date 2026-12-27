@@ -154,3 +154,28 @@ class TestUnsyncedPositionAccounting(unittest.TestCase):
     def test_composable_step_keeps_pending_synced_extrusion(self):
         delta = self._queued_retraction('_MMU_STEP_MOVE MOVE=-5 MOTOR=extruder', synced=True)
         self.assertAlmostEqual(delta, -15.)
+
+
+class TestBowdenProgressFromEntrySensor(unittest.TestCase):
+    def test_unload_starts_short_by_the_entry_sensor_distance(self):
+        """Reverse homing off the extruder entry sensor leaves the filament end short of the extruder entrance"""
+        hh = session('ercf_vvd')
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True, selected_gate=0)
+        hh.heat_extruder(220)
+        hh.place_filament(0, position=-10.)
+        hh.run_gcode('MMU_PRELOAD GATE=0')
+        hh.run_gcode('MMU_LOAD')
+        mmu = hh.mmu
+        unit = mmu.mmu_unit()
+        started = []
+        original = mmu._fast_bowden_move
+        def fast_move(*args, **kwargs):
+            started.append(mmu._get_bowden_progress())
+            return original(*args, **kwargs)
+        with mock.patch.object(mmu, '_fast_bowden_move', side_effect=fast_move):
+            hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(hh.errors, [])
+        short = unit.toolhead_wrapper.p.toolhead_entry_to_extruder / unit.calibrator.get_bowden_length()
+        self.assertEqual(started, [round((1. - short) * 100)])
+
