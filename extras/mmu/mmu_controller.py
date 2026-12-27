@@ -1621,7 +1621,7 @@ class MmuController(MmuFilamentMovement):
     def _get_extruder_progress(self):
         """
         Where the filament end is in the extruder: 0% at the extruder gears, 100% at the nozzle.
-        Between moves it holds where the last one left it, else follows the filament position state
+        Between moves it holds where the last one left it, until the filament position state changes
         """
         if self.extruder_progress_ref is not None:
             tetn = self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle
@@ -1631,10 +1631,6 @@ class MmuController(MmuFilamentMovement):
                 return round(max(0, min(100, (from_gears + current - ref) / tetn * 100)))
         if self.extruder_progress_held is not None:
             return self.extruder_progress_held
-        if self.filament_pos == FILAMENT_POS_LOADED:
-            return 100
-        if FILAMENT_POS_UNLOADED <= self.filament_pos <= FILAMENT_POS_HOMED_EXTRUDER:
-            return 0
         return -1
 
 

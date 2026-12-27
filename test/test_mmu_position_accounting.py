@@ -83,7 +83,7 @@ class TestUnsyncedPositionAccounting(unittest.TestCase):
             self.assertAlmostEqual(progress, (tip - homing_point) / bowden_length * 100., delta=3)
 
     def test_extruder_progress_follows_the_filament_end(self):
-        """0% is the extruder gears and 100% the nozzle, held where the last extruder move left it"""
+        """0% is the extruder gears and 100% the nozzle, held where the last extruder move left it, else -1"""
         status = lambda: self.mmu.get_status(self.hh.reactor.monotonic())['extruder_progress']
         self.assertGreater(status(), 90)
         self.hh.set_pacing(1.)
@@ -102,7 +102,7 @@ class TestUnsyncedPositionAccounting(unittest.TestCase):
         self.assertGreater(samples[0], 90)
         self.assertEqual(samples, sorted(samples, reverse=True))
         self.assertEqual(samples[-1], 0)
-        self.assertEqual(status(), 0)
+        self.assertEqual(status(), -1, 'the bowden unload that followed leaves it unknown')
 
         del samples[:]
         self.hh.run_gcode('MMU_LOAD')
