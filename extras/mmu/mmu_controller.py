@@ -178,6 +178,7 @@ class MmuController(MmuFilamentMovement):
         self.calibrating = False        # True when calibrating
         self.bypass_filament = {}       # Bypass has no gate-map row so its filament attributes live here
         self.filament_pos = FILAMENT_POS_UNKNOWN
+        self.extruder_progress_ref = self.extruder_progress_held = None
         self.filament_direction = DIRECTION_UNKNOWN
         self.action = ACTION_IDLE
         self._old_action = None
@@ -1630,6 +1631,13 @@ class MmuController(MmuFilamentMovement):
         if self.extruder_progress_held is None and self.filament_pos == FILAMENT_POS_LOADED:
             return self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle
         return self.extruder_progress_held
+
+
+    def hold_extruder_progress(self, from_gears):
+        """
+        Fix where the filament end is known to rest, until the filament position state next changes
+        """
+        self.extruder_progress_held = from_gears
 
 
     def formed_tip_from_gears(self):
@@ -3449,8 +3457,8 @@ class MmuController(MmuFilamentMovement):
         changed = previous != state
         if changed:
             self.filament_pos = state
-            if self.extruder_progress_ref is None:
-                self.extruder_progress_held = None # No longer where an extruder move left it
+        if self.extruder_progress_ref is None:
+            self.extruder_progress_held = None # No longer where an extruder move left it
         if state == FILAMENT_POS_LOADED and self.extruder_progress_ref is not None:
             # The filament has joined the melt, so it reaches the nozzle
             self._set_extruder_progress(self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle)

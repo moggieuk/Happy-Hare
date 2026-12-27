@@ -112,6 +112,28 @@ class TestUnsyncedPositionAccounting(unittest.TestCase):
         self.assertGreater(samples[-1], 90)
         self.assertEqual(status(), 100)
 
+    def test_extruder_progress_rests_where_tip_forming_parked_the_filament(self):
+        tetn = self.mmu.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle
+        seen = []
+        original = self.mmu._unload_extruder
+        def unload(*args, **kwargs):
+            seen.append((self.mmu._get_extruder_progress(), -self.drive.get_filament_position()))
+            return original(*args, **kwargs)
+        with mock.patch.object(self.mmu, '_unload_extruder', side_effect=unload):
+            self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.hh.errors, [])
+        (progress, park_pos), = seen
+        self.assertGreater(park_pos, 0)
+        self.assertEqual(progress, round((tetn - park_pos) / tetn * 100))
+
+    def test_extruder_progress_is_forgotten_on_reset_and_recovery(self):
+        self.assertEqual(self.mmu._get_extruder_progress(), 100)
+        self.hh.run_gcode('MMU_RESET CONFIRM=1')
+        self.assertEqual(self.mmu._get_extruder_progress(), -1)
+        self.mmu.hold_extruder_progress(25.)
+        self.hh.run_gcode('MMU_RECOVER LOADED=0')
+        self.assertEqual(self.mmu._get_extruder_progress(), -1)
+
     def _queued_retraction(self, command, wait_first=False, synced=False):
         if synced:
             from extras.mmu.mmu_constants import DRIVE_GEAR_SYNCED_TO_EXTRUDER

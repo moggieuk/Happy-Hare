@@ -3280,6 +3280,7 @@ class MmuFilamentMovement:
             elif detected or extruder_only:
                 # Definitely in extruder
                 self.set_filament_pos_state(FILAMENT_POS_IN_EXTRUDER)
+                self.hold_extruder_progress(u.toolhead_wrapper.p.toolhead_extruder_to_nozzle - park_pos)
             else:
                 # No detection. Best to assume we are somewhere in bowden for defensive unload
                 self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
