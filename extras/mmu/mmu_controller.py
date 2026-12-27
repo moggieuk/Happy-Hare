@@ -1621,21 +1621,25 @@ class MmuController(MmuFilamentMovement):
     def _extruder_from_gears(self):
         """
         How far past the extruder gears the filament end is: live during an extruder move, then
-        where that move left it until the filament position state changes. None if not known
+        where that move left it until the filament position state changes. Loaded filament
+        reaches the nozzle. None if not known
         """
-        if self.extruder_progress_ref is None:
-            return self.extruder_progress_held
-        ref, from_gears = self.extruder_progress_ref
-        return from_gears + self.drive().get_filament_position_at(self.reactor.monotonic()) - ref
+        if self.extruder_progress_ref is not None:
+            ref, from_gears = self.extruder_progress_ref
+            return from_gears + self.drive().get_filament_position_at(self.reactor.monotonic()) - ref
+        if self.extruder_progress_held is None and self.filament_pos == FILAMENT_POS_LOADED:
+            return self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle
+        return self.extruder_progress_held
 
 
     def formed_tip_from_gears(self):
         """
-        Where the filament end is as tip forming starts: where the load left it, else at the nozzle
+        Where the filament end is as tip forming starts: at the nozzle less any park retraction, if not held elsewhere
         """
-        if self.extruder_progress_held is not None:
-            return self.extruder_progress_held
-        return self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle - self.park_retracted_length()
+        from_gears = self._extruder_from_gears()
+        if from_gears is None:
+            from_gears = self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle
+        return from_gears - self.park_retracted_length()
 
 
     def _get_extruder_progress(self):
@@ -3447,6 +3451,9 @@ class MmuController(MmuFilamentMovement):
             self.filament_pos = state
             if self.extruder_progress_ref is None:
                 self.extruder_progress_held = None # No longer where an extruder move left it
+        if state == FILAMENT_POS_LOADED and self.extruder_progress_ref is not None:
+            # The filament has joined the melt, so it reaches the nozzle
+            self._set_extruder_progress(self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle)
         # A repeated position can still carry a sensor-anchored homing result
         if self.movement_telemetry.listeners and (changed or source is not None or homing_overshoot_mm is not None):
             self.movement_telemetry.state('filament_pos_changed',
