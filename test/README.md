@@ -803,13 +803,20 @@ Inside the viewer, `q`/Esc/Enter returns you to the prompt and these scroll:
 | Keys | |
 |---|---|
 | Up/Down, or `j`/`k` | a line |
-| `b`/`f`, or space | a page |
+| `b`/`f`, space, Ctrl-B/Ctrl-F, or Shift-Up/Shift-Down | a page |
+| Ctrl-U/Ctrl-D | half a page, as in vi |
 | `g`/`G` | oldest / newest |
 | PgUp/PgDn | a page — *if your terminal lets them through*, see below |
 
 It is **modal on purpose**: it runs between `input()` calls, so readline is not active and
 plain Up/Down keep meaning *previous command* at the prompt, which is the whole reason not
 to bind the arrows to scrolling instead.
+
+Only the keyboard is modal. **The simulator keeps running while you scroll**: the viewer runs
+the prompt's idle tick itself between keys, so the live clock moves and the web UI is still
+answered. Whatever that prints is added to the end of the log rather than written across
+the pane: a view at the end follows it, and a view scrolled back stays on the rows you are
+reading (the "N back" in the status bar grows).
 
 **PgUp may never reach the console at all.** Terminal.app and iTerm2 keep fn-Up/PgUp for
 their own window scrollback, and a key the emulator swallows cannot be seen by any program

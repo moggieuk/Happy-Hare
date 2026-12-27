@@ -379,9 +379,14 @@ class ScrollbackTee:
         self.raw_stream = stream                    # what raw_stdout() hands back
         self.buffer = buffer
         self._partial = ''
+        self.quiet = False                          # keep the lines, show nothing: see write()
+        self.lines = 0                              # lines ever captured; len(buffer) stops at maxlen
 
     def write(self, text):
-        written = self.raw_stream.write(text)
+        # Quiet while the pager has the screen: what the simulator says then still has to
+        # reach the log, but printing it would scroll the pane out from under the reader.
+        # The pager shows it from the buffer instead.
+        written = len(text) if self.quiet else self.raw_stream.write(text)
         self.write_capture(text)
         return written
 
@@ -396,6 +401,7 @@ class ScrollbackTee:
         if '\n' in self._partial:
             *done, self._partial = self._partial.split('\n')
             self.buffer.extend(line.rstrip('\r') for line in done)
+            self.lines += len(done)
 
     def flush(self):
         self.raw_stream.flush()
@@ -518,6 +524,7 @@ class Console:
         self.clock_epoch = None                     # reactor.monotonic() at that moment
         self._ticking = False                       # re-entry guard for the live tick
         self._at_prompt = False                     # ... and the only place a tick may run
+        self._pager = None                          # ... but for the LogPager, while it is open
         self._prompt_buffer = ''                    # stale readline content at prompt entry
         self._last_tick = None
         # Every line that reached the terminal, for the pager. Rendered, not raw: this is
@@ -1654,6 +1661,8 @@ class Console:
         else:
             out.write('\033[r\033[2J\033[H')
         out.flush()
+        if self._pager is not None:
+            self._pager.dirty = True                # wiped from under it, by the web UI
 
     def redraw(self):
         """
@@ -1760,8 +1769,9 @@ class Console:
             ('/header [GROUPS]', 'choose the header groups, or all / off',
              'Groups: %s.' % ', '.join(GROUPS)),
             ('/scroll [N]', 'scroll back through the log',
-             'Opens N rows up. Arrows or j/k move a line, b/f a page, g/G to the ends, esc '
-             'exits.'),
+             'Opens N rows up. Arrows or j/k move a line, b/f or Shift-arrows a page, '
+             'Ctrl-U/Ctrl-D half a page, g/G to the ends, esc exits. The simulator keeps '
+             'running and what it says is added to the end of the log.'),
             ('/redraw', 'repaint the screen if the display is corrupted', None),
             ('/clear', 'repaint the screen and empty the log', None),
             ('/reset', 'restart the simulator in this profile\'s startup state', None),
@@ -1978,6 +1988,8 @@ class Console:
             for line in list(self.scrollback)[-(back or 40):]:
                 print(line)
             return
+        if self._pager is not None:
+            return                                  # asked for by the web UI, and already open
         LogPager(self).run(back)
         if typed:
             print(paint('   (press Up to get "%s" back)' % typed, '90', self.color))
@@ -2673,7 +2685,7 @@ class Console:
         # tick would then call advance() from inside a dispatch, where the reactor asserts
         # "advance() called from inside a callback". Checked HERE, in the handler, so a late
         # delivery is a no-op rather than a race.
-        if self._ticking or self.hh is None or not self._at_prompt:
+        if self._ticking or self.hh is None or not (self._at_prompt or self._pager is not None):
             return
         if not self.live and self.bridge is None:
             return
@@ -2738,6 +2750,11 @@ class Console:
         afterwards - otherwise the output lands on top of what the user is typing and the
         typing is lost.
         """
+        if self._pager is not None:
+            # No prompt to wipe or rebuild: the pager has the screen and the tee is quiet,
+            # so this only adds to the log, which the pager then shows.
+            emit_output()
+            return
         out = raw_stdout()
         out.write('\r\033[2K')
         out.flush()
@@ -3055,6 +3072,8 @@ class Console:
                 self.bridge.service_during_move()
             if pinned is not None and pinned.active:
                 pinned.repaint()
+            if self._pager is not None:
+                self._pager.refresh()               # a command run for the web UI, as it goes
         self.hh.printer.harness_pace_observer = observe
 
     def _meta_log(self, args):
@@ -3402,15 +3421,27 @@ class LogPager:
     IT RUNS BETWEEN input() CALLS, which is the whole reason it is modal. readline is not
     active here, so the terminal is entirely ours: plain Up/Down scroll, and they still mean
     "previous command" at the prompt because the prompt never sees them.
+
+    THE SIMULATOR KEEPS RUNNING UNDERNEATH. The idle timer is disarmed away from the prompt,
+    so the pager calls the same tick itself between keys (_service): the web UI is answered
+    and the live clock moves, on the main thread as the reactor needs. What that prints goes
+    to the scrollback only (ScrollbackTee.quiet) and so appears at the end of the log: the
+    view follows it when it is at the end, and otherwise stays on the rows being read.
     """
 
-    # Bare keys. Plain arrows work here because readline is not competing for them.
+    # Bare keys. Plain arrows work here because readline is not competing for them. The
+    # control keys are vi's: ^U/^D half a page, ^B/^F a whole one. cbreak leaves them to us
+    # (no line editing to kill a line with ^U, or to read ^D as end of file).
     PLAIN = {'k': 'up', 'j': 'down', 'b': 'pgup', 'f': 'pgdn', ' ': 'pgdn',
+             '\x15': 'halfup', '\x04': 'halfdn', '\x02': 'pgup', '\x06': 'pgdn',
              'g': 'home', 'G': 'end',
-             'q': 'quit', '\r': 'quit', '\n': 'quit', '\x03': 'quit', '\x04': 'quit'}
+             'q': 'quit', '\r': 'quit', '\n': 'quit', '\x03': 'quit'}
     # Escape sequences, minus the leading ESC. Both the normal and the application-cursor
     # forms of the arrows, because which one arrives depends on the terminal's keypad mode.
+    # Shift-Up and Shift-Down page: Shift-Up is what opens the pager where readline can bind
+    # it, so holding it carries on upwards.
     SEQS = {'[A': 'up', 'OA': 'up', '[B': 'down', 'OB': 'down',
+            '[1;2A': 'pgup', '[1;2B': 'pgdn',
             '[5~': 'pgup', '[6~': 'pgdn',
             '[H': 'home', 'OH': 'home', '[1~': 'home', '[7~': 'home',
             '[F': 'end', 'OF': 'end', '[4~': 'end', '[8~': 'end'}
@@ -3426,13 +3457,19 @@ class LogPager:
         self.offset = 0                             # rows back from the live tail
         self._rows = []
         self._resized = False
+        self.dirty = False                          # the screen was repainted by someone else
+        self._seen = (0, 0)                         # the log as last wrapped: see _log_mark
+        self._painted = None                        # the geometry last painted
+        self._last_service = 0.
 
     # -- pure bits, so they can be tested without a terminal ------------------
     @staticmethod
     def move(offset, key, total, page):
         """Where a key takes the view. offset counts rows BACK from the live tail."""
         top = max(0, total - page)
-        offset += {'up': 1, 'down': -1, 'pgup': page, 'pgdn': -page}.get(key, 0)
+        half = max(1, page // 2)
+        offset += {'up': 1, 'down': -1, 'pgup': page, 'pgdn': -page,
+                   'halfup': half, 'halfdn': -half}.get(key, 0)
         if key == 'home':
             offset = top
         elif key == 'end':
@@ -3453,6 +3490,65 @@ class LogPager:
             rows.extend(wrap_ansi(line, width))
         return rows
 
+    def _log_mark(self):
+        """(lines ever written to the log, lines it holds now): changes whenever the log does."""
+        tee = self.console.tee
+        return (tee.lines if tee is not None else 0, len(self.console.scrollback))
+
+    def _take_new_rows(self, width):
+        """
+        Bring self._rows up to date with the log, keeping the view on what it was showing.
+
+        Only the new lines are wrapped: under a live clock this runs eight times a second,
+        and wrapping five thousand lines each time is most of a core. Anything other than
+        lines added at the end (/clear from the web UI, a restart) wraps the lot.
+        """
+        mark = self._log_mark()
+        if mark == self._seen:
+            return False
+        import itertools
+        log = self.console.scrollback
+        added = mark[0] - self._seen[0]
+        grown = min(self._seen[1] + added, log.maxlen or sys.maxsize)
+        if 0 < added <= mark[1] and mark[1] == grown:
+            new = []
+            for line in itertools.islice(log, mark[1] - added, None):
+                new.extend(wrap_ansi(line, width))
+            self._rows.extend(new)
+            if self.offset:
+                self.offset += len(new)             # stay on the rows being read
+        else:
+            self._rows = self._wrap(width)
+        self._seen = mark
+        return True
+
+    def refresh(self):
+        """Show what the log has gained, if anything, and repair a screen painted over."""
+        geometry = self.geometry()
+        top, bottom, width = geometry
+        changed = self._take_new_rows(width)
+        if not (changed or self.dirty or geometry != self._painted):
+            return
+        self.dirty = False
+        self.offset = self.move(self.offset, None, len(self._rows), bottom - top)
+        raw_stdout().write('\033[?25l')             # a repaint by the console shows the cursor
+        self._paint()
+
+    def _service(self):
+        """
+        Let the simulator run for the time spent in here, as the prompt's idle timer would.
+
+        Called between keys rather than from the timer: a signal landing in the middle of a
+        frame is what the timer is disarmed to avoid. Paced by the clock and not by the
+        poll timing out, so a held key does not starve the web UI.
+        """
+        now = time.monotonic()
+        if now - self._last_service < LIVE_INTERVAL:
+            return
+        self._last_service = now
+        self.console._tick()
+        self.refresh()
+
     def _status(self, page, width):
         first = max(0, len(self._rows) - page - self.offset) + 1
         last = min(len(self._rows), first + page - 1)
@@ -3460,8 +3556,8 @@ class LogPager:
         # The LETTER keys are advertised alongside the arrows on purpose. PgUp/PgDn are
         # listed last because a terminal emulator often keeps them for its own scrollback
         # and they never reach us at all - Terminal.app does exactly that with fn-Up.
-        text = (' scrollback  %d-%d of %d (%s)   up/down or j/k   b/f page   g/G ends   '
-                'q to return ' % (first, last, len(self._rows), where))
+        text = (' scrollback  %d-%d of %d (%s)   up/down or j/k   b/f page   ^U/^D half   '
+                'g/G ends   q to return ' % (first, last, len(self._rows), where))
         return paint(text[:width], '7', self.console.color)
 
     # -- painting -------------------------------------------------------------
@@ -3480,6 +3576,7 @@ class LogPager:
         out.write('\033[%d;1H%s\033[2K%s' % (bottom, RESET, self._status(page, width)))
         out.write(RESET + '\033[?7h')
         out.flush()
+        self._painted = (top, bottom, width)
 
     def paint_tail(self):
         """
@@ -3521,15 +3618,16 @@ class LogPager:
         except (OSError, ValueError):
             return ''
 
-    def _read_key(self):
+    def _read_key(self, wait=None):
         """
-        The next key as a name, or None for one we do not handle.
+        The next key as a name, or None for one we do not handle. `wait` is how long to
+        wait for one, POLL if not given.
 
         ESC is both the prefix of every arrow key AND the quit key, so it cannot simply block
         waiting for what follows. A short poll settles it: a real arrow arrives as one burst,
         a bare Esc has nothing behind it.
         """
-        ch = self._getch(self.POLL)
+        ch = self._getch(self.POLL if wait is None else wait)
         if not ch:
             return None                             # timed out - lets a resize be noticed
         if ch != '\033':
@@ -3542,7 +3640,7 @@ class LogPager:
             seq += nxt
             if seq in self.SEQS:
                 return self.SEQS[seq]
-            # ESC[1;2A (shift-up) and friends: give up on an exact match and take the final
+            # ESC[1;5A (ctrl-up) and friends: give up on an exact match and take the final
             # byte, so a modified arrow still scrolls rather than doing nothing. len > 1 or
             # the introducer itself qualifies - 'O' is a letter, and ESC O B is a real arrow.
             if len(seq) > 1 and seq[0] in '[O' and seq[-1].isalpha():
@@ -3575,11 +3673,19 @@ class LogPager:
         out = raw_stdout()
         top, bottom, width = self.geometry()
         self._rows = self._wrap(width)
+        self._seen = self._log_mark()
         self.offset = self.move(start, None, len(self._rows), bottom - top)
 
+        console, tee = self.console, self.console.tee
         prev_winch = None
         try:
             tty.setcbreak(fd)
+            # From here the simulator runs from _service, and what it prints is kept for
+            # the log rather than written across the pane.
+            console._pager = self
+            console._last_tick = self._last_service = time.monotonic()
+            if tee is not None:
+                tee.quiet = True
             try:
                 # PinnedHeader's own SIGWINCH handler repaints the header AND moves the
                 # cursor into the region (_set_region), which would land in the middle of a
@@ -3598,6 +3704,9 @@ class LogPager:
             # whole console down with a traceback.
             pass
         finally:
+            console._pager = None
+            if tee is not None:
+                tee.quiet = False
             if prev_winch is not None:
                 try:
                     signal.signal(signal.SIGWINCH, prev_winch)
@@ -3612,14 +3721,19 @@ class LogPager:
         return True
 
     def _loop(self):
+        console = self.console
         while True:
-            key = self._read_key()
+            # Poll at the tick's own rate while there is a simulator to keep running
+            busy = console.live or console.bridge is not None
+            key = self._read_key(LIVE_INTERVAL if busy else None)
             if key == 'quit':
                 return
+            self._service()
             if self._resized:
                 self._resized = False
                 _, _, width = self.geometry()
                 self._rows = self._wrap(width)      # a new width is a whole new set of rows
+                self._seen = self._log_mark()
             elif key is None:
                 continue                            # nothing to do; just a poll timing out
             top, bottom, _ = self.geometry()
