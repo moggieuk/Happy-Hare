@@ -46,7 +46,11 @@
 # the cycle ends the gate being fed is unloaded and the gate selected before is selected again. A
 # print start stops the rotation of loaded gates for the rest of the cycle, and so does a tool change
 # or unload while a gate is in the bowden. The gate being fed is unloaded first. A gate of unknown
-# status is tried like a loaded one; if its load finds no filament it is marked empty and skipped.
+# status is tried like a loaded one. Each step runs as a command, so it waits for any command running
+# now. Before a gate is picked up the live switches must show the shared path clear, and the pickup is
+# MMU_CHECK_GATE's: only a lane shown to be empty is marked empty and skipped. Any other failure (a jam,
+# say) leaves the gate and filament position unknown and stops the rotation of loaded gates, though
+# drying carries on.
 #
 # Implements printer variables:
 #   drying_state   [{string} : list indexed by gate with values:
@@ -67,7 +71,7 @@ import logging
 
 # Happy Hare imports
 from ..mmu_constants    import *
-from ..mmu_utils        import MmuError
+from ..mmu_utils        import MmuError, MmuGateHomingMiss
 from .mmu_fan_manager   import FAN_ON
 
 VENT_SERVO_LEAD_TIME = 0.100 # Seconds ahead of the mcu clock to schedule a vent servo move
@@ -1357,8 +1361,8 @@ class MmuEnvironmentManager:
     def _next_walk_gate(self):
         """
         The loaded gate to feed next: the first after the last one fed, looping round. A gate of
-        unknown status (often '?' after a restart) is tried as a tool change would: if its load
-        finds no filament, the gate is marked empty and skipped
+        unknown status (often '?' after a restart) is tried too: _walk_start() skips it if it is
+        shown to be empty
         """
         gates = self._get_active_gates() if self.has_per_gate_heaters() else self._drying_gates
         loaded = sorted(
@@ -1375,7 +1379,9 @@ class MmuEnvironmentManager:
 
     def _queue_loaded_rotation(self, finish=False):
         """
-        Run the next rotation step (or the finish) as a command, queued behind any command running now
+        Run the next rotation step (or the finish) as a command, queued behind any command running now.
+        run_script() takes the G-code mutex, so the step waits for a command that holds it, even one
+        paused part way through a move. run_gcode_script() would run it at once inside that command
         """
         if not finish:
             if self._walk_step_queued:
@@ -1385,7 +1391,7 @@ class MmuEnvironmentManager:
 
         def run(eventtime):
             try:
-                self.mmu.run_gcode_script(cmd)
+                self.mmu.gcode.run_script(cmd)
             except Exception:
                 logging.exception("MmuEnvironmentManager: Error running '%s'" % cmd)
         self.reactor.register_callback(run)
@@ -1433,29 +1439,66 @@ class MmuEnvironmentManager:
         except MmuError as e:
             gate = self._walk_gate
             self._walk_gate, self._walk_fed = None, 0.
-            if gate is not None and self.mmu.gate_status[gate] == GATE_EMPTY and self.mmu.filament_pos == FILAMENT_POS_UNLOADED:
-                # The load found no filament and marked the gate empty: carry on with the others
-                self.mmu.log_info("Gate %d has no filament, so drying rotation skips it" % gate)
-                self._walk_last_gate = gate
-                return
             self._stop_loaded_rotation("moving gate %s failed" % gate)
             self.mmu.log_error("Drying rotation of gate %s failed: %s\nDrying continues. Check the gate and run MMU_RECOVER if needed" % (gate, str(e)))
 
 
     def _walk_start(self, gate):
         """
-        Select a loaded gate and load it the first 'heater_rotate_distance' into the bowden
+        Select a loaded gate and load it the first 'heater_rotate_distance' into the bowden.
+        Nothing is selected while the shared path is occupied: an error. The pickup is MMU_CHECK_GATE's,
+        not a tool change's, which marks any gate it can't pick up empty: only a lane shown to be empty
+        (by its entry switch, or a pickup in which nothing moved and no switch can see) is marked empty
+        and skipped. Any other failure, a jam say, leaves the gate and filament position unknown and is
+        an error
         """
+        self._walk_gate, self._walk_fed = gate, 0. # Named by an error
+        reason = self._walk_path_occupied(gate)
+        if reason:
+            raise MmuError("%s, though the MMU is recorded as unloaded. Clear it with MMU_UNLOAD, or MMU_RECOVER" % reason)
+        if self.mmu.gate_occupancy(gate) == OCCUPANCY_EMPTY:
+            self.mmu.gate_maps.set_gate_status(gate, GATE_EMPTY)
+            self._walk_skip_empty(gate)
+            return
+
         if self._walk_restore is None:
             self._walk_restore = (self.mmu.tool_selected, self.mmu.gate_selected)
         length = self._walk_length(gate)
         step = min(self.mmu_unit.p.heater_rotate_distance, length)
         self.mmu.log_info("Rotating spool in gate %d for drying: loading %.0fmm of %.0fmm into the bowden..." % (gate, step, length))
         self.mmu.select_gate(gate)
-        self._walk_gate, self._walk_fed = gate, 0.
-        self.mmu.load_sequence(bowden_move=step, skip_extruder=True)
+        try:
+            with self.mmu.wrap_action(ACTION_LOADING):
+                overshoot = self.mmu._load_gate(mark_empty_on_failure=False)
+        except MmuGateHomingMiss:
+            self._walk_skip_empty(gate) # Already marked empty by the pickup
+            return
+        # Homed at the gate, where the load carries on. An encoder pickup can overshoot the gate,
+        # which counts toward the first step as it does in a full load
+        self.mmu.load_sequence(bowden_move=max(0., step - overshoot), skip_extruder=True)
         self._walk_fed = step
         self._walk_rest_gear()
+
+
+    def _walk_path_occupied(self, gate):
+        """
+        What fills the path a loaded gate is fed along, or None if it is clear. Read from the live
+        switches, not the recorded filament position, which can be wrong (filament pushed in by hand,
+        say). As MMU_CHECK_GATE does, and before select_gate(): the encoder test reads the gate selected now
+        """
+        sm = self.mmu.sensor_manager
+        toolhead = sm.get_qualified_endstop_name(SENSOR_TOOLHEAD, mmu_unit=self.mmu_unit)
+        if sm.check_event_sensor(toolhead, gate) is True:
+            return "Filament is at the toolhead sensor"
+        for endstop in SHARED_GATE_ENDSTOPS:
+            if self.mmu._shared_gate_path_occupied(endstop, gate):
+                return "Filament is in the shared path at '%s'" % endstop
+        return None
+
+
+    def _walk_skip_empty(self, gate):
+        self.mmu.log_info("Gate %d has no filament, so drying rotation skips it" % gate)
+        self._walk_last_gate, self._walk_gate, self._walk_fed = gate, None, 0.
 
 
     def _walk_feed(self):

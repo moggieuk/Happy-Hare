@@ -985,20 +985,106 @@ class TestDryingRotationOfLoadedGates(unittest.TestCase):
         self.assertEqual(self.events, [('load', 2, self.step)])
         self.assertEqual(self.hh.errors, [])
 
+    def _shared_exit(self):
+        return self.hh.filament().layout['mmu_shared_exit']
+
+    def _gate_moved(self, gate):
+        return any(g == gate and dist for g, dist, *_ in self.hh.filament().history)
+
     def test_a_gate_found_empty_is_skipped(self):
-        # Gate 3 has no filament but isn't known to be empty: the load misses, the gate is
-        # marked empty and the walk carries on with the next gate
+        # Gate 3 has no filament but isn't known to be empty. Its entry switch shows the lane
+        # clear, so it is marked empty without moving and the walk carries on with the next gate
         self.mmu.gate_maps.set_gate_status(3, GATE_UNKNOWN)
         output = self._dry(extra='GATES=0,3')
         self.manager._walk_last_gate = 0 # Start at gate 3
+        self.hh.filament().history.clear()
         self._rotate()
         self.assertEqual(self.mmu.gate_status[3], GATE_EMPTY)
+        self.assertFalse(self._gate_moved(3))
         self.assertTrue(self.manager.get_drying_snapshot()['rotate_loaded'])
         self._rotate()
         self.assertEqual([e for e in self.events if e[1] == 0][:1], [('load', 0, self.step)])
         self.assertTrue(self.manager.is_drying())
         self.assertEqual(self.hh.errors, [])
         self.assertNotIn('stopped for the rest', output)
+
+    def test_a_lane_no_switch_sees_is_skipped_once_its_pickup_finds_nothing(self):
+        # With no entry switch only a pickup can tell: gate 3 is tried, nothing moves or triggers,
+        # so it is marked empty and skipped, as MMU_CHECK_GATE would
+        sm = self.mmu.sensor_manager
+        check = sm.check_gate_sensor
+
+        def without_entry(name, gate):
+            return None if name == 'mmu_entry' and gate == 3 else check(name, gate)
+        self.mmu.gate_maps.set_gate_status(3, GATE_UNKNOWN)
+        self._dry(extra='GATES=0,3')
+        self.manager._walk_last_gate = 0 # Start at gate 3
+        self.hh.filament().history.clear()
+        with mock.patch.object(sm, 'check_gate_sensor', side_effect=without_entry):
+            self._rotate()
+        self.assertTrue(self._gate_moved(3)) # The pickup was tried
+        self.assertEqual(self.mmu.gate_status[3], GATE_EMPTY)
+        self.assertEqual(self.mmu.filament_pos, 0) # FILAMENT_POS_UNLOADED
+        self.assertEqual(self.events, []) # Picked up nothing, so nothing loaded
+        self.assertTrue(self.manager.get_drying_snapshot()['rotate_loaded'])
+        self._rotate()
+        self.assertEqual(self.events[:1], [('load', 0, self.step)])
+        self.assertEqual(self.hh.errors, [])
+
+    def test_a_jammed_gate_stops_rotation_and_is_not_marked_empty(self):
+        # Gate 0 jams just short of the gate homing switch while its entry switch still sees the
+        # filament: not an empty lane. Its gate and the filament position are left unknown, and no
+        # other gate is loaded on the next interval
+        self.hh.filament().jam(0, ahead=self._shared_exit() - 10.)
+        self._dry()
+        self._rotate()
+        self.assertEqual(self.mmu.gate_status[0], GATE_UNKNOWN)
+        self.assertEqual(self.mmu.filament_pos, -1) # FILAMENT_POS_UNKNOWN
+        self.assertEqual(self.events, [])
+        self.assertEqual(len(self.hh.errors), 1)
+        self.assertIn('Drying rotation of gate 0 failed', self.hh.errors[0])
+        self.assertFalse(self.manager.get_drying_snapshot()['rotate_loaded'])
+        self._rotate(3)
+        self.assertEqual(self.events, []) # Gate 1 is never loaded
+        self.assertNotIn(0, {gate for gate, _ in self.retracts}) # Nor is gate 0 turned as an empty spool
+        self.assertNotEqual(self.mmu.gate_status[0], GATE_EMPTY)
+        self.assertTrue(self.manager.is_drying())
+
+    def test_filament_in_the_shared_path_stops_rotation(self):
+        # Gate 2's filament is past the shared exit though the MMU is recorded as unloaded (pushed
+        # in by hand, say). The live switch wins: nothing is selected or loaded into the occupied path
+        self.hh.place_filament(2, position=self._shared_exit() + 20.)
+        self.assertEqual(self.mmu.filament_pos, 0) # FILAMENT_POS_UNLOADED
+        self._dry()
+        self._rotate()
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.mmu.gate_selected, 3)
+        self.assertEqual(len(self.hh.errors), 1)
+        self.assertIn("Drying rotation of gate 0 failed: Filament is in the shared path at 'mmu_shared_exit'", self.hh.errors[0])
+        self.assertTrue(self.manager.is_drying())
+        self.assertFalse(self.manager.get_drying_snapshot()['rotate_loaded'])
+
+    def test_a_step_waits_for_the_command_running_now(self):
+        # A command paused part way through a move holds the G-code mutex, and the step must wait
+        # for it. Klipper's run_script() takes the mutex; the harness's doesn't, so this one does
+        gcode = self.hh.gcode
+        mutex = gcode.get_mutex()
+        real_run_script = gcode.run_script
+
+        def run_script(script):
+            with mutex:
+                real_run_script(script)
+        self._dry()
+        with mock.patch.object(gcode, 'run_script', run_script):
+            mutex.lock()
+            try:
+                self._rotate()
+                self.assertEqual(self.events, [], 'moved filament while another command held the mutex')
+            finally:
+                mutex.unlock()
+            self.hh.settle()
+        self.assertEqual(self.events, [('load', 0, self.step)])
+        self.assertEqual(self.hh.errors, [])
 
     def test_says_when_no_gate_is_loaded(self):
         output = self._dry(extra='GATES=3')
