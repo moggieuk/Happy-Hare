@@ -3241,7 +3241,7 @@ class MmuFilamentMovement:
             # Perform the tip forming move and establish park_pos
             initial_encoder_position = self.get_encoder_distance()
             pushback = self.cut_pushback_length(live=True) if self.cut_tip_vars() is not None else None
-            with self.wrap_extruder_progress(u.toolhead_wrapper.p.toolhead_extruder_to_nozzle - self.park_retracted_length()):
+            with self.wrap_extruder_progress(self.formed_tip_from_gears()):
                 park_pos, remaining, reported = self._do_form_tip()
             measured = self.get_encoder_distance(dwell=None) - initial_encoder_position
 

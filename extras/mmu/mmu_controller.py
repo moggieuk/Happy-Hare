@@ -66,7 +66,7 @@ class MmuController(MmuFilamentMovement):
         self.config_changes = {}                # Runtime changes to configfile values: {section: {name: value}}
         self.bowden_start_pos = None            # If set then we can measure bowden progress
         self.extruder_progress_ref = None       # If set then we can measure extruder progress
-        self.extruder_progress_held = None      # Where extruder progress got to when last measured
+        self.extruder_progress_held = None      # Filament end past the extruder gears (mm) when last measured
         self.step_unload_overshoot = 0.         # Handed from _MMU_STEP_UNLOAD_TOOLHEAD to _MMU_STEP_UNLOAD_BOWDEN
         self.step_unload_homing_buffer = 0.     # Handed from _MMU_STEP_UNLOAD_BOWDEN to _MMU_STEP_UNLOAD_GATE
         self.has_blobifier = False              # Post load purging macro (like BLOBIFIER)
@@ -1614,24 +1614,39 @@ class MmuController(MmuFilamentMovement):
         try:
             yield
         finally:
-            self.extruder_progress_held = self._get_extruder_progress()
+            self.extruder_progress_held = self._extruder_from_gears()
             self.extruder_progress_ref = None
+
+
+    def _extruder_from_gears(self):
+        """
+        How far past the extruder gears the filament end is: live during an extruder move, then
+        where that move left it until the filament position state changes. None if not known
+        """
+        if self.extruder_progress_ref is None:
+            return self.extruder_progress_held
+        ref, from_gears = self.extruder_progress_ref
+        return from_gears + self.drive().get_filament_position_at(self.reactor.monotonic()) - ref
+
+
+    def formed_tip_from_gears(self):
+        """
+        Where the filament end is as tip forming starts: where the load left it, else at the nozzle
+        """
+        if self.extruder_progress_held is not None:
+            return self.extruder_progress_held
+        return self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle - self.park_retracted_length()
 
 
     def _get_extruder_progress(self):
         """
-        Where the filament end is in the extruder: 0% at the extruder gears, 100% at the nozzle.
-        Between moves it holds where the last one left it, until the filament position state changes
+        Where the filament end is in the extruder: 0% at the extruder gears, 100% at the nozzle
         """
-        if self.extruder_progress_ref is not None:
-            tetn = self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle
-            if tetn > 0:
-                ref, from_gears = self.extruder_progress_ref
-                current = self.drive().get_filament_position_at(self.reactor.monotonic())
-                return round(max(0, min(100, (from_gears + current - ref) / tetn * 100)))
-        if self.extruder_progress_held is not None:
-            return self.extruder_progress_held
-        return -1
+        tetn = self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle
+        from_gears = self._extruder_from_gears()
+        if from_gears is None or tetn <= 0:
+            return -1
+        return round(max(0, min(100, from_gears / tetn * 100)))
 
 
     def _get_filament_char(self, gate, show_letter=False, show_swatch=False, symbol=None):
