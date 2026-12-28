@@ -29,6 +29,7 @@ import logging
 import unittest
 
 from test.hh import session
+from test.hh.filament import SWITCH_HYSTERESIS
 
 logging.getLogger().setLevel(logging.CRITICAL)
 
@@ -128,7 +129,7 @@ class TestLoad(ToolchangeTestCase):
         self.assertTrue(any('filament_compression' in r for r in reasons),
                         'never homed to the extruder compression sensor')
 
-    def test_compression_reverse_home_records_two_mm_release(self):
+    def test_compression_reverse_home_records_the_switch_release(self):
         records = []
         unsubscribe = self.hh.mmu.movement_telemetry.subscribe(records.append)
         self.addCleanup(unsubscribe)
@@ -140,29 +141,45 @@ class TestLoad(ToolchangeTestCase):
         self.assertTrue(start['sensors'][start['endstop']])
         self.assertFalse(end['sensors'][start['endstop']])
         self.assertTrue(end['homed'])
-        self.assertAlmostEqual(end['actual_mm'], 2., places=6)
+        self.assertAlmostEqual(end['actual_mm'], SWITCH_HYSTERESIS, places=6)
 
-    def test_buffer_switches_latch_until_two_mm_return_travel(self):
+    def test_buffer_switches_latch_until_the_hysteresis_is_returned(self):
+        """A switch closes at its threshold and lets go the buffer's hysteresis inside it: 1mm unless set."""
         geometry = next(iter(self.fil.buffers.values()))
+        self.assertEqual(geometry['hysteresis'], SWITCH_HYSTERESIS)
+        self.assertEqual(SWITCH_HYSTERESIS, 1.)
         geometry['contact'][0] = True
         self.fil._drive_mode = lambda gate: 'gear'
-        for suffix, threshold, direction in [('filament_compression',geometry['compression_travel'],-1),
-                                              ('filament_tension',geometry['tension_travel'],1)]:
-            name = next(n for n in self.fil.sensor_names() if n.endswith(suffix))
-            geometry['travel'][0] = threshold
-            geometry['switch_state'][0].clear()
-            self.assertTrue(self.fil._buffer_triggered(name,0))
-            self.assertEqual(self.fil.trip_distance(0, direction*5,[name],sought=True),(name,0.))
-            self.assertEqual(self.fil.trip_distance(0, direction*5,[name],sought=False),(name,2.))
-            geometry['travel'][0] = threshold+direction
-            self.assertTrue(self.fil._buffer_triggered(name,0))
-            geometry['travel'][0] = threshold+direction*2
-            self.assertFalse(self.fil._buffer_triggered(name,0))
-            self.assertFalse(self.fil._buffer_triggered(name,0))
-            geometry['travel'][0] = threshold+direction
-            self.assertFalse(self.fil._buffer_triggered(name,0))
-            geometry['travel'][0] = threshold
-            self.assertTrue(self.fil._buffer_triggered(name,0))
+        for hysteresis in (SWITCH_HYSTERESIS, 2.):
+            geometry['hysteresis'] = hysteresis
+            for suffix, threshold, direction in [('filament_compression',geometry['compression_travel'],-1),
+                                                  ('filament_tension',geometry['tension_travel'],1)]:
+                name = next(n for n in self.fil.sensor_names() if n.endswith(suffix))
+                geometry['travel'][0] = threshold
+                geometry['switch_state'][0].clear()
+                self.assertTrue(self.fil._buffer_triggered(name,0))
+                self.assertEqual(self.fil.trip_distance(0, direction*5,[name],sought=True),(name,0.))
+                self.assertEqual(self.fil.trip_distance(0, direction*5,[name],sought=False),(name,hysteresis))
+                geometry['travel'][0] = threshold+direction*hysteresis/2
+                self.assertTrue(self.fil._buffer_triggered(name,0))
+                geometry['travel'][0] = threshold+direction*hysteresis
+                self.assertFalse(self.fil._buffer_triggered(name,0))
+                self.assertFalse(self.fil._buffer_triggered(name,0))
+                geometry['travel'][0] = threshold+direction*hysteresis/2
+                self.assertFalse(self.fil._buffer_triggered(name,0))
+                geometry['travel'][0] = threshold
+                self.assertTrue(self.fil._buffer_triggered(name,0))
+
+    def test_a_switch_with_no_hysteresis_lets_go_where_it_closed(self):
+        geometry = next(iter(self.fil.buffers.values()))
+        geometry['contact'][0] = True
+        geometry['hysteresis'] = 0.
+        name = next(n for n in self.fil.sensor_names() if n.endswith('filament_compression'))
+        geometry['travel'][0] = geometry['compression_travel']
+        geometry['switch_state'][0].clear()
+        self.assertTrue(self.fil._buffer_triggered(name,0))
+        geometry['travel'][0] = geometry['compression_travel'] - 0.01
+        self.assertFalse(self.fil._buffer_triggered(name,0))
 
     def test_compression_home_includes_buffer_travel(self):
         """Compression trips after the tip reaches the extruder plus the centered compression threshold."""

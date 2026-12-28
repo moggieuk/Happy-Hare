@@ -53,6 +53,7 @@ from test.hh import bootstrap                       # noqa: E402
 from test.hh import print_job                       # noqa: E402
 from test.hh.webui_bridge import WebUiBridge        # noqa: E402
 from test.hh.spoolman import library_spools        # noqa: E402
+from test.hh.filament import SWITCH_HYSTERESIS      # noqa: E402
 
 # -- optional readline, mirroring utils/sync_feedback_sim.py -------------------------
 HAVE_READLINE = False
@@ -1736,8 +1737,10 @@ class Console:
             ('/selector [POS|gate N|home|end] [UNIT=n]',
              'show or move the selector carriage by hand', None),
             ('/buffer [NAME] [KEY=value ...]', 'show or change a sync-feedback buffer',
-             'RANGE=mm MAXRANGE=mm SPRING=none|tension|neutral|compression. NAME is the '
-             'object name and may be omitted if there is only one.'),
+             'RANGE=mm MAXRANGE=mm SPRING=none|tension|neutral|compression HYSTERESIS=mm. '
+             'HYSTERESIS is how far inside its threshold a physical switch lets go (%g by '
+             'default; a proportional buffer has none). NAME is the object name and may be '
+             'omitted if there is only one.' % SWITCH_HYSTERESIS),
             ('/encoder [NAME] [KEY=value ...]', 'show or change an encoder\'s settings',
              'RESOLUTION=mm DESIRED_HEADROOM=mm DETECTION_LENGTH=mm ... - /encoder NAME lists '
              'them all. NAME may be omitted if there is only one.'),
@@ -2214,21 +2217,36 @@ class Console:
 
     def _meta_buffer(self, args):
         from extras.mmu.unit.mmu_buffer import SPRING_STATES
-        buffer, units, values = self._object_arguments('buffer', args, ('range', 'maxrange', 'spring'))
+        buffer, units, values = self._object_arguments('buffer', args, ('range', 'maxrange', 'spring', 'hysteresis'))
+        model = self.hh.filament()
+        proportional = buffer.proportional_sensor is not None
         if values:
             import math
             maximum = float(values.get('maxrange', buffer.buffer_maxrange))
             sensor_range = float(values.get('range', buffer.buffer_range))
             spring = values.get('spring', buffer.buffer_spring_state)
+            before = model.buffers[buffer.name]['hysteresis']
+            hysteresis = float(values.get('hysteresis', before))
             if not all(math.isfinite(v) for v in (maximum, sensor_range)) or not 0 < sensor_range <= maximum:
                 raise ValueError('use 0 < RANGE <= MAXRANGE')
             if spring not in SPRING_STATES:
                 raise ValueError('SPRING is one of %s' % ', '.join(SPRING_STATES))
-            if (maximum, sensor_range, spring) != (buffer.buffer_maxrange, buffer.buffer_range, buffer.buffer_spring_state):
+            if 'hysteresis' in values and proportional:
+                raise ValueError('a proportional buffer has no switches: its sensor sets where they release')
+            # A switch that let go beyond the other one's threshold would never read neutral
+            if not math.isfinite(hysteresis) or not 0 <= hysteresis < sensor_range:
+                raise ValueError('use 0 <= HYSTERESIS < RANGE')
+            if (maximum, sensor_range, spring, hysteresis) != (
+                    buffer.buffer_maxrange, buffer.buffer_range, buffer.buffer_spring_state, before):
+                if not proportional:
+                    model.switch_hysteresis[buffer.name] = hysteresis
                 self._apply_buffer(buffer, maximum, sensor_range, spring)
                 self._settings_changed('buffer', buffer)
-        print('    %s (%s): RANGE=%g MAXRANGE=%g SPRING=%s' % (buffer.name, ', '.join(u.name for u in units),
-              buffer.buffer_range, buffer.buffer_maxrange, buffer.buffer_spring_state))
+        # What the model has in effect: a proportional buffer's virtual switches have none of their own
+        hysteresis = 'n/a (proportional)' if proportional else '%g' % model.buffers[buffer.name]['hysteresis']
+        print('    %s (%s): RANGE=%g MAXRANGE=%g SPRING=%s HYSTERESIS=%s' % (
+            buffer.name, ', '.join(u.name for u in units),
+            buffer.buffer_range, buffer.buffer_maxrange, buffer.buffer_spring_state, hysteresis))
 
     def _apply_buffer(self, buffer, maximum, sensor_range, spring):
         """Change the buffer and rebuild its physical model, keeping the filament where it is."""
