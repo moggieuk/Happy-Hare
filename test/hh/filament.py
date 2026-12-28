@@ -102,6 +102,9 @@ DEFAULT_LAYOUT = {
 
 # Where a filament tip sits in each notional state
 TIP_ABSENT = -10000.0           # no filament anywhere near this gate
+# How far inside its threshold a buffer's physical switch lets go. None unless /buffer HYSTERESIS gives one:
+# a switch that lets go where it closed makes a test's outcome easy to predict
+SWITCH_HYSTERESIS = 0.0
 TIP_PARKED = -100.0             # gate_parking_distance for BoxTurtle
 TIP_PRESENTED = -180.0          # offered to the MMU, not yet past the entry switch (-150)
 
@@ -164,6 +167,7 @@ class FilamentPath:
         # Unit-qualified physical buffer geometry from the real MmuBuffer objects.
         # Switch and proportional buffers share travel and spring-rest positions.
         self.buffers = {}
+        self.switch_hysteresis = {}     # buffer name -> mm, where /buffer HYSTERESIS has set one
         self._selected_gate = None
         self._drive_mode = None
         self._set_buffer_value = None
@@ -229,6 +233,7 @@ class FilamentPath:
             spring_value = SPRING_STATES.get(spring, spring)
             spring_value = spring_value if isinstance(spring_value, (int, float)) else 0
             rest = maxrange * (spring_value + 1) / 2
+            proportional = getattr(buffer, 'proportional_sensor', None) is not None
             self.buffers[prefix] = {
                 'gates': gates,
                 'entry': entry,
@@ -237,7 +242,9 @@ class FilamentPath:
                 'tension_travel': (maxrange - sensor_range) / 2,
                 'range': sensor_range,
                 'rest': rest,
-                'proportional': getattr(buffer, 'proportional_sensor', None) is not None,
+                'proportional': proportional,
+                # A proportional buffer's switches are virtual: their release is the sensor's own
+                'hysteresis': 0. if proportional else self.switch_hysteresis.get(prefix, SWITCH_HYSTERESIS),
                 'virtual_switches': {
                     '%s:filament_%s' % (prefix, kind)
                     for kind in ('tension', 'compression')
@@ -395,9 +402,9 @@ class FilamentPath:
         threshold = geometry['tension_travel' if tension else 'compression_travel']
         states = geometry['switch_state'][gate]
         latched = states.get(name, False)
-        # Physical buffer switches release 2mm inside their activation threshold.
+        # Physical buffer switches release inside their activation threshold.
         # Proportional buffers use their configured ADC/virtual-switch behavior.
-        hysteresis = 0. if geometry['proportional'] else 2.
+        hysteresis = geometry['hysteresis']
         if tension:
             triggered = travel < threshold+hysteresis-1e-9 if latched and hysteresis else travel <= threshold+1e-9
         else:
@@ -547,7 +554,7 @@ class FilamentPath:
             return 0.
         geometry = self._buffer_geometry(name)
         start = self.tip[gate]
-        release_travel = 1e-6 if geometry['proportional'] else 2.
+        release_travel = geometry['hysteresis'] or 1e-6
         if self._gripped(gate) or geometry['contact'][gate]:
             mode = self._drive_mode(gate) if self._drive_mode else 'gear'
             relative = delta if mode == 'gear' else -delta if mode == 'extruder' else 0.

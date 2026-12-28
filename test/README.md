@@ -267,7 +267,7 @@ the log away instead of repainting it. The meta-commands, as `/help` groups them
 | **Hardware** | |
 | `/sensor NAME on\|off\|auto\|enable\|disable` | `on/off` drives the switch through its real button callback and holds it there, as a stuck switch would be, until `auto` lets it follow the filament again (`/insert`, `/remove` and `/place` release a gate's own sensors); `enable/disable` flips `sensor_enabled` so Happy Hare treats it as **not fitted** |
 | `/selector [POS\|gate N\|home\|end] [UNIT=n]` | show where the selector carriage is, or move it as you would by hand |
-| `/buffer [NAME] [RANGE=mm] [MAXRANGE=mm] [SPRING=none\|tension\|neutral\|compression]` | show or change a sync-feedback buffer by object name (omit NAME when there is one); the Happy Hare Console follows the change |
+| `/buffer [NAME] [RANGE=mm] [MAXRANGE=mm] [SPRING=none\|tension\|neutral\|compression] [HYSTERESIS=mm]` | show or change a sync-feedback buffer by object name (omit NAME when there is one); the Happy Hare Console follows the change. `HYSTERESIS` is how far inside its threshold a physical switch lets go, as a real one does: none unless set, so that a switch releases where it closed, and not settable on a proportional buffer, whose sensor decides it. The line `/buffer` prints gives the value in effect |
 | `/encoder [NAME] [RESOLUTION=mm] …` | show or change an encoder's runtime numeric settings; `/encoder NAME` lists them |
 | **Printing** | |
 | `/print start\|end` | act as a print in progress (or finished), so an MMU error pauses it |
@@ -1082,7 +1082,7 @@ neutral and compression. Once filament is gripped by the extruder, gear-only mov
 keep its downstream tip stationary and change buffer travel instead. Travel is bounded by
 `buffer_maxrange`; additional displacement is retained as unabsorbed compression or tension,
 so reversal takes up that excess before the buffer leaves its stop. Equal gear/extruder
-movement leaves the buffer unchanged. Simulated physical buffer switches have 2mm of release hysteresis;
+movement leaves the buffer unchanged. Simulated physical buffer switches release where they close unless `/buffer HYSTERESIS=mm` gives them hysteresis;
 proportional buffers retain their configured virtual-switch thresholds. The Happy Hare Console shows travel and any unabsorbed displacement
 in millimeters, not force. Without a modeled buffer, relative displacement is reported but
 no Bowden spring is simulated. The inline piston rests at the configured spring position
