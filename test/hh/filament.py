@@ -102,8 +102,9 @@ DEFAULT_LAYOUT = {
 
 # Where a filament tip sits in each notional state
 TIP_ABSENT = -10000.0           # no filament anywhere near this gate
-# How far inside its threshold a buffer's physical switch lets go, unless /buffer HYSTERESIS says otherwise
-SWITCH_HYSTERESIS = 1.0
+# How far inside its threshold a buffer's physical switch lets go. None unless /buffer HYSTERESIS gives one:
+# a switch that lets go where it closed makes a test's outcome easy to predict
+SWITCH_HYSTERESIS = 0.0
 TIP_PARKED = -100.0             # gate_parking_distance for BoxTurtle
 TIP_PRESENTED = -180.0          # offered to the MMU, not yet past the entry switch (-150)
 

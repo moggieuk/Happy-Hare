@@ -3581,7 +3581,8 @@ class TestBufferAndEncoderCommands(unittest.TestCase):
     def test_buffer_reports_and_sets_the_switch_hysteresis(self):
         buffer = next(u.buffer for u in self.units if u.buffer is not None and u.buffer.proportional_sensor is None)
         model = self.console.hh.filament()
-        self.assertIn('HYSTERESIS=1', self.meta('/buffer %s' % buffer.name))
+        self.assertIn('HYSTERESIS=0', self.meta('/buffer %s' % buffer.name))
+        self.assertEqual(model.buffers[buffer.name]['hysteresis'], 0)
         output = self.meta('/buffer %s HYSTERESIS=0.5' % buffer.name)
         self.assertNotIn('!!', output)
         self.assertIn('HYSTERESIS=0.5', output)
@@ -3589,10 +3590,10 @@ class TestBufferAndEncoderCommands(unittest.TestCase):
         # It is the buffer's own: another setting changed afterwards leaves it as it was set
         self.assertIn('HYSTERESIS=0.5', self.meta('/buffer %s RANGE=%g' % (buffer.name, buffer.buffer_range - 1)))
         self.assertEqual(model.buffers[buffer.name]['hysteresis'], .5)
-        self.assertNotIn('!!', self.meta('/buffer %s HYSTERESIS=0' % buffer.name))
+        self.assertNotIn('!!', self.meta('/buffer %s HYSTERESIS=1' % buffer.name))
         for bad in ('HYSTERESIS=-1', 'HYSTERESIS=nan', 'HYSTERESIS=%g' % buffer.buffer_range):
             self.assertIn('!!', self.meta('/buffer %s %s' % (buffer.name, bad)), bad)
-        self.assertEqual(model.buffers[buffer.name]['hysteresis'], 0)
+        self.assertEqual(model.buffers[buffer.name]['hysteresis'], 1)
 
     def test_buffer_rejects_invalid_values_and_unknown_names(self):
         buffer = next(u.buffer for u in self.units if u.buffer is not None)

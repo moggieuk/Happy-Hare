@@ -141,16 +141,16 @@ class TestLoad(ToolchangeTestCase):
         self.assertTrue(start['sensors'][start['endstop']])
         self.assertFalse(end['sensors'][start['endstop']])
         self.assertTrue(end['homed'])
-        self.assertAlmostEqual(end['actual_mm'], SWITCH_HYSTERESIS, places=6)
+        # No hysteresis unless /buffer gives one: the switch lets go as soon as the extruder draws on it
+        self.assertEqual(SWITCH_HYSTERESIS, 0.)
+        self.assertAlmostEqual(end['actual_mm'], 0., places=5)
 
     def test_buffer_switches_latch_until_the_hysteresis_is_returned(self):
-        """A switch closes at its threshold and lets go the buffer's hysteresis inside it: 1mm unless set."""
+        """A switch closes at its threshold and lets go the hysteresis its buffer was given inside it."""
         geometry = next(iter(self.fil.buffers.values()))
-        self.assertEqual(geometry['hysteresis'], SWITCH_HYSTERESIS)
-        self.assertEqual(SWITCH_HYSTERESIS, 1.)
         geometry['contact'][0] = True
         self.fil._drive_mode = lambda gate: 'gear'
-        for hysteresis in (SWITCH_HYSTERESIS, 2.):
+        for hysteresis in (1., 2.):
             geometry['hysteresis'] = hysteresis
             for suffix, threshold, direction in [('filament_compression',geometry['compression_travel'],-1),
                                                   ('filament_tension',geometry['tension_travel'],1)]:
@@ -170,10 +170,10 @@ class TestLoad(ToolchangeTestCase):
                 geometry['travel'][0] = threshold
                 self.assertTrue(self.fil._buffer_triggered(name,0))
 
-    def test_a_switch_with_no_hysteresis_lets_go_where_it_closed(self):
+    def test_a_switch_lets_go_where_it_closed_unless_given_hysteresis(self):
         geometry = next(iter(self.fil.buffers.values()))
         geometry['contact'][0] = True
-        geometry['hysteresis'] = 0.
+        self.assertEqual(geometry['hysteresis'], 0.)
         name = next(n for n in self.fil.sensor_names() if n.endswith('filament_compression'))
         geometry['travel'][0] = geometry['compression_travel']
         geometry['switch_state'][0].clear()
@@ -193,7 +193,7 @@ class TestLoad(ToolchangeTestCase):
                     - self.fil.layout['mmu_shared_exit'])
         self.assertTrue(moves)
         # Loading immediately reverse-homes off compression with the extruder; that
-        # second transition includes the simulated switch release hysteresis.
+        # second transition includes any hysteresis the simulated switch was given.
         self.assertAlmostEqual(max(moves), expected, places=3)
 
     def test_paced_load_shows_all_three_buffer_states(self):

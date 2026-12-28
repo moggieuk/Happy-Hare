@@ -1738,9 +1738,9 @@ class Console:
              'show or move the selector carriage by hand', None),
             ('/buffer [NAME] [KEY=value ...]', 'show or change a sync-feedback buffer',
              'RANGE=mm MAXRANGE=mm SPRING=none|tension|neutral|compression HYSTERESIS=mm. '
-             'HYSTERESIS is how far inside its threshold a physical switch lets go (%g by '
-             'default; a proportional buffer has none). NAME is the object name and may be '
-             'omitted if there is only one.' % SWITCH_HYSTERESIS),
+             'HYSTERESIS is how far inside its threshold a physical switch lets go, as a real '
+             'one does (%g unless set; a proportional buffer has none). NAME is the object '
+             'name and may be omitted if there is only one.' % SWITCH_HYSTERESIS),
             ('/encoder [NAME] [KEY=value ...]', 'show or change an encoder\'s settings',
              'RESOLUTION=mm DESIRED_HEADROOM=mm DETECTION_LENGTH=mm ... - /encoder NAME lists '
              'them all. NAME may be omitted if there is only one.'),
