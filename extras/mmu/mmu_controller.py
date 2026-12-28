@@ -1877,6 +1877,11 @@ class MmuController(MmuFilamentMovement):
 
     def _seconds_to_short_string(self, seconds):
         if isinstance(seconds, (float, int)) or seconds.isnumeric():
+            if seconds < 60:
+                # Round to the digits shown below before splitting, so 21.99 becomes 22.0 and not 21.10
+                ms = int(round(seconds * 1000, 0))
+                seconds = round(ms, -1 if ms < 9995 else -2) / 1000
+
             s = int(seconds)
             h = s // 3600
             m = (s // 60) % 60
