@@ -296,6 +296,12 @@ of a reset and the `row` it came before; the first row's is always there, so its
 (`row` and the `autotune`, `rd_note`, `trigger` and `reason` of the rows that had them). The updates still waiting
 to be sent as records are left out of it, so a consumer is told each update once.
 
+This replaces the `sync_<gate>.jsonl` files that `sync_feedback_debug_log: 1` had the printer write on every
+update, and `make plot_sync`, which drew them: the Happy Hare Console graphs these records, live and from a
+recording. `sync_feedback_debug_log` is deprecated. The installer no longer writes it and drops it from a cfg it
+upgrades; a cfg that still sets it loads, with one warning at startup, and the option does nothing. It is removed in
+the next minor release.
+
 ### Toolhead name
 
 - `printer.mmu_machine.units.<unit>.toolhead`: the `name` of the unit's `[mmu_toolhead]` and its `display_name`, the

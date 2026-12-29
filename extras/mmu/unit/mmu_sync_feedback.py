@@ -90,7 +90,6 @@ class MmuSyncFeedback:
 
         # Event handlers
         self.printer.register_event_handler('klippy:connect', self.handle_connect)
-        self.printer.register_event_handler('klippy:disconnect', self.handle_disconnect)
         self.printer.register_event_handler('mmu:initialized', self.handle_mmu_initialized)
 
         # Initial flowguard status (when using sync-feedback controller)
@@ -128,39 +127,28 @@ class MmuSyncFeedback:
             self.printer.register_event_handler("mmu:gate_selected", self._handle_gate_selected)
 
 
-    def handle_disconnect(self):
-        # Release any cached sync-controller jsonl log handle
-        if self.ctrl is not None:
-            try:
-                self.ctrl.close_log()
-            except Exception:
-                pass
-
-
     def handle_mmu_initialized(self):
         if self.mmu_unit.has_buffer():
             self._init_controller()
+        # Said once, whichever unit's section sets it
+        config = self.p._config
+        present = config.get_prefix_options('sync_feedback_debug_log') if hasattr(config, 'get_prefix_options') else ()
+        if present and not getattr(self.mmu, '_debug_log_warned', False):
+            self.mmu._debug_log_warned = True
+            self.mmu.log_warning(
+                "Warning: 'sync_feedback_debug_log' is deprecated and does nothing. The sync-feedback controller is now "
+                "recorded with the motion telemetry (MMU_TELEMETRY MODE=on) and graphed by the Happy Hare Console. "
+                "Re-run install.sh to remove it from your configuration")
 
 
     def _handle_printing(self, eventtime=None):
         """
-        On transition into the printing state: clear stale telemetry logs and, if a gate
-        is already synced/active (so no sync transition will reset the controller), start
-        a fresh telemetry log for it. This ensures each print produces clean telemetry.
+        On transition into the printing state: if a gate is already synced/active (so no sync
+        transition will reset the controller), rebase the correction on the rd calibrated now
+        (may have been autotune-saved last print)
         """
         if not self.mmu_unit.has_buffer(): return
 
-        # Wipe any stale telemetry from previous prints
-        self.wipe_telemetry_logs()
-
-        # If already synced/active the controller won't reset (no sync transition occurs),
-        # so begin a fresh log here for the active gate. Otherwise the upcoming sync will
-        # create it via _reset_controller.
-        if self.active and self.ctrl is not None and self.ctrl.cfg.log_sync:
-            self.ctrl._current_log_file = self._telemetry_log_path()
-            self.ctrl._init_log()
-
-        # Likewise rebase correction on the rd calibrated now (may have been autotune-saved last print)
         if self.active and self.ctrl is not None:
             self._rd_start = self.mmu_unit.calibrator.get_gear_rd()
             rd_tuned = self.ctrl.autotune.get_tuned_rd()
@@ -401,24 +389,6 @@ class MmuSyncFeedback:
         return 0.0, None
 
 
-    def wipe_telemetry_logs(self):
-        """
-        Called to wipe any sync debug files on print start
-        """
-        if not self.mmu_unit.has_buffer(): return
-
-        for gate in range(self.mmu.num_gates):
-            log_path = self._telemetry_log_path(gate)
-
-            # Can't wipe if already synced and active
-            if gate != self.mmu.gate_selected or not self.active:
-                if os.path.exists(log_path):
-                    try:
-                        os.remove(log_path)
-                    except OSError as e:
-                        self.mmu.log_debug("Unable to wipe sync feedback debug log: %s" % log_path)
-
-
     def get_active_sensors(self):
         """
         Returns tuple of active sync-feedback sensors
@@ -496,18 +466,6 @@ class MmuSyncFeedback:
         """
         self._last_scheduled_rd = None
         self._pending_rd = None
-
-
-    def _telemetry_log_path(self, gate=None):
-        if gate is None: gate = self.mmu.gate_selected
-
-        logfile_path = self.mmu.printer.start_args['log_file']
-        dirname = os.path.dirname(logfile_path)
-
-        if not dirname:
-            dirname = "/tmp"
-
-        return os.path.join(dirname, 'sync_%d.jsonl' % gate)
 
 
     def _handle_mmu_synced(self, eventtime=None):
@@ -822,7 +780,7 @@ class MmuSyncFeedback:
         # Fresh controller state: invalidate so a stale queued lookahead callback
         # can't apply an out-of-date target after activation
         self._invalidate_rd_scheduler()
-        status = self.ctrl.reset(eventtime, rd_start, starting_state, log_file=self._telemetry_log_path(), hard_reset=hard_reset)
+        status = self.ctrl.reset(eventtime, rd_start, starting_state, hard_reset=hard_reset)
         self._telemetry_note_reset(rd_start, hard_reset)
         self._process_status(eventtime, status) # May adjust rotation_distance
 
@@ -916,7 +874,6 @@ class MmuSyncFeedback:
         """
         rd_start = self.mmu_unit.calibrator.get_gear_rd(self.mmu_unit.first_gate) # Any RD is ok for startup
         cfg = SyncControllerConfig(
-            log_sync = bool(self.p.sync_feedback_debug_log),
             buffer_range_mm = self.mmu_unit.buffer.buffer_range,
             buffer_max_range_mm = self.mmu_unit.buffer.buffer_maxrange,
             sensor_type = self._get_sensor_type(),

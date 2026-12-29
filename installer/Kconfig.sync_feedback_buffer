@@ -10,7 +10,6 @@
 #   PARAM_SYNC_FEEDBACK_SPEED_MULTIPLIER
 #   PARAM_SYNC_FEEDBACK_BOOST_MULTIPLIER
 #   PARAM_SYNC_FEEDBACK_EXTRUDE_THRESHOLD
-#   PARAM_SYNC_FEEDBACK_DEBUG_LOG
 #   MMU_HAS_SENSOR_BUFFER_COMPRESSION
 #   MMU_HAS_SENSOR_BUFFER_TENSION
 #   MMU_HAS_SENSOR_BUFFER_PROPORTIONAL
@@ -364,15 +363,6 @@ if MMU_HAS_SYNC_FEEDBACK_BUFFER
       default 5
       help
         Extruder movement (mm) for updates (keep small but set > retract distance)
-
-    config PARAM_SYNC_FEEDBACK_DEBUG_LOG
-      boolint "Enable sync-feedback telemetry log?"
-      default 0
-      help
-        If enabled this forces debugging to a telemetry log file "sync_<gate>.jsonl". This is great if
-        trying to tune clog/tangle detection or for getting help on the Happy Hare forum. To plot graph
-        of sync-feedback operation, run:
-          ~/Happy-Hare/utils/plot_sync_feedback.sh
 
   endmenu
 endif

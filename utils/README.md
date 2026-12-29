@@ -3,29 +3,16 @@
 Developer tools for Happy Hare. Everything here is a standalone script — none
 of it is loaded by Klipper or by `make test`.
 
-## Flowguard (sync-feedback-buffer) plotting and simulation
+## Flowguard (sync-feedback-buffer) simulation
 
-`sync_feedback_sim.py` is the shared engine behind both wrapper scripts below.
+What the controller does on a printer is recorded with the motion telemetry (`MMU_TELEMETRY MODE=on`) and
+graphed by the Happy Hare Console; see `extras/mmu/telemetry/README.md`. The tools here run the controller
+without a printer.
+
+`sync_feedback_sim.py` is the engine behind the wrapper script below.
 It imports the real production `SyncControllerConfig`/`SyncController` from
 `extras/mmu/unit/mmu_sync_controller.py`, so plots and simulations reflect
 actual controller behavior, not a mock.
-
-### Plot real telemetry: `plot_sync_feedback.sh`
-
-Plots a flowguard telemetry log recorded during a real print (written to
-`~/printer_data/logs/sync_*.jsonl` when flowguard telemetry logging is
-enabled — see the commented-out line in `config/base/mmu_parameters.cfg`).
-
-```bash
-./plot_sync_feedback.sh                    # picks from ~/printer_data/logs/sync_*.jsonl
-./plot_sync_feedback.sh /path/to/sync_1.jsonl
-make plot_sync                             # installs plotting deps and offers a gate picker
-make plot_sync LOG=/path/to/sync_1.jsonl   # skip the picker
-```
-
-`make plot_sync` creates or reuses `./venv` and automatically installs the
-dependencies in `utils/requirements.txt`. Override discovery or output with
-`PLOT_LOG_DIR=/path/to/logs` and `PLOT_OUT=/path/to/graph.png`.
 
 ### Simulate: `sim_sync_feedback.sh`
 
