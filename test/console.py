@@ -1747,8 +1747,14 @@ class Console:
         )),
         ('Printing', (
             ('/print start|end', 'act as a print in progress, so an error pauses it', None),
-            ('/print job [FILE]', 'play a G-code print job: the built-in one, or FILE',
-             'A pause holds the job until /print resume or /print cancel.'),
+            ('/print job [FILE|flowguard|clog]',
+             'play a G-code print job: a built-in one, or FILE',
+             'A pause holds the job until /print resume or /print cancel. flowguard and clog '
+             'are built-in jobs for a machine with a sync-feedback buffer: two toolchanges '
+             'with 300mm printed after each load, then a buffer switch is held (tension, as '
+             'a tangle; compression, as a clog) until FlowGuard pauses the print. A FILE can '
+             'do the same with a /sensor NAME on|off|auto line, which is let go when the job '
+             'ends.'),
             ('/print resume|cancel', 'continue or abandon a held job', None),
         )),
         ('Clock', (
@@ -2412,7 +2418,7 @@ class Console:
             stats.set_state('printing')
             self.run_command('MMU_PRINT_START')
         else:
-            self.job = None
+            self._job_drop()
             self.run_command('MMU_PRINT_END')
             stats.set_state('complete')
 
@@ -2434,13 +2440,29 @@ class Console:
         if self.job is not None:
             raise ValueError('a job is held at line %d - /print resume or /print cancel'
                              % self.job.line_no)
-        builtin = path is None
-        path = print_job.BUILTIN_JOB if builtin else os.path.expanduser(path)
+        builtin = path is None or path.lower() in print_job.NAMED_JOBS
+        fault = print_job.FAULT_SENSOR
+        if path is None:
+            path = print_job.BUILTIN_JOB
+        elif builtin:
+            if not any(unit.buffer is not None for unit in self.hh.mmu.mmu_machine.units):
+                raise ValueError('job %s needs a sync-feedback buffer, which this machine '
+                                 'does not have - try --profile boxturtle' % path.lower())
+            path, fault = print_job.NAMED_JOBS[path.lower()]
+        else:
+            path = os.path.expanduser(path)
         workdir = tempfile.mkdtemp(prefix='hh-job-')
         try:
-            lines, note = print_job.prepare(path, self.hh.mmu, workdir, builtin=builtin)
+            lines, note = print_job.prepare(path, self.hh.mmu, workdir, builtin=builtin,
+                                            fault=fault)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
+        for number, line in enumerate(lines, 1):
+            if line.lstrip().startswith('/'):
+                try:
+                    self._job_step(line)
+                except ValueError as exc:
+                    raise ValueError('line %d: %s' % (number, exc))
         name = os.path.basename(path)
         self.job = _Job(name=name, lines=lines)
         self.info('Print job %s: %d lines, %s' % (name, len(lines), note))
@@ -2464,10 +2486,36 @@ class Console:
     def _job_cancel(self):
         if self.job is None:
             raise ValueError('no job is held')
-        job, self.job = self.job, None
+        job = self._job_drop()
         self.run_command('CANCEL_PRINT')
         self._job_set_state('cancelled')
         self.info('Print job %s cancelled at line %d' % (job.name, job.line_no))
+
+    def _job_drop(self):
+        """Forget the job, letting go of any sensor its /sensor steps still hold."""
+        job, self.job = self.job, None
+        if job is not None and job.held:
+            mark = len(self.sink)
+            for name in sorted(job.held):
+                self.fil.release(name)
+            self.hh.reactor.advance(0.)
+            self._drain(mark)
+        return job
+
+    def _job_step(self, line):
+        """
+        The one simulator step a job may hold, `/sensor NAME on|off|auto`, as (sensor, action).
+        It is how a job injects a fault part way through a print.
+        """
+        args = line.split(';', 1)[0].split()
+        if args[0].lower() != '/sensor' or len(args) != 3 or args[2].lower() not in (
+                'on', 'off', 'auto'):
+            raise ValueError("%s: the only simulator step in a job is "
+                             "/sensor NAME on|off|auto" % ' '.join(args))
+        try:
+            return self.hh.sensor(args[1]).name, args[2].lower()
+        except KeyError as exc:
+            raise ValueError(exc.args[0])
 
     def _job_set_state(self, state):
         """Move print_stats and idle_timeout as virtual_sdcard would, so HH sees it happen."""
@@ -2513,7 +2561,15 @@ class Console:
                 job.line_no = job.next
                 job.played += 1
                 failures, cancels = self.failures, pause_resume.cancel_calls
-                if self.JOB_MOTION.match(word):
+                if word.startswith('/'):
+                    owed = self._job_pay(owed, 0.)
+                    name, action = self._job_step(line)
+                    self._meta_sensor([name, action])
+                    if action == 'auto':
+                        job.held.discard(name)
+                    else:
+                        job.held.add(name)
+                elif self.JOB_MOTION.match(word):
                     dwells = len(toolhead.dwells)
                     before = gcode_move.last_position[:4]
                     # A job's own moves are timed here, in batches, not one by one by the toolhead
@@ -2569,7 +2625,7 @@ class Console:
                     effects.pop(n, None)
                 else:
                     effects[n] = effect
-        self.job = None
+        self._job_drop()
         self._job_set_state(outcome)
         if outcome != 'complete':
             self.info('Print job %s %s at line %d: %s' % (
@@ -2597,10 +2653,12 @@ class Console:
         job = self.job
         self.hh.printer.lookup_object('print_stats').set_state('paused')
         self.hh.printer.lookup_object('idle_timeout').set_state('Ready')
-        self.info('Print job %s held at line %d (%s): %s\n'
+        held = ''.join('\nThe job is holding %s: /sensor %s auto lets it go' % (name, name)
+                       for name in sorted(job.held))
+        self.info('Print job %s held at line %d (%s): %s%s\n'
                   'Fix it, RESUME (or MMU_UNLOCK then RESUME), then /print resume - '
                   'or /print cancel' % (job.name, job.line_no, why,
-                                        job.lines[job.line_no - 1].strip()))
+                                        job.lines[job.line_no - 1].strip(), held))
 
     def _meta_realtime(self, args):
         """
@@ -3291,6 +3349,7 @@ class _Job:
         self.extruded = 0.
         self.started = 0.
         self.ignored = collections.Counter()
+        self.held = set()                           # sensors its /sensor steps are holding
 
 
 def _duration(seconds):

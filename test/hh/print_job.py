@@ -20,8 +20,16 @@ from types import SimpleNamespace
 
 from test.hh.moonraker import install_component_stubs
 
-BUILTIN_JOB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                           'support', 'print_job.gcode')
+_SUPPORT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'support')
+BUILTIN_JOB = os.path.join(_SUPPORT, 'print_job.gcode')
+FLOWGUARD_JOB = os.path.join(_SUPPORT, 'flowguard_job.gcode')
+
+# The built-in jobs that have a name, and the buffer switch each one's /sensor steps hold
+FAULT_SENSOR = 'filament_tension'
+NAMED_JOBS = {
+    'flowguard': (FLOWGUARD_JOB, 'filament_tension'),       # a tangle
+    'clog': (FLOWGUARD_JOB, 'filament_compression'),
+}
 
 _TOOL_WORD_RE = re.compile(r'^(\s*T)(\d+)\b', re.I)
 _TOOL_PARAM_RE = re.compile(r'\b((?:INITIAL_)?TOOL=)(\d+)', re.I)
@@ -30,14 +38,19 @@ DEFAULT_COLOR = '000000'
 DEFAULT_MATERIAL = 'PLA'
 
 
-def mold(lines, num_gates):
-    """Fold every tool number in the built-in job onto the gates this machine has."""
+def mold(lines, num_gates, fault=FAULT_SENSOR):
+    """
+    Fold every tool number in a built-in job onto the gates this machine has, and point its
+    /sensor steps at the `fault` switch.
+    """
     def fold(m):
         return m.group(1) + str(int(m.group(2)) % num_gates)
 
     molded = []
     for line in lines:
-        if not line.lstrip().startswith(';'):
+        if line.lstrip().startswith('/'):
+            line = line.replace(FAULT_SENSOR, fault)
+        elif not line.lstrip().startswith(';'):
             line = _TOOL_PARAM_RE.sub(fold, _TOOL_WORD_RE.sub(fold, line))
         molded.append(line)
     return molded
@@ -62,7 +75,7 @@ def gate_map_metadata(gate_maps, num_tools, default_temp):
     return colors, temps, materials, names
 
 
-def prepare(path, mmu, workdir, builtin=False):
+def prepare(path, mmu, workdir, builtin=False, fault=FAULT_SENSOR):
     """
     The lines to play for the job at `path`, and a short note on how it was prepared.
     """
@@ -70,7 +83,7 @@ def prepare(path, mmu, workdir, builtin=False):
     source = path
     if builtin:
         with open(path, encoding='utf-8') as fh:
-            lines = mold(fh.read().split('\n'), mmu.num_gates)
+            lines = mold(fh.read().split('\n'), mmu.num_gates, fault)
         source = os.path.join(workdir, 'molded.gcode')
         with open(source, 'w', encoding='utf-8') as fh:
             fh.write('\n'.join(lines))

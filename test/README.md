@@ -271,7 +271,7 @@ the log away instead of repainting it. The meta-commands, as `/help` groups them
 | `/encoder [NAME] [RESOLUTION=mm] …` | show or change an encoder's runtime numeric settings; `/encoder NAME` lists them |
 | **Printing** | |
 | `/print start\|end` | act as a print in progress (or finished), so an MMU error pauses it |
-| `/print job [FILE]` | play a whole G-code print job — the built-in test job, or FILE — see below |
+| `/print job [FILE\|flowguard\|clog]` | play a whole G-code print job — a built-in test job, or FILE — see below |
 | `/print resume\|cancel` | continue a job held by a pause, or abandon it |
 | **Clock** | |
 | `/advance [N]` | jump the virtual clock forward N seconds (default 1) |
@@ -580,6 +580,32 @@ three short layers and three toolchanges, T0 → T1 → T2 → T0, between
 that exist and its slicer metadata comes from the gate map, exactly `num_gates` long — so it
 is an end-to-end test that should run clean on any profile. When it doesn't, the profile or
 the harness has a problem worth looking at.
+
+**`/print job flowguard` and `/print job clog`** play a second built-in job,
+[support/flowguard_job.gcode](support/flowguard_job.gcode), that exercises sync feedback and
+FlowGuard (and the Happy Hare Console's FlowGuard graph). It needs a profile with a
+sync-feedback buffer, such as `boxturtle`. Two toolchanges, T0 → T1 → T2, with 300mm printed
+after each load; then a buffer switch is held — tension for `flowguard`, as a tangle, or
+compression for `clog` — and the print carries on until FlowGuard pauses it, about 500mm
+later:
+
+```text
+> /print job flowguard
+...
+A buffer switch sticks: FlowGuard should pause the print within the next 800mm
+!! FlowGuard detected a tangle.
+Reason for trip: Tension stuck after 505.00 mm motion and 40.40 mm relief (triggering parameter: flowguard_max_relief)
+...
+# Print job flowguard_job.gcode held at line 628 (the machine paused): G1 X190 Y150 E5 F1800
+# The job is holding unit0:filament_tension: /sensor unit0:filament_tension auto lets it go
+# Fix it, RESUME (or MMU_UNLOCK then RESUME), then /print resume - or /print cancel
+```
+
+The fault is a line in the job: **`/sensor NAME on|off|auto`**, the one simulator step a job
+may contain (your own FILE too). It does what the meta-command does, part way through the
+print. A job that names a sensor the machine lacks does not start, and whatever a job still
+holds is let go when it completes, fails or is cancelled — but not while it is held by a
+pause, so release the switch yourself before `RESUME`.
 
 **Any other file plays as written.** It is prepared the way Moonraker prepares an upload:
 - a file carrying `; processed by HappyHare` plays unchanged;
@@ -978,7 +1004,7 @@ The test files, grouped by what they're about:
 | **Presentation** | | |
 | `test_mmu_leds.py` | 34 | LED effects, flashes, the pending overlay |
 | `test_mmu_console.py` | 211 | the interactive console of §1a — rendering, command dispatch |
-| `test_mmu_print_job.py` | 10 | `/print job` end to end, molding the built-in job, and the fake G-code it needs: parsing, extrusion modes, the extruder heater |
+| `test_mmu_print_job.py` | 20 | `/print job` end to end, molding the built-in job, and the fake G-code it needs: parsing, extrusion modes, the extruder heater |
 | `test_mmu_webui_bridge.py` | 16 | the Moonraker-compatible web API the console serves: handshake, status, gcode, the pause dialog reaching a UI, and refusing cross-site pages, oversized bodies and unmasked frames |
 | `test_mmu_simulator_telemetry.py` | 7 | the simulator's telemetry capture, real macros and the bridge |
 | `test_mmu_console_support.py` | 13 | the Happy Hare Console's hosting by the simulator: parameter editor, serving the Console's checkout, profile restart and upload |

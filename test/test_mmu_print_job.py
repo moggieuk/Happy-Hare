@@ -216,6 +216,62 @@ class TestPrintJob(unittest.TestCase):
         self.assertEqual(console.hh.printer.lookup_object('print_stats').state, 'error')
         self.assertEqual(console.hh.printer.lookup_object('toolhead').get_position()[0], 10.)
 
+    def test_the_flowguard_job_prints_until_flowguard_pauses_it(self):
+        for name, sensor, fault in (('flowguard', 'unit0:filament_tension', 'tangle'),
+                                    ('clog', 'unit0:filament_compression', 'clog')):
+            console = self.console()
+            hh = console.hh
+            out = self.meta(console, '/print job %s' % name)
+            self.assertIn('FlowGuard detected a %s' % fault, out[-6000:])
+            self.assertIsNotNone(console.job, out[-3000:])
+            self.assertEqual(hh.mmu.num_toolchanges, 3)     # the initial load, then T1 T2
+            self.assertGreater(console.job.extruded, 1000.)
+            self.assertTrue(hh.mmu.is_paused())
+            self.assertEqual(console.job.held, {sensor})
+            self.assertIn(sensor, console.fil.forced)
+            self.assertIn('/sensor %s auto lets it go' % sensor, out)
+            self.meta(console, '/print cancel')
+            self.assertIsNone(console.job)
+            self.assertNotIn(sensor, console.fil.forced)
+
+    def test_the_flowguard_job_resumes_once_the_switch_is_let_go(self):
+        console = self.console()
+        self.meta(console, '/print job flowguard')
+        self.meta(console, '/sensor filament_tension auto')
+        with contextlib.redirect_stdout(io.StringIO()):
+            console.run_command('MMU_UNLOCK')
+            console.run_command('RESUME')
+        out = self.meta(console, '/print resume')
+        self.assertEqual(console.failures, 0, out[-3000:])
+        self.assertIn('Print job flowguard_job.gcode complete', out)
+        self.assertEqual(console.hh.mmu.psm.print_state, 'complete')
+
+    def test_the_flowguard_job_needs_a_sync_feedback_buffer(self):
+        console = console_mod.Console(console_mod.parse_args(
+            ['--profile', 'tradrack', '--plain', '--no-sim-time', '--no-log', '--no-serve']))
+        self.addCleanup(console.close)
+        console.boot()
+        out = self.meta(console, '/print job flowguard')
+        self.assertIn('needs a sync-feedback buffer', out)
+        self.assertIsNone(console.job)
+        self.assertNotEqual(console.hh.printer.lookup_object('print_stats').state, 'printing')
+
+    def test_a_sensor_step_in_a_job_is_let_go_when_the_job_ends(self):
+        console = self.console()
+        out = self.meta(console, '/print job %s' % self.job_file(
+            'G90\n/sensor mmu_shared_exit on\nG1 X10 F600\n'))
+        self.assertIn('complete', out)
+        self.assertEqual(console.fil.forced, {})
+
+    def test_a_job_with_a_bad_simulator_step_does_not_start(self):
+        console = self.console()
+        for step, message in (('/sensor nosuch on', "no sensor 'nosuch'"),
+                              ('/reset', 'the only simulator step in a job')):
+            out = self.meta(console, '/print job %s' % self.job_file('G90\n%s\n' % step))
+            self.assertIn('line 2: ', out)
+            self.assertIn(message, out)
+            self.assertIsNone(console.job)
+
     def test_a_job_the_mmu_pauses_is_held_until_cancelled(self):
         console = self.console()
         out = self.meta(console, '/print job %s' % self.job_file(
