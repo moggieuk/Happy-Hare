@@ -401,6 +401,14 @@ class TestAnimationOption(LedTestCase):
         self.assertIs(self.unit.leds.animation, False)
 
 
+class TestEnabledOption(LedTestCase):
+    """'enabled: False' in the rendered config must leave the LEDs disabled, not stay truthy."""
+    PROFILE = profiles.BOXTURTLE.derive('leds_disabled', syms={'BOOL_ENABLE_LEDS': False})
+
+    def test_enabled_false_is_read_as_false(self):
+        self.assertIs(self.unit.leds.enabled, False)
+
+
 class TestOptionalStaticRgb(LedTestCase):
     """
     The (r,g,b) of an effect_* mapping is optional, and the whole mapping may be empty.
