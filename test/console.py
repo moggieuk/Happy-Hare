@@ -1736,6 +1736,14 @@ class Console:
              'not fitted.'),
             ('/selector [POS|gate N|home|end] [UNIT=n]',
              'show or move the selector carriage by hand', None),
+            ('/feed [GATE] [GEAR=ratio] [EXTRUDER=ratio] | off',
+             'make the gear or the extruder feed more or less than commanded while synced',
+             'GEAR=0.97 is a spool that drags, GEAR=1.03 a gear that over-feeds, GEAR=0 a '
+             'tangle and EXTRUDER=0 a clogged nozzle. The difference goes into the buffer (or '
+             'the slack of an unbuffered bowden) and an encoder sees what the gear really '
+             'fed. From then on the gear\'s rotation distance counts too, so sync feedback '
+             'can correct it. GATE is the selected gate unless given; off (or GATE off) ends '
+             'it.'),
             ('/buffer [NAME] [KEY=value ...]', 'show or change a sync-feedback buffer',
              'RANGE=mm MAXRANGE=mm SPRING=none|tension|neutral|compression HYSTERESIS=mm. '
              'HYSTERESIS is how far inside its threshold a physical switch lets go, as a real '
@@ -1747,14 +1755,17 @@ class Console:
         )),
         ('Printing', (
             ('/print start|end', 'act as a print in progress, so an error pauses it', None),
-            ('/print job [FILE|flowguard|clog]',
-             'play a G-code print job: a built-in one, or FILE',
-             'A pause holds the job until /print resume or /print cancel. flowguard and clog '
-             'are built-in jobs for a machine with a sync-feedback buffer: two toolchanges '
-             'with 300mm printed after each load, then a buffer switch is held (tension, as '
-             'a tangle; compression, as a clog) until FlowGuard pauses the print. A FILE can '
-             'do the same with a /sensor NAME on|off|auto line, which is let go when the job '
-             'ends.'),
+            ('/print job [FILE]', 'play a G-code print job: the built-in one, or FILE',
+             'A pause holds the job until /print resume or /print cancel. A FILE may hold '
+             '/sensor and /feed lines, to inject a fault part way through; what they did is '
+             'undone when the job ends.'),
+            ('/print job test [KEY=value ...]', 'generate and play a test job for this machine',
+             'TOOLCHANGES=n (2) LENGTH=mm printed after each load (300) END=ok|clog|tangle '
+             '(ok) WANDER=% (2) SEED=n (the session\'s). While it prints the gear feeds up to '
+             'WANDER % more or less than the extruder takes, so the bowden gains and loses '
+             'tension for sync feedback to correct. END=clog stops the extruder feeding and '
+             'END=tangle the gear, and the print carries on for FlowGuard or an encoder to '
+             'pause it.'),
             ('/print resume|cancel', 'continue or abandon a held job', None),
         )),
         ('Clock', (
@@ -2188,6 +2199,58 @@ class Console:
             print('  %s %sd' % (handle.name, action))
         self._drain(mark)
 
+    def _feed_arguments(self, args):
+        """Resolve `[GATE] [GEAR=ratio] [EXTRUDER=ratio] | off` to (gate or None, {key: ratio} or None)."""
+        gate, values, off = None, {}, False
+        for arg in args:
+            key, sep, text = arg.partition('=')
+            try:
+                if sep:
+                    if key.lower() not in ('gear', 'extruder'):
+                        raise ValueError
+                    values[key.lower()] = float(text)
+                    if not 0. <= values[key.lower()] <= 10.:
+                        raise ValueError
+                elif arg.lower() == 'off':
+                    off = True
+                elif gate is None:
+                    gate = int(arg)
+                    if not 0 <= gate < self.hh.mmu.num_gates:
+                        raise ValueError
+                else:
+                    raise ValueError
+            except ValueError:
+                raise ValueError('%s: use [GATE] [GEAR=ratio] [EXTRUDER=ratio] or off, a ratio '
+                                 'being 0 to 10 and GATE one of 0-%d'
+                                 % (arg, self.hh.mmu.num_gates - 1))
+        if off and values:
+            raise ValueError('off takes no ratio')
+        return gate, (None if off else values)
+
+    def _feed_text(self):
+        model = self.hh.filament()
+        return ', '.join('gate %d GEAR=%g EXTRUDER=%g' % (gate, feed.gear, feed.extruder)
+                         for gate, feed in sorted(model.feed.items())) or 'no feed'
+
+    def _meta_feed(self, args, quiet=False):
+        """
+        What the gear and the extruder really feed of a synced move - FilamentPath.set_feed().
+        It is how a dragging spool, a tangle or a clog is simulated: Happy Hare sees only the
+        buffer, or the encoder, respond.
+        """
+        gate, values = self._feed_arguments(args)
+        model = self.hh.filament()
+        if values is None:
+            model.clear_feed(gate)
+        elif values:
+            if gate is None:
+                gate = self.hh.mmu.gate_selected
+                if gate < 0:
+                    raise ValueError('no gate is selected: say which GATE')
+            model.set_feed(gate, values.get('gear'), values.get('extruder'))
+        if not quiet:
+            print('    ' + self._feed_text())
+
     # Buffers and encoders are simulator objects whose settings are not MMU_TEST_CONFIG parameters,
     # so they are edited here. Each edit emits one event so a Happy Hare Console refresh shows it at once.
 
@@ -2401,6 +2464,10 @@ class Console:
         """
         mode = args[0].lower() if args else None
         if mode == 'job':
+            if len(args) > 1 and args[1].lower() == 'test':
+                self._job_start(None, options=print_job.test_job_options(
+                    args[2:], seed=self.args.seed or 0))
+                return
             if len(args) > 2:
                 raise self._usage('print')
             self._job_start(args[1] if len(args) > 1 else None)
@@ -2436,25 +2503,27 @@ class Console:
     # Virtual time owed by moves is paid in slices this long, so timers fire across a print
     JOB_TICK = 0.5
 
-    def _job_start(self, path):
+    def _job_start(self, path, options=None):
         if self.job is not None:
             raise ValueError('a job is held at line %d - /print resume or /print cancel'
                              % self.job.line_no)
-        builtin = path is None or path.lower() in print_job.NAMED_JOBS
-        fault = print_job.FAULT_SENSOR
-        if path is None:
-            path = print_job.BUILTIN_JOB
-        elif builtin:
-            if not any(unit.buffer is not None for unit in self.hh.mmu.mmu_machine.units):
-                raise ValueError('job %s needs a sync-feedback buffer, which this machine '
-                                 'does not have - try --profile boxturtle' % path.lower())
-            path, fault = print_job.NAMED_JOBS[path.lower()]
+        builtin = path is None
+        if options is not None:
+            path = print_job.TEST_JOB
+            if options['end'] != 'ok':
+                # The fault is on the last tool's gate
+                gate = options['toolchanges'] % self.hh.mmu.num_gates
+                unit = self.hh.mmu.mmu_unit(gate)
+                if unit.buffer is None and not unit.encoders:
+                    raise ValueError('END=%s needs something to notice it, and gate %d has '
+                                     'neither a sync-feedback buffer nor an encoder - try '
+                                     '--profile boxturtle' % (options['end'], gate))
         else:
-            path = os.path.expanduser(path)
+            path = print_job.BUILTIN_JOB if builtin else os.path.expanduser(path)
         workdir = tempfile.mkdtemp(prefix='hh-job-')
         try:
             lines, note = print_job.prepare(path, self.hh.mmu, workdir, builtin=builtin,
-                                            fault=fault)
+                                            options=options)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
         for number, line in enumerate(lines, 1):
@@ -2465,6 +2534,8 @@ class Console:
                     raise ValueError('line %d: %s' % (number, exc))
         name = os.path.basename(path)
         self.job = _Job(name=name, lines=lines)
+        if options is not None and options['end'] != 'ok':
+            self.job.fault = options['end']
         self.info('Print job %s: %d lines, %s' % (name, len(lines), note))
 
         stats = self.hh.printer.lookup_object('print_stats')
@@ -2492,28 +2563,34 @@ class Console:
         self.info('Print job %s cancelled at line %d' % (job.name, job.line_no))
 
     def _job_drop(self):
-        """Forget the job, letting go of any sensor its /sensor steps still hold."""
+        """Forget the job, undoing what its /sensor and /feed steps still hold."""
         job, self.job = self.job, None
-        if job is not None and job.held:
+        if job is not None and (job.held or job.fed):
             mark = len(self.sink)
             for name in sorted(job.held):
                 self.fil.release(name)
+            if job.fed:
+                self.fil.clear_feed()
             self.hh.reactor.advance(0.)
             self._drain(mark)
         return job
 
     def _job_step(self, line):
         """
-        The one simulator step a job may hold, `/sensor NAME on|off|auto`, as (sensor, action).
-        It is how a job injects a fault part way through a print.
+        The simulator steps a job may hold, as (meta-command, its arguments):
+        `/sensor NAME on|off|auto` and `/feed ...`. They are how a job injects a fault part
+        way through a print.
         """
         args = line.split(';', 1)[0].split()
-        if args[0].lower() != '/sensor' or len(args) != 3 or args[2].lower() not in (
-                'on', 'off', 'auto'):
-            raise ValueError("%s: the only simulator step in a job is "
-                             "/sensor NAME on|off|auto" % ' '.join(args))
+        name = args[0][1:].lower()
+        if name == 'feed':
+            self._feed_arguments(args[1:])
+            return name, args[1:]
+        if name != 'sensor' or len(args) != 3 or args[2].lower() not in ('on', 'off', 'auto'):
+            raise ValueError("%s: the simulator steps in a job are /sensor NAME on|off|auto "
+                             "and /feed" % ' '.join(args))
         try:
-            return self.hh.sensor(args[1]).name, args[2].lower()
+            return name, [self.hh.sensor(args[1]).name, args[2].lower()]
         except KeyError as exc:
             raise ValueError(exc.args[0])
 
@@ -2563,12 +2640,16 @@ class Console:
                 failures, cancels = self.failures, pause_resume.cancel_calls
                 if word.startswith('/'):
                     owed = self._job_pay(owed, 0.)
-                    name, action = self._job_step(line)
-                    self._meta_sensor([name, action])
-                    if action == 'auto':
-                        job.held.discard(name)
+                    name, step = self._job_step(line)
+                    if name == 'feed':
+                        self._meta_feed(step, quiet=True)
+                        job.fed = True
                     else:
-                        job.held.add(name)
+                        self._meta_sensor(step)
+                        if step[1] == 'auto':
+                            job.held.discard(step[0])
+                        else:
+                            job.held.add(step[0])
                 elif self.JOB_MOTION.match(word):
                     dwells = len(toolhead.dwells)
                     before = gcode_move.last_position[:4]
@@ -2635,6 +2716,10 @@ class Console:
         summary = ('Print job %s complete: %d lines, %.1fmm extruded, %d toolchanges, %s'
                    % (job.name, job.played, job.extruded, self.hh.mmu.num_toolchanges,
                       _duration(self.hh.reactor.monotonic() - job.started)))
+        if job.fault and not job.holds:
+            summary += ('\nThe %s went unnoticed: nothing paused the print in %dmm. Is '
+                        'FlowGuard on for this gate, or the encoder watching for a clog?'
+                        % (job.fault, print_job.TEST_JOB_FAULT_LENGTH))
         if job.ignored:
             summary += '\nIgnored (not simulated): %s' % ', '.join(
                 '%s x%d' % (w, n) for w, n in sorted(job.ignored.items()))
@@ -2651,10 +2736,13 @@ class Console:
 
     def _job_hold(self, why):
         job = self.job
+        job.holds += 1
         self.hh.printer.lookup_object('print_stats').set_state('paused')
         self.hh.printer.lookup_object('idle_timeout').set_state('Ready')
         held = ''.join('\nThe job is holding %s: /sensor %s auto lets it go' % (name, name)
                        for name in sorted(job.held))
+        if job.fed and self.fil.feed:
+            held += '\nThe job has set %s: /feed off ends it' % self._feed_text()
         self.info('Print job %s held at line %d (%s): %s%s\n'
                   'Fix it, RESUME (or MMU_UNLOCK then RESUME), then /print resume - '
                   'or /print cancel' % (job.name, job.line_no, why,
@@ -3350,6 +3438,9 @@ class _Job:
         self.started = 0.
         self.ignored = collections.Counter()
         self.held = set()                           # sensors its /sensor steps are holding
+        self.fed = False                            # whether a /feed step has run
+        self.fault = None                           # the fault a test job ends in, if any
+        self.holds = 0                              # times a pause (or Ctrl-C) has held it
 
 
 def _duration(seconds):

@@ -127,6 +127,18 @@ class Tag:
         return 'Tag(%r)' % (self.uid,)
 
 
+class Feed:
+    """What a gate's gear and extruder really feed of a synced move - FilamentPath.set_feed()."""
+
+    def __init__(self, true_rd):
+        self.gear = 1.
+        self.extruder = 1.
+        self.true_rd = true_rd              # the gear rotation distance that feeds 1:1
+
+    def __repr__(self):
+        return 'Feed(gear=%g, extruder=%g)' % (self.gear, self.extruder)
+
+
 class FilamentPath:
     """
     Per-gate filament positions plus the sensor geometry, with a hook to push sensor
@@ -180,6 +192,11 @@ class FilamentPath:
         self._residual_filament = lambda gate: 0.
         self.unabsorbed = [0.] * (num_gates + 1)
         self.pulled = [0.] * (num_gates + 1)    # How far the gear has pulled a filament the extruder holds
+        # gate -> Feed: how much of a synced move the gear and the extruder really feed. A gate
+        # without one feeds exactly what is commanded at both ends, whatever the gear's
+        # rotation distance - see set_feed()
+        self.feed = {}
+        self._gear_rd = lambda gate: (1., 1.)   # (calibrated, set on the stepper now)
         self.taut = [0.] * (num_gates + 1)      # Tension left in a filament cut while the gear held it taut
 
     def slot(self, gate):
@@ -278,6 +295,56 @@ class FilamentPath:
 
     def unjam(self, gate):
         self.jams.pop(gate, None)
+
+    def set_feed(self, gate, gear=None, extruder=None):
+        """
+        Make a gate's synced moves feed `gear` x and `extruder` x what is commanded: a spool
+        that drags (gear < 1), a gear that over-feeds (> 1), a tangle (gear 0), a clogged
+        nozzle (extruder 0). The difference goes into the buffer, or into the slack of an
+        unbuffered bowden, and what passes an encoder is what the gear really fed.
+
+        From then on the gear's rotation distance counts too: the rotation distance in force
+        now is taken as the true one, and a stepper set to a longer one turns, and feeds, less.
+        That is what closes the loop with sync feedback. Clear with clear_feed().
+        """
+        feed = self.feed.get(gate)
+        if feed is None:
+            feed = self.feed[gate] = Feed(self._gear_rd(gate)[1])
+        if gear is not None:
+            feed.gear = float(gear)
+        if extruder is not None:
+            feed.extruder = float(extruder)
+        return feed
+
+    def clear_feed(self, gate=None):
+        for held in list(self.feed):
+            if gate is None or held == gate:
+                del self.feed[held]
+
+    def _pulled_by_extruder(self, gate, delta):
+        """With the gear free only the extruder pulls: what it can take and the spool gives."""
+        feed = self.feed[gate]
+        return delta * feed.extruder * min(1., feed.gear)
+
+    @staticmethod
+    def _fed_by_gear(delta, error, stored):
+        """
+        What passes an encoder in a synced move that left `stored` more in the buffer. A gear
+        feeding too little is all there is, however hard the extruder pulls; one feeding too
+        much slips once nothing more can be stored.
+        """
+        if error[0] < 0. < delta:
+            return delta * (error[0] + error[1])
+        return delta*error[1] + stored
+
+    def _feed_error(self, gate):
+        """(share of a synced move left in the buffer, share the extruder takes), or None."""
+        feed = self.feed.get(gate)
+        if feed is None:
+            return None
+        rd = self._gear_rd(gate)[1]
+        gear = feed.gear * (feed.true_rd / rd if rd > 0. else 1.)
+        return gear - feed.extruder, feed.extruder
 
     def place(self, gate, position, sync=True):
         """Put a gate's filament tip at an absolute path position."""
@@ -670,7 +737,13 @@ class FilamentPath:
                 self.taut[gate] = self.taut[gate] - returned if delta > 0 else 0.
                 # The buffer takes up what is returned
                 self._set_buffer_travel(geometry, gate, geometry['travel'][gate]+geometry['excess'][gate]+returned)
-            self._advance_buffer(gate, delta-returned, start_tip, mode)
+            error = self._feed_error(gate) if mode == 'synced' and self._gripped(gate) else None
+            stored = geometry['travel'][gate]+geometry['excess'][gate]
+            self._advance_buffer(gate, delta-returned, start_tip, mode, error)
+            if error:
+                moved = self._fed_by_gear(delta, error, geometry['travel'][gate]+geometry['excess'][gate]-stored)
+            elif mode == 'extruder' and gate in self.feed and self._gripped(gate):
+                moved = self._pulled_by_extruder(gate, delta)
             movement = 0. if held else delta+takeup-returned
             if mode == 'gear' and delta > 0 and not held:
                 movement = min(movement,max(0.,self._extruder_position(gate)-start_tip))
@@ -726,8 +799,17 @@ class FilamentPath:
         tip moves and how far the filament upstream of any compression does.
         """
         if self._gripped(gate):
+            error = self._feed_error(gate) if mode == 'synced' else None
+            if error:
+                # Beyond the slack the gear slips (or the filament is dragged through it)
+                stored = self.unabsorbed[gate]
+                self.unabsorbed[gate] = max(-self.BOWDEN_SLACK, min(
+                    self.BOWDEN_SLACK, stored + delta*error[0]))
+                return delta, self._fed_by_gear(delta, error, self.unabsorbed[gate]-stored)
             relative = delta if mode == 'gear' else -delta if mode == 'extruder' else 0.
             self.unabsorbed[gate] += relative
+            if mode == 'extruder' and gate in self.feed:
+                return delta, self._pulled_by_extruder(gate, delta)
             return (0. if mode == 'gear' else delta), delta
         entry = self._extruder_position(gate)
         returned = 0.
@@ -754,7 +836,7 @@ class FilamentPath:
             return 0., 0.       # The extruder feeds nothing it does not hold
         return delta, returned + delta
 
-    def _advance_buffer(self, gate, delta, start_tip, mode):
+    def _advance_buffer(self, gate, delta, start_tip, mode, error=None):
         """Store relative gear/extruder travel in a buffer."""
         if self._gripped(gate):
             geometry = next(g for g in self.buffers.values() if gate in g['travel'])
@@ -763,6 +845,10 @@ class FilamentPath:
             held_delta = delta+released
             relative = held_delta if mode == 'gear' else -held_delta if mode == 'extruder' else 0.
             total = geometry['travel'][gate]+geometry['excess'][gate]+relative
+            if error:
+                # Against either stop the gear slips (or the filament is dragged through it)
+                total = max(-self.BOWDEN_SLACK, min(geometry['maxrange']+self.BOWDEN_SLACK,
+                                                    total + held_delta*error[0]))
             if released:
                 rest = geometry['rest']
                 total += max(-released, min(released, rest-total))
