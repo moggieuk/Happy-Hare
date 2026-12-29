@@ -112,11 +112,53 @@ class TestMoldingTheBuiltinJob(unittest.TestCase):
         self.assertEqual(names, ['', 'Red', ''])
 
 
+class TestGeneratingTheTestJob(unittest.TestCase):
+
+    def test_options_default_and_are_checked(self):
+        self.assertEqual(print_job.test_job_options([], seed=7),
+                         dict(print_job.TEST_JOB_OPTIONS, seed=7))
+        options = print_job.test_job_options(['end=CLOG', 'TOOLCHANGES=5', 'Length=120'])
+        self.assertEqual((options['end'], options['toolchanges'], options['length']),
+                         ('clog', 5, 120.))
+        for bad in ('END=jam', 'TOOLCHANGES=-1', 'LENGTH=1', 'WANDER=80', 'SEED=x', 'clog'):
+            with self.assertRaises(ValueError):
+                print_job.test_job_options([bad])
+
+    def job(self, gates=4, **options):
+        return print_job.generate(gates, **dict(print_job.TEST_JOB_OPTIONS, **options))
+
+    def test_toolchanges_go_through_the_gates_in_turn(self):
+        lines = self.job(gates=3, toolchanges=4)
+        self.assertEqual([line for line in lines if line.startswith('T')],
+                         ['T1', 'T2', 'T0', 'T1'])
+        extruded = sum(float(line.split('E')[1].split()[0]) for line in lines
+                       if line.startswith('G1 X') and ' E' in line and 'prime' not in line)
+        self.assertAlmostEqual(extruded, 5 * 300. + 4.5)
+
+    def test_the_feed_wanders_within_its_bound_and_repeats_with_the_seed(self):
+        gears = [float(line.split('=')[1]) for line in self.job(seed=1, wander=3.)
+                 if line.startswith('/feed GEAR=')]
+        self.assertEqual(len(gears), 3 * 12)
+        self.assertGreater(len(set(gears)), 10)
+        self.assertTrue(all(0.97 <= gear <= 1.03 for gear in gears), gears)
+        self.assertEqual(self.job(seed=1), self.job(seed=1))
+        self.assertNotEqual(self.job(seed=1), self.job(seed=2))
+        self.assertFalse([line for line in self.job(wander=0.) if line.startswith('/feed GEAR')])
+
+    def test_a_fault_ending_stops_one_end_feeding(self):
+        for end, fault in (('tangle', '/feed GEAR=0'), ('clog', '/feed EXTRUDER=0')):
+            lines = self.job(end=end)
+            self.assertIn(fault, lines)
+            self.assertGreater(lines.index(fault), lines.index('M118 Layer 3 done'))
+            self.assertEqual(lines.count(fault), 1)
+            self.assertIn('/feed off', lines[lines.index(fault):])
+
+
 class TestPrintJob(unittest.TestCase):
 
-    def console(self):
+    def console(self, profile='boxturtle'):
         console = console_mod.Console(console_mod.parse_args(
-            ['--profile', 'boxturtle', '--plain', '--no-sim-time', '--no-log', '--no-serve']))
+            ['--profile', profile, '--plain', '--no-sim-time', '--no-log', '--no-serve']))
         self.addCleanup(console.close)
         console.boot()
         return console
@@ -215,6 +257,107 @@ class TestPrintJob(unittest.TestCase):
         self.assertIn('failed at line 3', out)
         self.assertEqual(console.hh.printer.lookup_object('print_stats').state, 'error')
         self.assertEqual(console.hh.printer.lookup_object('toolhead').get_position()[0], 10.)
+
+    def test_the_test_job_prints_end_to_end_while_the_feed_wanders(self):
+        console = self.console()
+        hh = console.hh
+        out = self.meta(console, '/print job test TOOLCHANGES=1 LENGTH=150 SEED=3')
+        self.assertEqual(hh.errors, [], out[-3000:])
+        self.assertEqual(console.failures, 0, out[-3000:])
+        self.assertIn('Print job test_job.gcode complete', out)
+        self.assertEqual(hh.mmu.psm.print_state, 'complete')
+        self.assertEqual(hh.mmu.num_toolchanges, 2)         # the initial load, then T1
+        self.assertEqual(console.fil.feed, {})
+
+    def test_the_test_job_ends_in_a_fault_that_flowguard_pauses(self):
+        for end, reason in (('tangle', 'Tension stuck'), ('clog', 'Compression stuck')):
+            console = self.console()
+            out = self.meta(console, '/print job test END=%s TOOLCHANGES=1 LENGTH=50' % end)
+            self.assertIn('FlowGuard detected a %s' % end, out[-6000:])
+            self.assertIn(reason, out[-6000:])
+            self.assertIsNotNone(console.job, out[-3000:])
+            self.assertTrue(console.hh.mmu.is_paused())
+            self.assertIn('/feed off ends it', out)
+            self.assertEqual(list(console.fil.feed), [1])
+            self.meta(console, '/print cancel')
+            self.assertIsNone(console.job)
+            self.assertEqual(console.fil.feed, {})
+
+    def test_the_test_job_resumes_once_the_fault_is_cleared(self):
+        console = self.console()
+        self.meta(console, '/print job test END=tangle TOOLCHANGES=0 LENGTH=50')
+        self.meta(console, '/feed off')
+        with contextlib.redirect_stdout(io.StringIO()):
+            console.run_command('MMU_UNLOCK')
+            console.run_command('RESUME')
+        out = self.meta(console, '/print resume')
+        self.assertEqual(console.failures, 0, out[-3000:])
+        self.assertIn('Print job test_job.gcode complete', out)
+        self.assertEqual(console.hh.mmu.psm.print_state, 'complete')
+
+    def test_an_encoder_notices_a_fault_once_it_is_watching_for_one(self):
+        console = self.console('tradrack_encoder')
+        out = self.meta(console, '/print job test END=tangle TOOLCHANGES=0 LENGTH=50')
+        self.assertIn('Print job test_job.gcode complete', out)
+        self.assertIn('The tangle went unnoticed', out)
+        with contextlib.redirect_stdout(io.StringIO()):
+            console.run_command('MMU_TEST_CONFIG FLOWGUARD_ENCODER_MODE=2 QUIET=1')
+        for end in ('tangle', 'clog'):
+            out = self.meta(console, '/print job test END=%s TOOLCHANGES=0 LENGTH=50' % end)
+            self.assertIn('A clog/tangle has been detected', out[-6000:])
+            self.assertIsNotNone(console.job, out[-3000:])
+            self.meta(console, '/print cancel')
+
+    def test_a_fault_needs_a_buffer_or_an_encoder_to_notice_it(self):
+        console = self.console('tradrack')
+        out = self.meta(console, '/print job test END=clog')
+        self.assertIn('gate 2 has neither a sync-feedback buffer nor an encoder', out)
+        self.assertIsNone(console.job)
+        self.assertNotEqual(console.hh.printer.lookup_object('print_stats').state, 'printing')
+
+    def test_a_bad_test_job_option_says_what_is_wrong(self):
+        console = self.console()
+        for option, message in (('END=jam', 'END is one of ok, clog, tangle'),
+                                ('LENGTH=long', 'LENGTH=long is not a number'),
+                                ('GATES=2', "unknown option 'GATES=2'")):
+            out = self.meta(console, '/print job test %s' % option)
+            self.assertIn(message, out)
+            self.assertIsNone(console.job)
+
+    START = ('MMU_START_SETUP INITIAL_TOOL=0\nMMU_START_CHECK\nM109 S215\n'
+             'MMU_START_LOAD_INITIAL_TOOL\nM83\n')
+
+    def buffer_travel(self, step):
+        console = self.console()
+        geometry = next(iter(console.fil.buffers.values()))
+        out = self.meta(console, '/print job %s' % self.job_file(
+            self.START + step + 'G1 E20 F300\n'))
+        self.assertIn('complete', out[-3000:])
+        self.assertEqual(console.fil.feed, {})
+        return geometry['travel'][0]
+
+    def test_a_feed_step_puts_the_difference_into_the_buffer(self):
+        even = self.buffer_travel('')
+        self.assertAlmostEqual(self.buffer_travel('/feed GEAR=1.1\n') - even, 2., places=3)
+        self.assertAlmostEqual(self.buffer_travel('/feed GEAR=0.9\n') - even, -2., places=3)
+        self.assertAlmostEqual(self.buffer_travel('/feed EXTRUDER=0.9\n') - even, 2., places=3)
+
+    def test_a_sensor_step_in_a_job_is_let_go_when_the_job_ends(self):
+        console = self.console()
+        out = self.meta(console, '/print job %s' % self.job_file(
+            'G90\n/sensor mmu_shared_exit on\nG1 X10 F600\n'))
+        self.assertIn('complete', out)
+        self.assertEqual(console.fil.forced, {})
+
+    def test_a_job_with_a_bad_simulator_step_does_not_start(self):
+        console = self.console()
+        for step, message in (('/sensor nosuch on', "no sensor 'nosuch'"),
+                              ('/feed GEAR=fast', 'GEAR=fast: use [GATE]'),
+                              ('/reset', 'the simulator steps in a job are')):
+            out = self.meta(console, '/print job %s' % self.job_file('G90\n%s\n' % step))
+            self.assertIn('line 2: ', out)
+            self.assertIn(message, out)
+            self.assertIsNone(console.job)
 
     def test_a_job_the_mmu_pauses_is_held_until_cancelled(self):
         console = self.console()

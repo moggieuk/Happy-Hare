@@ -583,6 +583,16 @@ class Session:
             sensor.mcu_adc.feed(raw)
 
         model._set_buffer_value = set_buffer_value
+
+        def gear_rd(gate):
+            gate = model.hh_gate(gate)
+            if gate < 0:
+                return 1., 1.
+            unit = self.mmu.mmu_unit(gate)
+            return (unit.calibrator.get_gear_rd(gate),
+                    unit.drive_obj(gate).mmu_gear_stepper.stepper.get_rotation_distance()[0])
+
+        model._gear_rd = gear_rd
         model.bind(owned, self._set_sensor_state)
 
         def gate_selected(gate, prev_gate):

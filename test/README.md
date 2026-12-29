@@ -267,11 +267,13 @@ the log away instead of repainting it. The meta-commands, as `/help` groups them
 | **Hardware** | |
 | `/sensor NAME on\|off\|auto\|enable\|disable` | `on/off` drives the switch through its real button callback and holds it there, as a stuck switch would be, until `auto` lets it follow the filament again (`/insert`, `/remove` and `/place` release a gate's own sensors); `enable/disable` flips `sensor_enabled` so Happy Hare treats it as **not fitted** |
 | `/selector [POS\|gate N\|home\|end] [UNIT=n]` | show where the selector carriage is, or move it as you would by hand |
+| `/feed [GATE] [GEAR=ratio] [EXTRUDER=ratio] \| off` | make the gear or the extruder feed more or less than commanded while synced: a dragging spool, a tangle (`GEAR=0`), a clog (`EXTRUDER=0`) — see [below](#playing-a-print-job--print-job) |
 | `/buffer [NAME] [RANGE=mm] [MAXRANGE=mm] [SPRING=none\|tension\|neutral\|compression] [HYSTERESIS=mm]` | show or change a sync-feedback buffer by object name (omit NAME when there is one); the Happy Hare Console follows the change. `HYSTERESIS` is how far inside its threshold a physical switch lets go, as a real one does: none unless set, so that a switch releases where it closed, and not settable on a proportional buffer, whose sensor decides it. The line `/buffer` prints gives the value in effect |
 | `/encoder [NAME] [RESOLUTION=mm] …` | show or change an encoder's runtime numeric settings; `/encoder NAME` lists them |
 | **Printing** | |
 | `/print start\|end` | act as a print in progress (or finished), so an MMU error pauses it |
-| `/print job [FILE]` | play a whole G-code print job — the built-in test job, or FILE — see below |
+| `/print job [FILE]` | play a whole G-code print job — the built-in one, or FILE — see below |
+| `/print job test [KEY=value ...]` | generate and play a test job for this machine: `TOOLCHANGES=` `LENGTH=` `END=ok\|clog\|tangle` `WANDER=` `SEED=` — see below |
 | `/print resume\|cancel` | continue a job held by a pause, or abandon it |
 | **Clock** | |
 | `/advance [N]` | jump the virtual clock forward N seconds (default 1) |
@@ -580,6 +582,57 @@ three short layers and three toolchanges, T0 → T1 → T2 → T0, between
 that exist and its slicer metadata comes from the gate map, exactly `num_gates` long — so it
 is an end-to-end test that should run clean on any profile. When it doesn't, the profile or
 the harness has a problem worth looking at.
+
+**`/print job test`** generates a job for the loaded machine instead of reading one, to
+exercise sync feedback and FlowGuard (and the Happy Hare Console's FlowGuard graph) on any MMU
+type. It has the same start and end sequence as the built-in job, and is shaped by options:
+
+| Option | Default | |
+|---|---|---|
+| `TOOLCHANGES=n` | 2 | toolchanges after the initial load, through the gates in turn |
+| `LENGTH=mm` | 300 | filament printed after each load, in 5mm moves |
+| `END=ok\|clog\|tangle` | ok | how it ends: cleanly, or in a fault the print carries on into |
+| `WANDER=%` | 2 | how far the gear's feed strays from the extruder's, either way |
+| `SEED=n` | the session's `--seed` | repeats the same wander |
+
+While it prints, the gear feeds up to `WANDER` % more or less than the extruder takes, changing
+every 25mm, so the bowden gains and loses tension as a real one does and sync feedback has
+something to correct. `END=tangle` then stops the gear feeding and `END=clog` the extruder,
+and the print carries on for up to 1500mm for something to pause it: FlowGuard on a machine
+with a sync-feedback buffer, the encoder's clog detection on one without.
+
+```text
+> /print job test END=tangle
+# Print job test_job.gcode: 1120 lines, generated for 4 gates (TOOLCHANGES=2 LENGTH=300 END=tangle WANDER=2 SEED=0), then processed by the Happy Hare preprocessor (PrusaSlicer)
+...
+A tangle: the print should be paused within the next 1500mm
+!! FlowGuard detected a tangle.
+Reason for trip: Tension stuck after 505.00 mm motion and 40.40 mm relief (triggering parameter: flowguard_max_relief)
+...
+# Print job test_job.gcode held at line 671 (the machine paused): G1 X190 Y150 E5 F1800
+# The job has set gate 2 GEAR=0 EXTRUDER=1: /feed off ends it
+# Fix it, RESUME (or MMU_UNLOCK then RESUME), then /print resume - or /print cancel
+```
+
+Clear the fault with `/feed off` before `RESUME`, and `/print resume` prints the rest. A job
+that completes instead says the fault went unnoticed, which is the answer for that
+configuration: nothing on it was watching (a unit whose gear is not synced in print, an
+encoder with `flowguard_encoder_mode: 0`, a clog on a buffer with only a tension switch). A
+gate with neither a buffer nor an encoder refuses `END=clog|tangle` outright.
+
+**`/feed`** is what the job uses, and works by hand too. `/feed GEAR=0.97` makes the selected
+gate's gear feed 97% of a synced move (a spool that drags), `GEAR=1.03` over-feed, `GEAR=0` a
+tangle and `EXTRUDER=0` a clogged nozzle; `/feed` shows what is set and `/feed off` ends it.
+The difference goes into the buffer, or into the few mm of slack an unbuffered bowden has, and
+an encoder sees what the gear really fed. A gate with a feed set also obeys its gear's
+rotation distance — the one in force when it was set is taken as true — so the correction sync
+feedback makes really does bring the buffer back. Without one, a synced move feeds exactly
+what is commanded at both ends and the buffer never moves in print.
+
+**A job file may hold simulator steps**: `/sensor NAME on|off|auto` and `/feed ...` lines do
+what the meta-commands do, part way through the print. They are checked before the print
+starts, and whatever they did is undone when the job completes, fails or is cancelled — but
+not while it is held by a pause.
 
 **Any other file plays as written.** It is prepared the way Moonraker prepares an upload:
 - a file carrying `; processed by HappyHare` plays unchanged;
@@ -978,7 +1031,7 @@ The test files, grouped by what they're about:
 | **Presentation** | | |
 | `test_mmu_leds.py` | 34 | LED effects, flashes, the pending overlay |
 | `test_mmu_console.py` | 211 | the interactive console of §1a — rendering, command dispatch |
-| `test_mmu_print_job.py` | 10 | `/print job` end to end, molding the built-in job, and the fake G-code it needs: parsing, extrusion modes, the extruder heater |
+| `test_mmu_print_job.py` | 28 | `/print job` end to end, molding the built-in job, and the fake G-code it needs: parsing, extrusion modes, the extruder heater |
 | `test_mmu_webui_bridge.py` | 16 | the Moonraker-compatible web API the console serves: handshake, status, gcode, the pause dialog reaching a UI, and refusing cross-site pages, oversized bodies and unmasked frames |
 | `test_mmu_simulator_telemetry.py` | 7 | the simulator's telemetry capture, real macros and the bridge |
 | `test_mmu_console_support.py` | 13 | the Happy Hare Console's hosting by the simulator: parameter editor, serving the Console's checkout, profile restart and upload |
