@@ -63,33 +63,58 @@ class TestTelemetryStore(unittest.TestCase):
             recorder.write([HEADER]); recorder.close()
             self.assertEqual(json.loads(Path(str(path)+'.1').read_text().splitlines()[0])['state'], {'parameter':40})
 
-    def test_toolchange_mode_records_one_command_from_its_start_to_its_end(self):
+    def test_toolchange_mode_records_from_klippers_start_to_its_mode_off(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'motion.jsonl'
             path.write_text('older\n')
             recorder = TelemetryRecorder(path, 10000, 3, 'toolchange')
             recorder.write([HEADER, event(1, 'state_delta', changes=[dict(path=['parameter'],value=50)]), event(2),
-                            event(3, 'toolchange'), event(4), event(5, 'state_delta', changes=[dict(path=['parameter'],value=60)]),
-                            event(6, 'toolchange_end'), event(7, 'record_mode', mode='off'), event(8)])  # Klipper says when it is over
+                            event(3, 'toolchange', toolchange_id=7, label='T1'), event(4, 'recording_start'), event(5),
+                            event(6, 'state_delta', changes=[dict(path=['parameter'],value=60)]),
+                            event(7, 'toolchange_end'), event(8), event(9, 'recording_end', reason='unloaded'),
+                            event(10, 'record_mode', mode='off'), event(11)])  # Klipper says when it is over
             lines = [json.loads(line) for line in path.read_text().splitlines()]
-            self.assertEqual([r['event'] for r in lines], ['session', 'toolchange', 'cut', 'state_delta', 'toolchange_end'])
-            self.assertEqual(lines[0]['state'], {'parameter': 50})              # Known state at the start of the command
-            self.assertEqual(lines[-2]['changes'][0]['value'], 60)                # The late delta precedes the end record
+            self.assertEqual([r['event'] for r in lines], ['session', 'toolchange', 'cut', 'state_delta', 'toolchange_end',
+                                                           'cut', 'recording_end'])
+            self.assertEqual(lines[0]['state'], {'parameter': 50})              # Known state where the recording begins
+            # The command that is loading is named in the file, where the start mark was: no number is missing
+            self.assertEqual((lines[1]['toolchange_id'], lines[1]['label']), (7, 'T1'))
+            self.assertEqual([r['sequence'] for r in lines], [3, 4, 5, 6, 7, 8, 9])
             self.assertEqual(Path(str(path)+'.1').read_text(), 'older\n')       # One slot in the rolling set
             self.assertEqual(recorder.mode, 'off')
             self.assertIsNone(recorder.file)
 
-    def test_a_start_straight_followed_by_its_end_opens_no_file_and_stays_armed(self):
+    def test_a_command_with_no_start_mark_opens_no_file_and_stays_armed(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'motion.jsonl'
             recorder = TelemetryRecorder(path, 10000, 3, 'toolchange')
-            recorder.write([HEADER, event(1, 'toolchange'), event(2, 'toolchange_end')])
+            recorder.write([HEADER, event(1, 'toolchange'), event(2), event(3, 'toolchange_end')])  # An unload, say
             self.assertFalse(path.exists())
             self.assertEqual(recorder.mode, 'toolchange')
-            recorder.write([event(3, 'toolchange'), event(4), event(5, 'toolchange_end'), event(6, 'record_mode', mode='off')])
-            self.assertEqual([r['event'] for r in map(json.loads, path.read_text().splitlines())],
-                             ['session', 'toolchange', 'cut', 'toolchange_end'])
-            self.assertEqual(recorder.mode, 'off')
+
+    def test_a_long_toolchange_recording_is_split_by_size_and_each_piece_replays(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'motion.jsonl'
+            recorder = TelemetryRecorder(path, 400, 20, 'toolchange')
+            reset = event(3, 'sync_feedback_reset', unit='unit0', gate=1, hard=True, columns=['d_mm'])
+            ticks = [event(4 + i, 'sync_feedback', unit='unit0', gate=1, v=[i]) for i in range(12)]
+            earlier = event(1, 'sync_feedback_reset', unit='unit0', gate=0, hard=True, columns=['d_mm'])
+            recorder.write([HEADER, earlier, event(2, 'recording_start'), reset] + ticks)
+            recorder.close()
+            names = sorted(Path(directory).iterdir(), key=lambda piece: -int(piece.suffix[1:] or 0) if piece.suffix != '.jsonl' else 0)
+            pieces = [[json.loads(line) for line in piece.read_text().splitlines()] for piece in names]
+            self.assertGreater(len(pieces), 2)
+            self.assertEqual([piece[0]['event'] for piece in pieces], ['session'] * len(pieces))
+            self.assertNotIn('sync_feedback_history', pieces[0][0])   # An earlier tool's is not part of this one
+            for piece in pieces[1:]:
+                kept = piece[0]['sync_feedback_history'][0]
+                self.assertEqual((kept['unit'], kept['columns'], kept['resets'][0]['row']), ('unit0', ['d_mm'], 0))
+                self.assertEqual(kept['resets'][0]['gate'], 1)
+                # What the piece's checkpoint holds and what follows it are every update so far, once
+                updates = [row[2] for row in kept['rows']] + [r['v'][0] for r in piece[1:]]
+                self.assertEqual(updates, list(range(len(updates))))
+                self.assertEqual(piece[1]['sequence'], piece[0]['sequence'] + 1)
+            self.assertEqual(updates, list(range(12)))
 
     def test_off_mode_writes_nothing_but_tracks_state(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -116,15 +141,83 @@ class TestTelemetryStore(unittest.TestCase):
             self.assertEqual([r['event'] for r in map(json.loads, path.read_text().splitlines())], ['session', 'cut', 'cut'])
             self.assertFalse(Path(str(path)+'.1').exists())
 
-    def test_a_new_baseline_inside_a_toolchange_segment_is_written_to_it(self):
+    def test_a_new_baseline_inside_a_toolchange_recording_is_written_to_it(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'motion.jsonl'
             recorder = TelemetryRecorder(path, 10000, 3, 'toolchange')
             reset = dict(HEADER, state={'parameter': 80}, sequence=10, checkpoint=True)
-            recorder.write([HEADER, event(1, 'toolchange'), event(2), reset, event(11), event(12, 'toolchange_end')])
+            recorder.write([HEADER, event(1, 'toolchange'), event(2, 'recording_start'), event(3), reset, event(11),
+                            event(12, 'toolchange_end')])
             lines = [json.loads(line) for line in path.read_text().splitlines()]
             self.assertEqual([r['event'] for r in lines], ['session', 'toolchange', 'cut', 'session', 'cut', 'toolchange_end'])
             self.assertEqual(lines[3]['state'], {'parameter': 80})
+
+    # The sync controller's records
+
+    def flow(self, count, start=1, gate=0):
+        reset = event(start, 'sync_feedback_reset', unit='unit0', gate=gate, tool=gate, hard=True, columns=['d_mm'])
+        return [reset] + [event(start + 1 + i, 'sync_feedback', unit='unit0', gate=gate, v=[i]) for i in range(count)]
+
+    def test_the_sync_controllers_records_do_not_push_moves_out_of_what_is_kept(self):
+        history = TelemetryHistory(limit=4, sync_feedback_limit=10)
+        history.append(dict(records=[HEADER, event(1), event(2)] + self.flow(8, start=3)))
+        self.assertEqual([r['sequence'] for r in history.read()['records']], list(range(0, 12)))
+        self.assertNotIn('sync_feedback_history', history.header)
+
+    def test_updates_that_leave_are_kept_in_the_checkpoint_as_happy_hare_gives_them(self):
+        history = TelemetryHistory(limit=4, sync_feedback_limit=3)
+        records = self.flow(6)
+        records[3].update(trigger='clog', reason='why')
+        history.append(dict(records=[HEADER] + records))
+        batch = history.read()
+        kept = batch['records'][0]['sync_feedback_history']
+        self.assertEqual(len(kept), 1)
+        self.assertEqual((kept[0]['unit'], kept[0]['columns']), ('unit0', ['d_mm']))
+        self.assertEqual(kept[0]['rows'], [[2, 0, 0], [3, 0, 1], [4, 0, 2]])     # time, gate, then the numbers
+        self.assertEqual([(r['row'], r['gate'], r['hard']) for r in kept[0]['resets']], [(0, 0, True)])
+        self.assertEqual(kept[0]['marks'], [dict(trigger='clog', reason='why', row=2)])
+        self.assertEqual([r['sequence'] for r in batch['records']], [4, 5, 6, 7])  # The checkpoint, then what is still kept
+        # A browser that joins at the current state is given all of them in the checkpoint
+        current = history.read(history='current')['records']
+        self.assertEqual(len(current), 1)
+        self.assertEqual([row[2] for row in current[0]['sync_feedback_history'][0]['rows']], list(range(6)))
+        self.assertEqual(len(history.header['sync_feedback_history'][0]['rows']), 3)  # Reading it changed nothing
+
+    def test_the_oldest_updates_kept_in_a_checkpoint_give_way_and_their_run_is_still_described(self):
+        from components import mmu_telemetry_store as store
+        header = dict(HEADER)
+        limit = store.SYNC_FEEDBACK_HISTORY
+        records = self.flow(limit + limit // 8 + 5)
+        records.insert(10, event(0, 'sync_feedback_reset', unit='unit0', gate=0, hard=False, columns=['d_mm']))
+        records[limit + 20].update(rd_note='late')
+        for record in records:
+            store.keep_sync_feedback(header, record)
+        kept = header['sync_feedback_history'][0]
+        self.assertLessEqual(len(kept['rows']), limit + limit // 8)
+        self.assertEqual(kept['rows'][-1][2], limit + limit // 8 + 4)
+        self.assertEqual([(r['row'], r['hard']) for r in kept['resets']], [(0, False)])
+        note = kept['marks'][0]
+        self.assertEqual(kept['rows'][note['row']][2], limit + 18)                # Still on the update it was made on
+
+    def test_a_browser_that_does_not_ask_is_sent_no_sync_records_and_sees_no_gap(self):
+        history = TelemetryHistory(limit=3, sync_feedback_limit=2)
+        history.append(dict(records=[HEADER, event(1)] + self.flow(4, start=2) + [event(7), event(8)]))
+        self.assertIn('sync_feedback_history', history.header)                    # Some have left what is kept
+        plain = history.read(sync_feedback=False)
+        self.assertEqual([r['event'] for r in plain['records']], ['session', 'cut', 'cut'])
+        self.assertNotIn('sync_feedback_history', plain['records'][0])
+        numbers = [r['sequence'] for r in plain['records']]
+        self.assertEqual(numbers, list(range(numbers[0], numbers[0] + 3)))
+        # It carries on from what it acknowledged, in its own numbering
+        history.append(dict(records=self.flow(1, start=9) + [event(11)]))
+        more = history.read(after=numbers[-1], sync_feedback=False)
+        self.assertFalse(more['reset'])
+        self.assertEqual([(r['event'], r['sequence']) for r in more['records']], [('cut', numbers[-1] + 1)])
+        self.assertEqual(history.read(after=numbers[-1] + 1, sync_feedback=False)['records'], [])
+        # The records themselves are not renumbered: a browser that asks is sent them as they came
+        self.assertEqual(history.read(after=10)['records'][0]['sequence'], 11)
+        current = history.read(history='current', sync_feedback=False)['records']
+        self.assertEqual([r['sequence'] for r in current], [numbers[-1] + 1])
 
     def test_size_rotation_keeps_movement_pair_together(self):
         for kind in ('movement', 'selector_movement'):

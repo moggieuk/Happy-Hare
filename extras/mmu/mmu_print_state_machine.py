@@ -138,6 +138,7 @@ class MmuPrintStateMachine:
             )
 
         self.print_state = print_state
+        self.mmu.movement_telemetry.state_changed() # A recording of one toolchange ends with the print
 
         # Useful events for activation/deactivation (e.g. filament monitoring)
         eventtime = self.mmu.reactor.monotonic()

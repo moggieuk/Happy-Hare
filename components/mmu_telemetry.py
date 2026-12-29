@@ -20,7 +20,7 @@ from ..common import WebRequest, RequestType, TransportType
 from .mmu_telemetry_store import TelemetryHistory, TelemetryRecorder, TelemetryWriter
 
 MAX_SUBSCRIBERS = 32
-HISTORY_LIMIT = 128  # Records kept for browsers that join late
+HISTORY_LIMIT = 512  # Records of moves and state kept for browsers that join late: some ten toolchanges
 RESUBSCRIBE_DELAY = 5.  # Seconds before subscribing again after Klipper closes the stream
 
 
@@ -93,7 +93,7 @@ class MmuTelemetry:
             raise
 
     def _batch(self, client):
-        batch = self.history.read(client['after'], history=client['history'])
+        batch = self.history.read(client['after'], history=client['history'], sync_feedback=client['sync_feedback'])
         if not batch['records']:
             return None
         self.delivery += 1
@@ -109,7 +109,10 @@ class MmuTelemetry:
         history = request.get('history', 'start')
         if history not in ('start', 'current'):
             raise self.server.error('history must be start or current')
-        client = dict(after=None, history=history, inflight=None, ready=False)
+        # The sync controller's records are sent only to a browser that asks: an older Happy Hare Console
+        # would make a step of each
+        client = dict(after=None, history=history, inflight=None, ready=False,
+                      sync_feedback=bool(request.get('sync_feedback', False)))
         self.clients[conn] = client
         async with self.lock:
             try:

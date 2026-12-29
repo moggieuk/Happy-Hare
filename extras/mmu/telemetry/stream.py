@@ -27,7 +27,7 @@ class TelemetryStream:
         self.stream_id = uuid.uuid4().hex
         self.clients = {}
         self.delivery = 0
-        self.record_mode = 'off'  # off, on or toolchange (one command, then off); Moonraker persists
+        self.record_mode = 'off'  # off, on or toolchange (one tool's load, print and unload, then off); Moonraker persists
 
     def subscribe(self, key, send, closed, history="start"):
         if key not in self.clients and len(self.clients) >= MAX_SUBSCRIBERS:
@@ -82,7 +82,7 @@ class TelemetryStream:
 
     def _attach(self, capture):
         capture.record_mode = self._mode
-        capture.on_toolchange_end = self._toolchange_ended
+        capture.on_recording_end = self._recording_ended
 
     def _new_capture(self):
         capture = TelemetryCapture(self.mmu, limit=256)
@@ -95,7 +95,7 @@ class TelemetryStream:
                 raise
         self.capture = capture
 
-    def _toolchange_ended(self):
+    def _recording_ended(self):
         if self.record_mode == 'toolchange':
             self.record_mode = 'off'
             self.capture.mark_record_mode('off')  # In the stream, so no consumer works out the end for itself

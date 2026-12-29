@@ -41,7 +41,8 @@ Web app:   replay -> animated steps (live)   |   load a saved JSONL (offline)
 - A failed capture is replaced and the consumer gets a fresh baseline.
 
 **Recording control.**
-- The mode lives in Klipper: `off`, `on`, or `toolchange` (record one command, then stop).
+- The mode lives in Klipper: `off`, `on`, or `toolchange` (record one tool's load, the printing with it and its unload, then stop).
+- Klipper decides where a `toolchange` recording begins and ends, and marks both in the stream with `recording_start` and `recording_end`.
 - It is set with `MMU_TELEMETRY MODE=...`. With no parameters the command reports the current mode and the default.
 - It starts at `default_telemetry_mode` from `mmu.cfg` (also a menuconfig option under Logging, default `off`, hidden from `MMU_TEST_CONFIG`).
 - It is exposed as the printer variable `mmu.telemetry_mode`.
@@ -59,13 +60,16 @@ Web app:   replay -> animated steps (live)   |   load a saved JSONL (offline)
 - At startup it reads `mmu.telemetry_mode` to resume a recording.
 
 **Browsers.**
-- It keeps a 128-record window for late joiners.
+- It keeps a window of 512 records of moves and state for late joiners: some ten toolchanges, 1 to 2 MB of memory (an estimate).
+- The sync controller's records are counted apart, up to 3600 of them, so that a long print does not push the moves out. One that leaves the window is kept in the checkpoint's `sync_feedback_history`, the last 3600 updates of each unit.
+- A browser is sent the sync controller's records only if it subscribes with `sync_feedback: true`. One that does not is sent the rest, numbered as if the others had not been sent, so an older Happy Hare Console sees neither them nor a gap.
 - It fans batches out over WebSocket: `server.mmu.telemetry.subscribe`, `ack`, `unsubscribe`, with `notify_mmu_telemetry` pushes. Each browser has one batch in flight.
 
 **Recording.** The recorder follows the in-band `record_mode` records.
 - `on` writes a rolling `logs/mmu-telemetry.jsonl` with up to five backups (`.1` to `.5`).
-- Each `toolchange` capture is its own file, opened at the `toolchange` record. Klipper follows the `toolchange_end` with `record_mode` `off`, which closes it. It takes one of the five slots.
-- A refused command, with nothing between its start and end, opens no file and leaves the one-toolchange arming in place.
+- Each `toolchange` recording is its own file, opened at Klipper's `recording_start` record with the checkpoint in force there. The start record of the command that is loading takes that record's place in the file, so a replay names the toolchange. Klipper follows its `recording_end` with `record_mode` `off`, which closes the file. It takes one of the five slots.
+- A file that passes `max_log_size` is rotated in either mode, so a long print with one tool is split. Each piece opens with a checkpoint and replays on its own.
+- A recording's first checkpoint in `toolchange` mode leaves out what the sync controller did with earlier tools.
 - Switching from `on` to `toolchange` closes the continuous file.
 - All disk work runs on a worker thread. A write failure stops recording with a warning, and recording can start again afterwards.
 - Optional settings in `[mmu_telemetry]`: `max_log_size` (default 10485760 bytes) and `log_backups` (default 5).
@@ -144,7 +148,7 @@ Recording is controlled entirely from Klipper; there are no recording options in
 
 ```
 MMU_TELEMETRY MODE=on           # record everything until switched off
-MMU_TELEMETRY MODE=toolchange    # record the next load, unload or toolchange, then stop
+MMU_TELEMETRY MODE=toolchange    # record the next tool: its load, the printing with it and its unload, then stop
 MMU_TELEMETRY MODE=off          # stop
 ```
 
@@ -161,15 +165,28 @@ the configured default it allows thirty seconds after startup. Repeating the cur
 mode changes nothing: it does not rotate the log. Moonraker persists the records
 and clients only read them.
 
+`toolchange` records one tool's whole life, so a recording begins and ends with no filament loaded:
+
+- It **begins only on a load**: at the start of the next `MMU_LOAD`, or of a `MMU_CHANGE_TOOL` (a `Tn`) with
+  nothing loaded; in a `MMU_CHANGE_TOOL` with a tool loaded, where that tool's unload is done. A `MMU_UNLOAD` on
+  its own never begins one, and neither does a refused command or one already running when the mode was set:
+  the mode stays armed.
+- It **ends when that filament is unloaded**, whichever command does it: at the end of a later `MMU_UNLOAD`;
+  in a later `MMU_CHANGE_TOOL` where its unload is done, before it loads the next tool; when the print ends
+  (complete, cancelled or error) with the filament still loaded; and at the end of a command that fails.
+- Klipper marks the two ends with `recording_start` and `recording_end` records (the `tool` and `gate` selected
+  at that moment, which at the start are not yet those being loaded; the end's `reason` is `unloaded`,
+  `print_end` or `error`), and follows the end with `record_mode` `off`. The mode is
+  then `off`.
+
 Files live under Moonraker's data directory as `logs/mmu-telemetry.jsonl` with up to five backups
-(`.1` to `.5`). Every capture is one slot: `on` starts a new file (rotating the previous
-one), and each `toolchange` capture is its own file, starting at the `toolchange` record with the
-checkpoint in force at that point. Klipper emits `record_mode` `off` straight after the
-`toolchange_end`, which closes the file, so consumers only follow `record_mode`. Switching from `on` to
-`toolchange` closes that file. Arming
-`toolchange` while a command is already running waits for the next command. `on` starts at a
+(`.1` to `.5`). Every recording is one slot: `on` starts a new file (rotating the previous
+one), and each `toolchange` recording is its own file, starting at the `recording_start` record with the
+checkpoint in force at that point. Switching from `on` to `toolchange` closes that file. `on` starts at a
 checkpoint of the present state, which may fall inside a move. Size rotation (`max_log_size`
-and `log_backups` in `[mmu_telemetry]`) defers until an in-flight movement pair has completed.
+and `log_backups` in `[mmu_telemetry]`) defers until an in-flight movement pair has completed, and applies to
+both modes: about eight hours of printing with one tool fills the default 10 MB (an estimate), after which the
+recording carries on in a new file that replays on its own.
 A single record/checkpoint or movement pair can exceed the size threshold.
 
 Checkpoint and file rotation logic lives in `mmu_telemetry_store.py`; its
@@ -456,7 +473,7 @@ outermost command, and nothing is emitted for `HELP=1`. The capture commits the 
 just before `toolchange_end`, so the segment between the two replays from a known start to the
 final state. Both records carry the same `toolchange_id`. Because the pair brackets the whole command,
 a refused command (disabled, not calibrated, already loaded) emits an empty pair; recording ignores
-it: it opens no file and leaves `toolchange` mode armed for the next command.
+it: it opens no file and leaves `toolchange` mode armed for the next load.
 State records carry the active `move_id` when emitted inside a started movement,
 otherwise null. They do not open or close movement pairs. Espooler records report spool direction and
 activity; they are not timed movements. Idle gear stepper

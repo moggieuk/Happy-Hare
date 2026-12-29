@@ -329,7 +329,8 @@ menu "Global software options"
     config CHOICE_DEFAULT_TELEMETRY_MODE_TOOLCHANGE
       bool "Next toolchange"
       help
-        Record the first load, unload or toolchange after startup, then stop
+        Record the first tool loaded after startup: its load, the printing with
+        it and its unload, then stop
   endchoice
 
   config PARAM_DEFAULT_TELEMETRY_MODE

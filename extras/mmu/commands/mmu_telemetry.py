@@ -51,13 +51,13 @@ class MmuTelemetryCommand(BaseCommand):
         f"{CMD}: {HELP_BRIEF}\n"
         + f"{CMD} [MODE=[off|on|toolchange]]\n"
         + "  MODE=on          ...record everything until switched off\n"
-        + "  MODE=toolchange  ...record the next load, unload or toolchange command, then stop\n"
+        + "  MODE=toolchange  ...record the next tool: its load, the printing with it and its unload, then stop\n"
         + "  MODE=off         ...stop recording\n"
         + "  (no parameters)  ...report the current mode and the default (default_telemetry_mode in mmu.cfg)\n"
     )
     HELP_SUPPLEMENT = (
         "Examples:\n"
-        + f"{CMD} MODE=toolchange ...then run T1 to capture just that toolchange\n"
+        + f"{CMD} MODE=toolchange ...then run T1 to capture T1 from its load until it is unloaded or the print ends\n"
         + f"{CMD} MODE=off ...close the log\n"
     )
 

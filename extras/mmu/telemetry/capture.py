@@ -19,6 +19,8 @@ import copy
 import logging
 import math
 
+from ..mmu_constants import FILAMENT_POS_UNLOADED
+
 SETTLE_DELAY = .25  # Quiet time after the last event before state that settled late is read
 
 
@@ -268,6 +270,7 @@ class ReplayState:
 
 
 # The sync controller's own records (mmu_sync_feedback.py): recorded as they are, with no state read
+UNLOAD_COMMANDS = ('MMU_UNLOAD', 'MMU_EJECT')  # The toolchange commands that load nothing
 SYNC_FEEDBACK_EVENTS = frozenset(('sync_feedback', 'sync_feedback_reset', 'flowguard'))
 
 
@@ -292,8 +295,10 @@ kept; the limit only bounds a consumer that stops acknowledging.
         self.records = collections.deque()
         self.sequence = 0
         self.failed = False  # Set when the source detaches this capture after an error; the stream then replaces it
-        self.on_toolchange_end = None
-        self.segment = None  # (toolchange_id, sequence of its start) of the command being recorded as one toolchange
+        self.on_recording_end = None
+        # MODE=toolchange records one tool's load, print and unload (see README.md)
+        self.command = None  # (toolchange_id, whether it loads) of the command begun while that mode was set
+        self.recording = None  # Once begun: whether the command that began it has ended, and whether a print is on
         self.reactor = mmu.reactor
         self.open_moves = set()  # Started but not finished; state is not sampled in the middle of a move
         self.state = copy.deepcopy(self.state_provider())
@@ -325,14 +330,13 @@ kept; the limit only bounds a consumer that stops acknowledging.
         # Every other event, including a configuration change, commits whatever else has changed since the last one
         try:
             current, delta = self._read()
-            record = None
+            record, edits = None, []
             if source['event'] == 'config_changed':
                 edits = self._config_delta(source)
                 apply_changes(self.parameters, edits)
-                delta += edits
             elif source['event'] == 'command_end':
                 parameters = self.state_provider.static()
-                delta += changes(self.parameters, parameters)
+                edits = changes(self.parameters, parameters)
                 self.parameters = parameters
             elif (source['event'] in ('movement_outcome', 'selector_movement_outcome')
                     and source['move_id'] not in self.open_moves):
@@ -343,10 +347,9 @@ kept; the limit only bounds a consumer that stops acknowledging.
             self.failed = True  # The source detaches a listener that raises
             raise
         event = source['event']
-        # A segment is a command started while armed. One with nothing recorded between its start and end
-        # (a refused command) neither records anything nor uses up the arming.
-        empty = self.segment is not None and self.segment[1] == self.sequence and not delta
-        self._commit(source['timestamp'], current, delta, record)
+        if (delta or edits or record) and self._recording_before(event, source['timestamp']):
+            delta = changes(self.state, current)  # Saying that the recording ended recorded what had changed
+        self._commit(source['timestamp'], current, delta + edits, record)
         if source['event'] in ('movement_start', 'selector_movement_start'):
             self.open_moves.add(source['move_id'])
         elif source['event'] in ('movement_outcome', 'selector_movement_outcome'):
@@ -354,17 +357,73 @@ kept; the limit only bounds a consumer that stops acknowledging.
         if event != 'state_changed':  # A lone read: nothing follows it that could settle late
             self.reactor.update_timer(self.settle_timer, self.reactor.NEVER if self.open_moves
                                       else self.reactor.monotonic() + SETTLE_DELAY)
-        if event == 'toolchange' and self.record_mode() == 'toolchange':
-            self.segment = (source['toolchange_id'], self.sequence)
-        elif event == 'toolchange_end' and self.segment and self.segment[0] == source['toolchange_id']:
-            self.segment = None
-            if not empty and self.on_toolchange_end:
-                self.on_toolchange_end()
+        self._recording_after(event, source)
+
+    # MODE=toolchange. Armed, it waits for a load: a command that loads, at the first thing it does with no
+    # filament loaded. That is its start in MMU_LOAD, and where the unload is done in a MMU_CHANGE_TOOL that
+    # began with a tool loaded. A command that does nothing (a refused one) is no load. It ends when that
+    # filament is unloaded again, by whichever command, or when the print ends or a command fails, and is
+    # marked in the stream at both ends so that no consumer works them out for itself.
+
+    def _unloaded(self):
+        return self.state['printer']['mmu']['filament_pos'] == FILAMENT_POS_UNLOADED
+
+    def _recording_before(self, event, timestamp):
+        """Something is about to be recorded: a recording begins, or ends, before it. True if it ended."""
+        if self.record_mode() != 'toolchange' or event == 'toolchange_end' or not self._unloaded():
+            return False
+        ending = self.recording is not None and self.recording['loaded']
+        if event != 'toolchange':
+            if self.command is None or not self.command[1]:
+                return False
+            if self.recording is None:
+                self.recording = dict(loaded=False, printing=self.state_provider.mmu.is_in_print())
+                self._mark_recording('recording_start', timestamp, toolchange_id=self.command[0])
+        # Unloaded, and a command is about to load: the next tool's load is not part of it. A filament
+        # unloaded by something that is not one of these commands ends it at the next of them
+        if ending:
+            self._end_recording('unloaded', timestamp)
+        return ending
+
+    def _recording_after(self, event, source):
+        if event == 'toolchange':
+            # A command already running when the mode was set is not one to begin with
+            mode = self.record_mode() == 'toolchange'
+            self.command = (source['toolchange_id'], source.get('command') not in UNLOAD_COMMANDS) if mode else None
+        elif event == 'toolchange_end' and self.command and self.command[0] == source['toolchange_id']:
+            self.command = None
+            if self.recording is not None:
+                if source.get('status') == 'error':
+                    self._end_recording('error', source['timestamp'])
+                elif self._unloaded():
+                    self._end_recording('unloaded', source['timestamp'])
+                else:
+                    self.recording['loaded'] = True
+        self._recording_print(source['timestamp'])
+
+    def _recording_print(self, timestamp):
+        """A print that ends with the filament still loaded ends the recording."""
+        if self.recording is not None:
+            printing = self.state_provider.mmu.is_in_print()
+            if self.recording['printing'] and not printing:
+                self._end_recording('print_end', timestamp)
+            else:
+                self.recording['printing'] = printing
+
+    def _mark_recording(self, event, timestamp, **fields):
+        mmu = self.state['printer']['mmu']
+        self._append(dict(event=event, timestamp=timestamp, tool=mmu['tool'], gate=mmu['gate'], **fields))
+
+    def _end_recording(self, reason, timestamp):
+        self.recording = None
+        self._mark_recording('recording_end', timestamp, reason=reason)
+        if self.on_recording_end:
+            self.on_recording_end()  # The mode goes off, and the stream says so next
 
     def mark_record_mode(self, mode):
         """Commit the settled state, then tell the consumers, in order, that recording changed mode."""
         if mode != 'toolchange':
-            self.segment = None
+            self.command = self.recording = None
         try:
             current, delta = self._read()
         except Exception:
@@ -394,6 +453,7 @@ kept; the limit only bounds a consumer that stops acknowledging.
                 self.failed = True  # A timer must not raise; the stream replaces a failed capture
             else:
                 self._commit(eventtime, current, delta)
+                self._recording_print(eventtime)
         return self.reactor.NEVER
 
     def _append(self, record):

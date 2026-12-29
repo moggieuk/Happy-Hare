@@ -33,11 +33,52 @@ def apply_delta(state, changes):
             target[key] = deepcopy(change['value'])
 
 
+# The sync controller's records (extras/mmu/telemetry/README.md). They are not moves: a browser is sent them
+# only if it asks, and they are counted apart from the moves kept for a browser that joins late
+SYNC_FEEDBACK_EVENTS = frozenset(('sync_feedback', 'sync_feedback_reset', 'flowguard'))
+SYNC_FEEDBACK_HISTORY = 3600  # Updates of each unit kept in a checkpoint: about half an hour of printing
+
+
+def keep_sync_feedback(header, record):
+    """Add a record of the sync controller that is leaving the records kept to what a checkpoint says the
+    controller did, in the form Happy Hare gives it in a session record: this mirrors mmu_sync_feedback.py."""
+    event = record['event']
+    if event not in ('sync_feedback', 'sync_feedback_reset'):
+        return
+    kept = header.setdefault('sync_feedback_history', [])
+    unit = next((entry for entry in kept if entry['unit'] == record['unit']), None)
+    if event == 'sync_feedback_reset':
+        if unit is None:
+            unit = dict(unit=record['unit'], columns=list(record.get('columns') or ()), rows=[], resets=[], marks=[])
+            kept.append(unit)
+        said = {key: value for key, value in record.items() if key not in ('event', 'sequence', 'timestamp')}
+        unit['resets'].append(dict(said, row=len(unit['rows'])))
+        return
+    if unit is None:
+        return  # Nothing says what its numbers are
+    rows = unit['rows']
+    marks = {key: record[key] for key in ('autotune', 'rd_note', 'trigger', 'reason') if key in record}
+    if marks:
+        unit['marks'].append(dict(marks, row=len(rows)))
+    rows.append([record['timestamp'], record['gate']] + list(record['v']))
+    spare = len(rows) - SYNC_FEEDBACK_HISTORY
+    if spare >= SYNC_FEEDBACK_HISTORY // 8:  # Trimmed a stretch at a time, not at every update
+        del rows[:spare]
+        unit['marks'] = [dict(mark, row=mark['row'] - spare) for mark in unit['marks'] if mark['row'] >= spare]
+        # The run the oldest row belongs to is still described: its reset stands before the first row
+        gone = [reset for reset in unit['resets'] if reset['row'] <= spare]
+        unit['resets'] = ([dict(gone[-1], row=0)] if gone else []) + [
+            dict(reset, row=reset['row'] - spare) for reset in unit['resets'] if reset['row'] > spare]
+
+
 class TelemetryHistory:
-    def __init__(self, limit=6000):
-        self.limit = limit
+    def __init__(self, limit=6000, sync_feedback_limit=SYNC_FEEDBACK_HISTORY):
+        self.limit = limit  # Records of moves and state kept
+        self.sync_feedback_limit = sync_feedback_limit  # The sync controller's records kept among them
         self.header = None
         self.records = deque()
+        self.updates = 0  # How many of the records kept are the sync controller's
+        self.header_updates = 0  # How many of this session's records before those kept were
 
     def append(self, batch):
         committed = []
@@ -45,12 +86,19 @@ class TelemetryHistory:
             if record['event'] == 'session':
                 self.header = deepcopy(record)
                 self.records.clear()
+                self.updates = self.header_updates = 0
                 committed.append(record)
             elif record['sequence'] > self.sequence:
                 self.records.append(record)
+                self.updates += record['event'] in SYNC_FEEDBACK_EVENTS
                 committed.append(record)
-                while len(self.records) > self.limit:
-                    self._advance(self.header, self.records.popleft())
+                # The oldest goes first, whichever kind it is: what a browser is sent has no gaps
+                while (len(self.records) - self.updates > self.limit or self.updates > self.sync_feedback_limit):
+                    oldest = self.records.popleft()
+                    if oldest['event'] in SYNC_FEEDBACK_EVENTS:
+                        self.updates -= 1
+                        self.header_updates += 1
+                    self._advance(self.header, oldest)
         return committed
 
     @property
@@ -61,20 +109,36 @@ class TelemetryHistory:
     def _advance(header, record):
         if record['event'] == 'state_delta':
             apply_delta(header['state'], record['changes'])
+        elif record['event'] in SYNC_FEEDBACK_EVENTS:
+            keep_sync_feedback(header, record)
         header.update(sequence=record['sequence'], timestamp=record['timestamp'], checkpoint=True)
 
-    def read(self, after=None, limit=128, history='start'):
+    def read(self, after=None, limit=128, history='start', sync_feedback=True):
+        """Without `sync_feedback` the sync controller's records are left out, and the rest numbered as if
+        they had never been sent: a browser that does not know them would make a step of each, and one that
+        met a gap in the numbers would stop. `after` and the numbers returned are then in that numbering."""
         if self.header is None:
             raise ValueError('Telemetry has no initial state')
-        reset = after is None or after < self.header['sequence'] or after > self.sequence
+        skipped = 0 if sync_feedback else self.header_updates
+        first, last = self.header['sequence'] - skipped, self.sequence - skipped - (0 if sync_feedback else self.updates)
+        reset = after is None or after < first or after > last
         header = deepcopy(self.header) if reset else None
         if reset and history == 'current':
             for record in self.records:
                 self._advance(header, record)
+        if reset and not sync_feedback:
+            header.pop('sync_feedback_history', None)
+            header['sequence'] = last if history == 'current' else first
         cursor = header['sequence'] if reset else after
         records = [header] if reset else []
         more = False
         for record in self.records:
+            if not sync_feedback:
+                if record['event'] in SYNC_FEEDBACK_EVENTS:
+                    skipped += 1
+                    continue
+                if skipped:
+                    record = dict(record, sequence=record['sequence'] - skipped)
             if record['sequence'] > cursor:
                 if len(records) >= limit:
                     more = True
@@ -93,8 +157,8 @@ class TelemetryRecorder:
         self.file = None
         self.size = 0
         self.active_moves = set()
-        self.pending = None  # A toolchange start waiting to see whether anything follows it
-        self.mode = mode  # on, toolchange (one command, then off) or off; Klipper decides
+        self.command = None  # The start record of the load, unload or toolchange command under way
+        self.mode = mode  # on, toolchange (one tool's load, print and unload, then off) or off; Klipper decides
 
     def fresh(self):
         """The same destination and limits with nothing open, for a recording that starts over"""
@@ -121,7 +185,6 @@ class TelemetryRecorder:
         if mode == self.mode:
             return  # Saying it again must not close and rotate the log
         self.close()
-        self.pending = None
         self.mode = mode
         if mode == 'on' and self.header is not None:
             self._rotate()
@@ -139,18 +202,22 @@ class TelemetryRecorder:
                     self._rotate()
                     self._line(record)
                 elif self.mode == 'toolchange':
-                    self.pending = None
+                    self.command = None
                     if self.file is not None:
                         self._line(record)  # A new baseline inside a segment: the Happy Hare Console restarts its replay here
                 continue
             if self.header is None:
                 raise ValueError('Recording requires an initial checkpoint')
             if self.mode == 'toolchange':
-                self._segment(record)
+                self._write_toolchange(record)
             elif self.mode == 'on':
                 self._write_on(record)
             else:
                 TelemetryHistory._advance(self.header, record)
+            if record['event'] == 'toolchange':
+                self.command = record
+            elif record['event'] == 'toolchange_end':
+                self.command = None
         if self.file:
             self.file.flush()
 
@@ -165,27 +232,25 @@ class TelemetryRecorder:
             self.active_moves.discard(record['move_id'])
         TelemetryHistory._advance(self.header, record)
 
-    def _segment(self, record):
-        """One toolchange: its own file, opened at the start record; Klipper's record_mode off closes it.
-        A start straight followed by its end (a refused command) is no segment and opens nothing."""
+    def _write_toolchange(self, record):
+        """One tool's load, print and unload: its own file, from Klipper's recording_start record. Klipper's
+        record_mode off closes it. A long one is split by size as any recording is."""
         if self.file is None:
-            if self.pending is None:
-                if record['event'] == 'toolchange':
-                    self.pending = record
-                else:
-                    TelemetryHistory._advance(self.header, record)
-                return
-            start, self.pending = self.pending, None
-            if record['event'] == 'toolchange_end':
-                TelemetryHistory._advance(self.header, start)
+            if record['event'] != 'recording_start':
                 TelemetryHistory._advance(self.header, record)
                 return
+            # What the sync controller did with earlier tools is not part of this one
+            self.header.pop('sync_feedback_history', None)
             self._rotate()
             self._line(self.header)
-            self._line(start)
-            TelemetryHistory._advance(self.header, start)
-        self._line(record)
-        TelemetryHistory._advance(self.header, record)
+            if self.command is not None:
+                # The command that is loading began before the file did. Its start record stands where
+                # this one does, so that the Happy Hare Console names the toolchange and can go to it
+                record = dict(self.command, sequence=record['sequence'], timestamp=record['timestamp'])
+            self._line(record)
+            TelemetryHistory._advance(self.header, record)
+            return
+        self._write_on(record)
 
     def close(self):
         if self.file:
