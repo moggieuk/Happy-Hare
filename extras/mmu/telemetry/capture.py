@@ -109,6 +109,13 @@ class ReplayState:
     def __init__(self, mmu):
         self.mmu = mmu
 
+    def sync_feedback_history(self, pending):
+        """What each unit's sync controller did, kept by the unit in memory (mmu_sync_feedback.py), less
+        the newest updates that are still to be sent as records: `pending` counts those by unit name."""
+        histories = (unit.sync_feedback.telemetry_history(pending.get(unit.name, 0))
+                     for unit in self.mmu.mmu_machine.units if getattr(unit, 'sync_feedback', None) is not None)
+        return [history for history in histories if history]
+
     @staticmethod
     def select(obj, names):
         return {name: getattr(obj, name) for name in names if hasattr(obj, name)}
@@ -259,6 +266,10 @@ class ReplayState:
             macros=plain(macros))
 
 
+# The sync controller's own records (mmu_sync_feedback.py): recorded as they are, with no state read
+SYNC_FEEDBACK_EVENTS = frozenset(('sync_feedback', 'sync_feedback_reset', 'flowguard'))
+
+
 class TelemetryCapture:
     """Session baseline plus ordered deltas; unchanged state costs no wire bytes.
 
@@ -305,7 +316,12 @@ kept; the limit only bounds a consumer that stops acknowledging.
         return [dict(path=[*path, source['name']], value=value) for path in self.scopes.get(source['scope'], ())]
 
     def on_event(self, source):
-        # Every event, including a configuration change, commits whatever else has changed since the last one
+        # The sync controller's records come many a minute while printing and say all there is to say:
+        # no state is read for one, and nothing waits to settle after it
+        if source['event'] in SYNC_FEEDBACK_EVENTS:
+            self._append(source)
+            return
+        # Every other event, including a configuration change, commits whatever else has changed since the last one
         try:
             current, delta = self._read()
             record = None
@@ -413,6 +429,12 @@ kept; the limit only bounds a consumer that stops acknowledging.
                     if record['event'] == 'state_delta':
                         apply_changes(header['state'], record['changes'])
                     header.update(sequence=record['sequence'], timestamp=record['timestamp'], checkpoint=True)
+            # What the sync controller did up to this baseline: the records after it carry on from there
+            pending = {} if history == 'current' else collections.Counter(
+                record['unit'] for record in self.records if record['event'] == 'sync_feedback')
+            kept = self.state_provider.sync_feedback_history(pending)
+            if kept:
+                header['sync_feedback_history'] = kept
         if not (reset and history == 'current'):
             pending = [record for record in self.records if reset or record['sequence'] > after]
             records.extend(copy.deepcopy(pending) if detach else pending)

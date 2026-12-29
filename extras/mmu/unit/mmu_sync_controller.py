@@ -927,12 +927,11 @@ class _FlowguardEngine:
             "reason": self._reason,
         }
 
-        # When debug logging
-        if self.ctrl.cfg.log_sync:
-            s.update({
-                "headroom": self._motion_headroom,
-                "relief_headroom": self._relief_headroom,
-            })
+        # Already worked out, so always reported: telemetry graphs the relief headroom
+        s.update({
+            "headroom": self._motion_headroom,
+            "relief_headroom": self._relief_headroom,
+        })
 
         return s
 
@@ -1234,22 +1233,22 @@ class SyncController:
             }
         }
 
-        # Additional debug/logging info
-        if cfg.log_sync or simulation:
-            out["output"].update({
-                "rd_target": rd_target,     # Unclamped target on which rd_current is based
-                "rd_ref": self.rd_ref,      # What EKF or twolevel logic is using as baseline
-                "rd_note": rd_note,
-                "x_est": self.state.x,
-                "c_est": self.state.c
-            })
-            out["input"] = {
-                "tick": self._tick,
-                "t_s": eventtime,
-                "dt_s": dt_s,
-                "d_mm": extruder_delta_mm,
-                "sensor": sensor_reading
-            }
+        # The controller's workings and what it was given. Already worked out, so always reported:
+        # telemetry carries them, as do the debug log and the simulation
+        out["output"].update({
+            "rd_target": rd_target,     # Unclamped target on which rd_current is based
+            "rd_ref": self.rd_ref,      # What EKF or twolevel logic is using as baseline
+            "rd_note": rd_note,
+            "x_est": self.state.x,
+            "c_est": self.state.c
+        })
+        out["input"] = {
+            "tick": self._tick,
+            "t_s": eventtime,
+            "dt_s": dt_s,
+            "d_mm": extruder_delta_mm,
+            "sensor": sensor_reading
+        }
 
         if cfg.log_sync:
             self._append_log_entry(out)

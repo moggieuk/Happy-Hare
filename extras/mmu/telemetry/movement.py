@@ -51,6 +51,20 @@ class MovementTelemetry:
                     self.listeners.remove(callback)
         return record
 
+    def sync_feedback(self, event, timestamp, **fields):
+        """A record of the sync controller: many a minute while printing, so it is handed to each
+        consumer as it is, not copied, and is never changed by one. The caller gives the time, which is
+        also the time it keeps the update under."""
+        record = dict(event=event, timestamp=timestamp, **fields)
+        for callback in tuple(self.listeners):
+            try:
+                callback(record)
+            except Exception:
+                logging.exception('Movement telemetry subscriber failed; detached')
+                if callback in self.listeners:
+                    self.listeners.remove(callback)
+        return record
+
     def state(self, event, **fields):
         """State observations share the stream, but do not form movement pairs."""
         operation = self.operations[-1] if self.operations else None

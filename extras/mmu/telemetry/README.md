@@ -23,6 +23,7 @@ Web app:   replay -> animated steps (live)   |   load a saved JSONL (offline)
 - toolhead moves (G1 and G0 with X, Y or Z) inside MMU commands and macros
 - state events: filament position, gate change, espooler start and stop, cut and release marks from the macros, configuration changes
 - `toolchange` and `toolchange_end`, which bracket the load, unload and change-tool commands
+- the sync-feedback controller's updates while a unit with a buffer is printing (see Sync feedback and FlowGuard below)
 
 **Capture.** When a consumer subscribes, Klipper starts a capture.
 - It holds a baseline of the full replay state plus ordered records.
@@ -31,6 +32,7 @@ Web app:   replay -> animated steps (live)   |   load a saved JSONL (offline)
 - It reads after every `SET_GCODE_VARIABLE`, so a macro variable it holds is recorded where it changes.
 - It reads when the outermost MMU command ends, so a command that changes state without an event (a saved calibration, a sensor switched off, the MMU enabled) is recorded as it finishes. This read also compares the tunable parameters, which no other read does.
 - A move already under way when the capture starts has no start record, so its outcome is not recorded either: only the state it leaves.
+- The sync controller's records are the exception to the state read: they are appended as they are, with no read, no diff and nothing to settle after them. There are about two a second while printing.
 - It keeps only records its consumers have not acknowledged. A 256-record cap bounds a consumer that stops acknowledging.
 
 **Delivery.**
@@ -246,6 +248,33 @@ The bypass is gate and tool `-2`; its loads and unloads are extruder-only moves 
 - `printer.mmu.bypass_filament`: what is known of the filament in the bypass (`filament_name`, `material`, `vendor`,
   `color`, `td`, `spool_id`, `temperature`), empty when nothing is. Setting or clearing it is recorded as a
   `state_delta` where it happens.
+
+### Sync feedback and FlowGuard
+
+A unit with a sync-feedback buffer runs a controller that trims the gear's rotation distance and watches for a clog
+or a tangle (FlowGuard). Each update of it, about two a second while the gear is synced to the extruder, is kept in
+memory as a row of numbers: the last 3600 for each such unit (about half an hour of printing), whether or not
+anything is listening. That costs no JSON, no file and no read of the MMU's state. While something is listening,
+each is also a record:
+
+- `sync_feedback`: one update. `unit`, `gate`, and `v`, its numbers in this order: `d_mm` (how far the extruder
+  moved), `sensor` (the reading given), `sensor_ui` (the controller's estimate of it), `rd_current`, `rd_tuned`,
+  `rd_target`, `rd_ref`, `x_est`, `c_est`, FlowGuard's `level`, `max_clog` and `max_tangle`, `relief_headroom` (mm),
+  `active` (1 while FlowGuard is watching), `flow_rate` and `rd_correction` (percent). A number that is missing or
+  not finite is `null`. Only an update that has them also carries `autotune` (`rd`, `note`, `save`), `rd_note`, and
+  FlowGuard's `trigger` and `reason`.
+- `sync_feedback_reset`: the controller started again, just before the update that is its first. `hard` is true
+  where it was started afresh (the gear newly synced) and false where it carried on from its autotuned rotation
+  distance (FlowGuard resumed). It names the `columns` of `v`, and says `unit`, `gate`, `tool`, `rd_start`,
+  `sensor_type`, `twolevel_active`, `buffer_range_mm`, `buffer_max_range_mm` and `flowguard_max_relief`.
+- `flowguard`: FlowGuard was turned on or off between updates (`unit`, `gate`, `active`).
+
+These are not state: none is preceded by a `state_delta`, and a consumer replaying the stream may ignore them. What
+was kept before a baseline is in the baseline itself, as the session record's `sync_feedback_history`: for each
+unit that has any, `unit`, `columns`, `rows` (each `[timestamp, gate, ...v]`, oldest first), `resets` (the fields
+of a reset and the `row` it came before; the first row's is always there, so its run is described) and `marks`
+(`row` and the `autotune`, `rd_note`, `trigger` and `reason` of the rows that had them). The updates still waiting
+to be sent as records are left out of it, so a consumer is told each update once.
 
 ### Toolhead name
 

@@ -26,12 +26,26 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 #
-import logging, math, time, os
+import collections, logging, math, time, os
 
 # Happy Hare imports
 from ..mmu_constants      import *
 from ..mmu_utils          import MmuError
 from .mmu_sync_controller import SyncControllerConfig, SyncController
+
+# Telemetry of the controller: what each update's numbers are, in the order they are given, and how many
+# updates are kept in memory for a consumer that asks later (about half an hour of printing)
+TELEMETRY_COLUMNS = ('d_mm', 'sensor', 'sensor_ui', 'rd_current', 'rd_tuned', 'rd_target', 'rd_ref', 'x_est', 'c_est',
+                     'level', 'max_clog', 'max_tangle', 'relief_headroom', 'active', 'flow_rate', 'rd_correction')
+TELEMETRY_HISTORY = 3600
+
+def _number(value):
+    """A number as telemetry carries it: rounded, and None where it is missing or not finite."""
+    if isinstance(value, bool):
+        return int(value)
+    if not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return round(value, 4)
 
 SF_STATE_NEUTRAL     = 0
 SF_STATE_COMPRESSION = 1
@@ -55,6 +69,13 @@ class MmuSyncFeedback:
         self.flow_rate_calibrated = 100. # Same estimate against the calibrated rd instead of the autotuned one
         self.rd_correction = 0.       # % deviation of tuned rd from the rd the gate started with
         self._rd_start = None         # Calibrated rd the controller was last hard reset with
+
+        # Telemetry: the controller's last updates as (time, gate, numbers, marks, reset, first), kept
+        # whether or not anything is listening, and the reset the next update is the first after
+        self._telemetry_history = collections.deque(maxlen=TELEMETRY_HISTORY)
+        self._telemetry_reset = None
+        self._telemetry_reset_pending = False
+        self._telemetry_flowguard_active = False
 
         # Coalescing state for deferred gear rd updates: keep only the latest
         # target with a single in-flight lookahead callback (all on reactor greenlet)
@@ -213,6 +234,7 @@ class MmuSyncFeedback:
 
         if msg:
             self.mmu.log_info(msg)
+        self._telemetry_flowguard()
 
 
     def deactivate_flowguard(self, eventtime):
@@ -233,12 +255,14 @@ class MmuSyncFeedback:
                 self.flowguard_active = False
             elif u.encoder.is_flowguard_enabled():
                 if not u.encoder.disable_flowguard():
+                    self._telemetry_flowguard()
                     return # Must be in off mode
                 self.flowguard_active = False
                 msg = msg or "FlowGuard monitoring with encoder deactivated"
 
         if msg:
             self.mmu.log_info(msg)
+        self._telemetry_flowguard()
 
 
     # Tangle prevention: boost gear current on high tension (spool resistance) to pull filament
@@ -683,9 +707,16 @@ class MmuSyncFeedback:
         self.flowguard_status['enabled'] = bool(self.p.flowguard_enabled)
         f_trigger = self.flowguard_status.get('trigger', None)
         f_reason = self.flowguard_status.get('reason', "")
+        # As it was for this update: a trip turns FlowGuard off
+        watching = bool(self.flowguard_active and self.flowguard_status.get('active'))
+        recorded = False
         if f_trigger:
             if self.p.flowguard_enabled and self.flowguard_active:
                 self.mmu.log_error("FlowGuard detected a %s.\nReason for trip: %s" % (f_trigger, f_reason))
+                # Recorded before it is acted on: the pause that follows may not return until the
+                # print is resumed, and the update that tripped is the one a graph most needs
+                self._telemetry_update(status, watching, tripped=True)
+                recorded = True
 
                 # Pick most appropriate sensor to assign event to (primarily for optics)
                 has_tension, has_compression, has_proportional = self.get_active_sensors()
@@ -762,6 +793,9 @@ class MmuSyncFeedback:
         # Tangle prevention: boost gear current on high tension (spool resistance)
         self._check_tangle_prevention(eventtime)
 
+        if not recorded:
+            self._telemetry_update(status, watching)
+
 
     def _reset_controller(self, eventtime, hard_reset=True):
         """
@@ -786,7 +820,85 @@ class MmuSyncFeedback:
         # can't apply an out-of-date target after activation
         self._invalidate_rd_scheduler()
         status = self.ctrl.reset(eventtime, rd_start, starting_state, log_file=self._telemetry_log_path(), hard_reset=hard_reset)
+        self._telemetry_note_reset(rd_start, hard_reset)
         self._process_status(eventtime, status) # May adjust rotation_distance
+
+
+    # Telemetry of the controller. Each update is kept in memory as a row of numbers, which costs no
+    # JSON, no file and no read of the MMU's state, and is put in the motion telemetry stream only
+    # while something is listening to it (see telemetry/README.md)
+
+    def _telemetry_note_reset(self, rd_start, hard_reset):
+        """The controller has been reset: the update that follows is the first after it."""
+        cfg = self.ctrl.cfg
+        self._telemetry_reset = dict(
+            unit=self.mmu_unit.name, gate=self.mmu.gate_selected, tool=self.mmu.tool_selected, hard=bool(hard_reset),
+            columns=list(TELEMETRY_COLUMNS), rd_start=_number(rd_start), sensor_type=cfg.sensor_type,
+            twolevel_active=bool(self.ctrl.twolevel_active), buffer_range_mm=_number(cfg.buffer_range_mm),
+            buffer_max_range_mm=_number(cfg.buffer_max_range_mm), flowguard_max_relief=_number(cfg.flowguard_relief_mm))
+        self._telemetry_reset_pending = True
+        telemetry = self.mmu.movement_telemetry
+        if telemetry.listeners:
+            telemetry.sync_feedback('sync_feedback_reset', self.mmu.reactor.monotonic(), **self._telemetry_reset)
+
+
+    def _telemetry_update(self, status, watching, tripped=False):
+        """Keep one update of the controller, and send it to whoever is listening. `watching` is
+        whether FlowGuard was active for it, and `tripped` whether it is being acted on as a trip:
+        a trigger that FlowGuard is not handling is not one."""
+        output, given = status['output'], status.get('input', {})
+        flowguard, autotune = output['flowguard'], output['autotune']
+        numbers = [_number(value) for value in (
+            given.get('d_mm'), given.get('sensor'), output.get('sensor_ui'), output.get('rd_current'),
+            output.get('rd_tuned'), output.get('rd_target'), output.get('rd_ref'), output.get('x_est'),
+            output.get('c_est'), flowguard.get('level'), flowguard.get('max_clog'), flowguard.get('max_tangle'),
+            flowguard.get('relief_headroom'), watching,
+            self.flow_rate, self.rd_correction)]
+        marks = None
+        if autotune.get('rd') is not None:
+            marks = dict(autotune=dict(rd=_number(autotune['rd']), note=str(autotune.get('note') or ''),
+                                       save=bool(autotune.get('save'))))
+        if output.get('rd_note'):
+            marks = dict(marks or {}, rd_note=str(output['rd_note']))
+        if tripped and flowguard.get('trigger'):
+            marks = dict(marks or {}, trigger=str(flowguard['trigger']), reason=str(flowguard.get('reason') or ''))
+        now = self.mmu.reactor.monotonic()
+        gate = self.mmu.gate_selected
+        self._telemetry_history.append((now, gate, numbers, marks, self._telemetry_reset, self._telemetry_reset_pending))
+        self._telemetry_reset_pending = False
+        telemetry = self.mmu.movement_telemetry
+        if telemetry.listeners:
+            telemetry.sync_feedback('sync_feedback', now, unit=self.mmu_unit.name, gate=gate, v=numbers, **(marks or {}))
+
+
+    def _telemetry_flowguard(self):
+        """FlowGuard was turned on or off: said between updates, which each say it too."""
+        changed = self.flowguard_active != self._telemetry_flowguard_active
+        self._telemetry_flowguard_active = self.flowguard_active
+        telemetry = self.mmu.movement_telemetry
+        if changed and telemetry.listeners and self.mmu_unit.has_buffer():
+            telemetry.sync_feedback('flowguard', self.mmu.reactor.monotonic(), unit=self.mmu_unit.name,
+                                    gate=self.mmu.gate_selected, active=bool(self.flowguard_active))
+
+
+    def telemetry_history(self, skip=0):
+        """The updates kept, less the newest `skip` of them, for a telemetry consumer that was not
+        listening when they were made: rows of [time, gate, numbers...], the resets among them by the
+        row each came before (the first row's too, so its run is described), and the marks by row.
+        None if there are none."""
+        rows, resets, marks = [], [], []
+        kept = len(self._telemetry_history) - skip
+        for timestamp, gate, numbers, mark, reset, first in self._telemetry_history:
+            if len(rows) >= kept:
+                break
+            if reset is not None and (first or not rows):
+                resets.append(dict(reset, row=len(rows)))
+            if mark:
+                marks.append(dict(mark, row=len(rows)))
+            rows.append([timestamp, gate] + numbers)
+        if not rows:
+            return None
+        return dict(unit=self.mmu_unit.name, columns=list(TELEMETRY_COLUMNS), rows=rows, resets=resets, marks=marks)
 
 
     def _init_controller(self):
