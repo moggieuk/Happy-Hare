@@ -26,7 +26,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 #
-import collections, logging, math, time, os
+import collections, logging, math, time
 
 # Happy Hare imports
 from ..mmu_constants      import *
