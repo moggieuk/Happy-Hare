@@ -184,6 +184,60 @@ class TestSyncFeedbackTelemetry(unittest.TestCase):
         self.assertTrue(self.value(seen[0]['v'], 'active'))
         self.assertEqual(len([r for r in capture.records if r.get('trigger')]), 1)
 
+    def test_the_update_that_trips_carries_the_flow_rate_of_its_own_rotation_distances(self):
+        # It is recorded ahead of the pause, which used to be ahead of where these are worked out
+        capture = self.capture()
+        self.sf.p.flowguard_enabled = True
+        self.reset()
+        self.sf.activate_flowguard(self.mmu.reactor.monotonic())
+        self.sf.flow_rate, self.sf.rd_correction, self.sf._rd_start = 100., 0., 4.
+        status = self.sf.ctrl.update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        status['output'].update(rd_current=6., rd_tuned=5.)
+        status['output']['flowguard'].update(trigger='clog', reason='why', active=True)
+        with patch.object(self.sf, 'get_active_sensors', return_value=(False, False, False)), \
+                patch.object(self.mmu.sensor_manager, 'get_sensor_obj', return_value=None), \
+                patch.object(self.mmu.sensor_manager, 'has_sensor', return_value=True):
+            self.sf._process_status(self.mmu.reactor.monotonic(), status)
+        tripped, = [r for r in capture.records if r.get('trigger')]
+        self.assertEqual(self.value(tripped['v'], 'flow_rate'), 83.33)
+        self.assertEqual(self.value(tripped['v'], 'rd_correction'), 25.)
+
+    def test_updates_whose_reset_record_has_expired_are_still_described_to_a_new_consumer(self):
+        # A consumer that stops acknowledging: the reset goes, and every update after it is still to be sent
+        capture = self.capture(limit=8)
+        self.reset()                    # The reset record and its own update
+        for _ in range(7):
+            self.tick()
+        self.assertEqual([r['event'] for r in capture.records], ['sync_feedback'] * 8)
+        batch = capture.read()['records']
+        kept, = batch[0]['sync_feedback_history']
+        self.assertEqual(kept['rows'], [])
+        self.assertEqual(kept['columns'], list(self.columns))
+        reset, = kept['resets']
+        self.assertEqual((reset['row'], reset['hard'], reset['columns']), (0, True, list(self.columns)))
+        self.assertEqual(len(batch), 9)
+        json.dumps(batch[0], allow_nan=False)
+        # Once its first update has gone into the history too, that says it, and only once
+        self.tick()
+        kept, = capture.read()['records'][0]['sync_feedback_history']
+        self.assertEqual((len(kept['rows']), [r['row'] for r in kept['resets']]), (1, [0]))
+
+    def test_a_later_run_whose_reset_record_has_expired_is_described_after_the_rows_before_it(self):
+        self.reset()
+        self.tick()
+        capture = self.capture(limit=4)
+        self.reset(hard=False)          # A second run: its reset record, then its own update
+        self.tick()
+        self.tick()
+        # The reset is still among the records: they describe the run, and the history does not
+        kept, = capture.read()['records'][0]['sync_feedback_history']
+        self.assertEqual((len(kept['rows']), [r['row'] for r in kept['resets']]), (2, [0]))
+        self.tick()
+        self.assertEqual([r['event'] for r in capture.records], ['sync_feedback'] * 4)
+        kept, = capture.read()['records'][0]['sync_feedback_history']
+        self.assertEqual(len(kept['rows']), 2)
+        self.assertEqual([(r['row'], r['hard']) for r in kept['resets']], [(0, True), (2, False)])
+
     def test_a_trigger_that_flowguard_is_not_handling_is_not_a_trip(self):
         capture = self.capture()
         self.reset()

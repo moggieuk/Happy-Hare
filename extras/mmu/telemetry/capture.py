@@ -109,10 +109,11 @@ class ReplayState:
     def __init__(self, mmu):
         self.mmu = mmu
 
-    def sync_feedback_history(self, pending):
+    def sync_feedback_history(self, pending, described=()):
         """What each unit's sync controller did, kept by the unit in memory (mmu_sync_feedback.py), less
-        the newest updates that are still to be sent as records: `pending` counts those by unit name."""
-        histories = (unit.sync_feedback.telemetry_history(pending.get(unit.name, 0))
+        the newest updates that are still to be sent as records: `pending` counts those by unit name,
+        and `described` names the units whose first such update has its reset record ahead of it."""
+        histories = (unit.sync_feedback.telemetry_history(pending.get(unit.name, 0), unit.name in described)
                      for unit in self.mmu.mmu_machine.units if getattr(unit, 'sync_feedback', None) is not None)
         return [history for history in histories if history]
 
@@ -430,9 +431,17 @@ kept; the limit only bounds a consumer that stops acknowledging.
                         apply_changes(header['state'], record['changes'])
                     header.update(sequence=record['sequence'], timestamp=record['timestamp'], checkpoint=True)
             # What the sync controller did up to this baseline: the records after it carry on from there
-            pending = {} if history == 'current' else collections.Counter(
-                record['unit'] for record in self.records if record['event'] == 'sync_feedback')
-            kept = self.state_provider.sync_feedback_history(pending)
+            # The updates still to be sent are left out of it. Where the reset an update runs under is
+            # not among the records ahead of it (it has expired, or nothing was listening), the history
+            # says it, or the update would arrive with no columns and no starting configuration
+            pending, described = collections.Counter(), set()
+            if history != 'current':
+                for record in self.records:
+                    if record['event'] == 'sync_feedback':
+                        pending[record['unit']] += 1
+                    elif record['event'] == 'sync_feedback_reset' and not pending[record['unit']]:
+                        described.add(record['unit'])
+            kept = self.state_provider.sync_feedback_history(pending, described)
             if kept:
                 header['sync_feedback_history'] = kept
         if not (reset and history == 'current'):

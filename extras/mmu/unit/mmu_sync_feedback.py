@@ -707,6 +707,23 @@ class MmuSyncFeedback:
         self.flowguard_status['enabled'] = bool(self.p.flowguard_enabled)
         f_trigger = self.flowguard_status.get('trigger', None)
         f_reason = self.flowguard_status.get('reason', "")
+        # Worked out before anything is recorded, so that an update recorded as a trip (below, ahead
+        # of the pause) carries the flow rate and correction of its own rotation distances
+        rd_current, rd_tuned = output['rd_current'], output['rd_tuned']
+        # Proportional sensor (with autotune) allows for estimation of flow rate!
+        if self.mmu.sensor_manager.has_sensor(SENSOR_PROPORTIONAL):
+            # if rd_current > rd_true then flowrate must be reduced
+            self.flow_rate = round(min(1.0, (rd_tuned / rd_current)) * 100., 2)
+            # Autotune adopts a slip that is already there when it settles (first minutes after
+            # sync) as gear calibration, and the value above then reads 100. Against the calibrated
+            # rd the slip stays visible from the start, at the price of any calibration error.
+            # Not capped: above 100 the gear feeds less than calibrated (gear slip, spool drag)
+            if self._rd_start:
+                self.flow_rate_calibrated = round((self._rd_start / rd_current) * 100., 2)
+
+        if self._rd_start:
+            self.rd_correction = round((rd_tuned - self._rd_start) / self._rd_start * 100., 2)
+
         # As it was for this update: a trip turns FlowGuard off
         watching = bool(self.flowguard_active and self.flowguard_status.get('active'))
         recorded = False
@@ -775,20 +792,6 @@ class MmuSyncFeedback:
                     self.mmu.log_debug("MmuSyncFeedback: Altered rotation distance for gate %d from %.4f to %.4f (delta %+.4f, %.2f%%)" % (self.mmu.gate_selected, last, rd_current, delta, frac_pct))
                 self._last_scheduled_rd = rd_current
                 self._schedule_rd_update(rd_current) # Defer to lookahead callback (lands between moves)
-
-        # Proportional sensor (with autotune) allows for estimation of flow rate!
-        if self.mmu.sensor_manager.has_sensor(SENSOR_PROPORTIONAL):
-            # if rd_current > rd_true then flowrate must be reduced
-            self.flow_rate = round(min(1.0, (rd_tuned / rd_current)) * 100., 2)
-            # Autotune adopts a slip that is already there when it settles (first minutes after
-            # sync) as gear calibration, and the value above then reads 100. Against the calibrated
-            # rd the slip stays visible from the start, at the price of any calibration error.
-            # Not capped: above 100 the gear feeds less than calibrated (gear slip, spool drag)
-            if self._rd_start:
-                self.flow_rate_calibrated = round((self._rd_start / rd_current) * 100., 2)
-
-        if self._rd_start:
-            self.rd_correction = round((rd_tuned - self._rd_start) / self._rd_start * 100., 2)
 
         # Tangle prevention: boost gear current on high tension (spool resistance)
         self._check_tangle_prevention(eventtime)
@@ -881,22 +884,26 @@ class MmuSyncFeedback:
                                     gate=self.mmu.gate_selected, active=bool(self.flowguard_active))
 
 
-    def telemetry_history(self, skip=0):
+    def telemetry_history(self, skip=0, described=True):
         """The updates kept, less the newest `skip` of them, for a telemetry consumer that was not
         listening when they were made: rows of [time, gate, numbers...], the resets among them by the
         row each came before (the first row's too, so its run is described), and the marks by row.
-        None if there are none."""
+        The skipped updates reach the consumer as records. Unless `described`, no reset record goes
+        ahead of the first of them, so the reset it runs under is given here, at the row after the
+        last, where these rows do not already say it. None if there is nothing to say."""
         rows, resets, marks = [], [], []
         kept = len(self._telemetry_history) - skip
         for timestamp, gate, numbers, mark, reset, first in self._telemetry_history:
             if len(rows) >= kept:
+                if not described and reset is not None and (first or not rows):
+                    resets.append(dict(reset, row=len(rows)))
                 break
             if reset is not None and (first or not rows):
                 resets.append(dict(reset, row=len(rows)))
             if mark:
                 marks.append(dict(mark, row=len(rows)))
             rows.append([timestamp, gate] + numbers)
-        if not rows:
+        if not rows and not resets:
             return None
         return dict(unit=self.mmu_unit.name, columns=list(TELEMETRY_COLUMNS), rows=rows, resets=resets, marks=marks)
 
