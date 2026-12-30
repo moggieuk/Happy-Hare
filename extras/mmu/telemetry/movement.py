@@ -99,6 +99,12 @@ class MovementTelemetry:
         if self.listeners:
             self.state('state_changed')
 
+    def print_changed(self, event, **fields):
+        """A print began (print_start) or ended (print_end): said in the stream, where the state
+        the capture reads only says what the print's state now is."""
+        if self.listeners:
+            self.state(event, **fields)
+
     def command_end(self):
         """A command has finished: the capture reads what it changed without an event of its own."""
         if self.listeners:

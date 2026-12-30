@@ -108,9 +108,12 @@ class MmuSyncFeedbackCommand(BaseCommand):
             mmu.log_always("Sync feedback feature is %s" % ("enabled" if enable else "disabled"))
 
         if reset is not None and sf.p.sync_feedback_enabled:
-            mmu.log_always("Sync feedback reset")
-            eventtime = mmu.reactor.monotonic()
-            sf._reset_controller(eventtime)
+            if sf.active:
+                mmu.log_always("Sync feedback reset")
+                eventtime = mmu.reactor.monotonic()
+                sf._reset_controller(eventtime)
+            else:
+                mmu.log_always("Sync feedback is not active (gear not synced to extruder) so there is nothing to reset")
 
         if autotune is not None:
             unit.p.autotune_rotation_distance = autotune

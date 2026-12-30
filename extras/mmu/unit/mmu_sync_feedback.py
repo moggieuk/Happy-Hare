@@ -69,6 +69,7 @@ class MmuSyncFeedback:
         self.flow_rate_calibrated = 100. # Same estimate against the calibrated rd instead of the autotuned one
         self.rd_correction = 0.       # % deviation of tuned rd from the rd the gate started with
         self._rd_start = None         # Calibrated rd the controller was last hard reset with
+        self._moved_since_reset = False # Has the controller seen extruder movement since its last reset?
 
         # Telemetry: the controller's last updates as (time, gate, numbers, marks, reset, first), kept
         # whether or not anything is listening, and the reset the next update is the first after
@@ -205,8 +206,11 @@ class MmuSyncFeedback:
 
         if u.has_buffer() and self.p.flowguard_enabled and not self.flowguard_active:
             self.flowguard_active = True
-            # This resets controller with last good autotuned RD, resets Flowguard then resumes Autotune
-            self._reset_controller(eventtime, hard_reset=False)
+            # This resets controller with last good autotuned RD, resets Flowguard then resumes Autotune.
+            # Only while the gear is synced: with nothing loaded there is nothing to start. It is a new
+            # run (and said as a reset) only if the extruder has moved since the last one
+            if self.active:
+                self._reset_controller(eventtime, hard_reset=False, announce=self._moved_since_reset)
             self.ctrl.autotune.resume()
             msg = "FlowGuard monitoring activated and Autotune resumed"
 
@@ -521,7 +525,9 @@ class MmuSyncFeedback:
         # feature was switched off while it was boosted, or it stays high for the rest of the print
         self._invalidate_tangle_prevention("unsynced")
 
-        if not (self.mmu.is_enabled and self.p.sync_feedback_enabled and self.active): return
+        # The feature may have been switched off while the gear was synced: the gear unsyncing still
+        # ends what was active, or a later reset would be taken for one of a synced gear
+        if not (self.mmu.is_enabled and self.active): return
         if eventtime is None: eventtime = self.mmu.reactor.monotonic()
 
         msg = "MmuSyncFeedback: Unsynced MMU from extruder%s" % (" (sync feedback deactivated)" if self.p.sync_feedback_enabled else "")
@@ -529,8 +535,6 @@ class MmuSyncFeedback:
             self.mmu.log_debug(msg)
         else:
             self.mmu.log_info(msg)
-
-        if not self.active: return
 
         self.save_autotuned_rd()
 
@@ -669,6 +673,8 @@ class MmuSyncFeedback:
         Common logic to process the rotation distance recommendations of the sync controller
         """
         output = status['output']
+        if status.get('input', {}).get('d_mm'):
+            self._moved_since_reset = True
 
         # Handle estimated sensor position
         self.estimated_state = output['sensor_ui']
@@ -772,13 +778,15 @@ class MmuSyncFeedback:
             self._telemetry_update(status, watching)
 
 
-    def _reset_controller(self, eventtime, hard_reset=True):
+    def _reset_controller(self, eventtime, hard_reset=True, announce=True):
         """
         hard_reset: Completely reset sync-feedback: throw away autotune info, reset rd to
                     last calibrated value. Typically called when handling sync but also can
                     be explicitly called but MMU_SYNC_FEEDBACK command
         soft_reset: Rebase sync-feedback to last autotuned value. Typically called when
                     resuming flowguard (after some activity we want to exclude from tuning)
+        announce:   Record the reset in telemetry as the start of a new run. False where the
+                    controller only re-reads the sensor within the run it is already in
         """
         # Allow dynamic changing of effective "sensor type" based on currently enabled sensors
         self.ctrl.cfg.sensor_type = self._get_sensor_type()
@@ -795,8 +803,10 @@ class MmuSyncFeedback:
         # can't apply an out-of-date target after activation
         self._invalidate_rd_scheduler()
         status = self.ctrl.reset(eventtime, rd_start, starting_state, hard_reset=hard_reset)
-        self._telemetry_note_reset(rd_start, hard_reset)
+        if announce:
+            self._telemetry_note_reset(rd_start, hard_reset)
         self._process_status(eventtime, status) # May adjust rotation_distance
+        self._moved_since_reset = False
 
 
     # Telemetry of the controller. Each update is kept in memory as a row of numbers, which costs no

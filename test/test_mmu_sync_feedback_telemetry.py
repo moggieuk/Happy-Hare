@@ -167,6 +167,86 @@ class TestSyncFeedbackTelemetry(unittest.TestCase):
         record = capture.records[-1]
         self.assertEqual((record['event'], record['active'], record['gate']), ('flowguard', False, 0))
 
+    def arm(self):
+        self.sf.p.flowguard_enabled = True
+        self.sf.activate_flowguard(self.mmu.reactor.monotonic())
+
+    def kinds(self, capture):
+        return [r['event'] for r in capture.records if r['event'].startswith(('sync_feedback', 'flowguard'))]
+
+    def test_flowguard_turned_on_with_the_gear_unsynced_does_not_start_the_controller(self):
+        # Nothing is loaded before a print's first load and after its last unload, and each was a reset
+        self.assertTrue(self.mmu.mmu_unit(0).has_buffer())
+        self.sf.active = False
+        capture = self.capture()
+        with patch.object(self.sf.ctrl, 'reset', wraps=self.sf.ctrl.reset) as restarted:
+            self.arm()
+        self.assertTrue(self.sf.flowguard_active)
+        restarted.assert_not_called()
+        self.assertEqual(self.kinds(capture), ['flowguard'])
+        self.assertIsNone(self.sf.telemetry_history())
+
+    def test_flowguard_turned_on_before_any_extrusion_rereads_the_sensor_within_the_same_run(self):
+        # Every load in a print was two resets a second apart: the gear synced, then FlowGuard turned on
+        capture = self.capture()
+        self.reset()
+        with patch.object(self.sf, '_get_sensor_state', return_value=0.5), \
+                patch.object(self.sf.ctrl, 'reset', wraps=self.sf.ctrl.reset) as restarted:
+            self.arm()
+        self.assertEqual(self.kinds(capture), ['sync_feedback_reset', 'sync_feedback', 'sync_feedback', 'flowguard'])
+        self.assertEqual(restarted.call_count, 1)           # The controller itself was still started again
+        self.assertFalse(restarted.call_args.kwargs['hard_reset'])
+        self.assertEqual(self.sf.estimated_state, 0.5)
+        self.assertEqual(self.value(capture.records[-2]['v'], 'sensor'), 0.5)
+        history = self.sf.telemetry_history()
+        self.assertEqual(len(history['rows']), 2)
+        self.assertEqual([(r['row'], r['hard']) for r in history['resets']], [(0, True)])
+
+    def test_flowguard_turned_on_again_after_extrusion_is_a_new_run(self):
+        capture = self.capture()
+        self.reset()
+        self.arm()
+        self.tick()
+        self.sf.deactivate_flowguard(self.mmu.reactor.monotonic())
+        self.arm()
+        resets = [r['hard'] for r in capture.records if r['event'] == 'sync_feedback_reset']
+        self.assertEqual(resets, [True, False])
+        history = self.sf.telemetry_history()
+        self.assertEqual([(r['row'], r['hard']) for r in history['resets']], [(0, True), (3, False)])
+        # And once more with nothing extruded since: no third
+        self.sf.deactivate_flowguard(self.mmu.reactor.monotonic())
+        self.arm()
+        self.assertEqual(len([r for r in capture.records if r['event'] == 'sync_feedback_reset']), 2)
+
+    def test_the_reset_command_with_the_gear_unsynced_resets_nothing_and_says_so(self):
+        self.sf.active = False
+        capture = self.capture()
+        with patch.object(self.mmu, 'log_always') as said:
+            self.hh.run_gcode('MMU_SYNC_FEEDBACK RESET=1')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.kinds(capture), [])
+        self.assertIsNone(self.sf.telemetry_history())
+        self.assertEqual([call.args[0] for call in said.call_args_list],
+                         ['Sync feedback is not active (gear not synced to extruder) so there is nothing to reset'])
+        self.sf.active = True
+        self.hh.run_gcode('MMU_SYNC_FEEDBACK RESET=1')
+        self.assertEqual(self.kinds(capture), ['sync_feedback_reset', 'sync_feedback'])
+        self.assertTrue(capture.records[-2]['hard'])
+
+    def test_the_gear_unsynced_with_the_feature_switched_off_is_no_longer_active(self):
+        # Switched off while synced, then unsynced: switched on again with RESET=1 there is still
+        # nothing to reset, and the next sync is the start that is recorded
+        capture = self.capture()
+        self.hh.run_gcode('MMU_SYNC_FEEDBACK ENABLE=0')
+        self.sf._handle_mmu_unsynced()
+        self.assertFalse(self.sf.active)
+        self.hh.run_gcode('MMU_SYNC_FEEDBACK ENABLE=1 RESET=1')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.kinds(capture), [])
+        self.sf._handle_mmu_synced()
+        self.assertEqual(self.kinds(capture)[:1], ['sync_feedback_reset'])
+        self.assertTrue(capture.records[-len(self.kinds(capture))]['hard'])
+
     def test_the_update_that_trips_is_recorded_before_the_pause_it_causes(self):
         # Handling a trip pauses the print, which may not return until it is resumed (the
         # simulator showed the tripping update missing from the stream)

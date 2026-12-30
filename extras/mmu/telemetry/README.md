@@ -269,6 +269,24 @@ The bypass is gate and tool `-2`; its loads and unloads are extruder-only moves 
   `color`, `td`, `spool_id`, `temperature`), empty when nothing is. Setting or clearing it is recorded as a
   `state_delta` where it happens.
 
+### When it was recorded, and of which print
+
+Records are stamped with the host's monotonic clock, which says how far apart they are and not when they were. The
+session record therefore carries `clock_epoch`: the Unix time at which that clock read zero. A record's date and time
+is `clock_epoch` plus its `timestamp`. It is in every session record, so a checkpoint, and each rotated file that
+begins with one, says when it was made.
+
+A print is marked where it begins and ends:
+
+- `print_start`: the print state machine has gone to `started` or `printing` with no print under way. `filename` is
+  the file Klipper's `print_stats` names, and empty where none is (a print streamed by a host has no file).
+- `print_end`: that print is over. `print_state` is what it went to: `complete`, `cancelled`, `error`, or the state
+  that otherwise followed (`ready` where `MMU_RESET` cut the print short).
+
+A pause is part of the print it paused, and a pause outside a print begins and ends nothing. The replay state also
+holds `printer.mmu.print_state` and `printer.mmu.print_file`, so a recording that begins part-way through a print
+says which one.
+
 ### Sync feedback and FlowGuard
 
 A unit with a sync-feedback buffer runs a controller that trims the gear's rotation distance and watches for a clog
@@ -283,9 +301,11 @@ each is also a record:
   `active` (1 while FlowGuard is watching), `flow_rate` and `rd_correction` (percent). A number that is missing or
   not finite is `null`. Only an update that has them also carries `autotune` (`rd`, `note`, `save`), `rd_note`, and
   FlowGuard's `trigger` and `reason`.
-- `sync_feedback_reset`: the controller started again, just before the update that is its first. `hard` is true
-  where it was started afresh (the gear newly synced) and false where it carried on from its autotuned rotation
-  distance (FlowGuard resumed). It names the `columns` of `v`, and says `unit`, `gate`, `tool`, `rd_start`,
+- `sync_feedback_reset`: the controller started again, just before the update that is its first. It is recorded
+  only while the gear is synced to the extruder. `hard` is true where it was started afresh (the gear newly synced,
+  or `MMU_SYNC_FEEDBACK RESET=1`) and false where it carried on from its autotuned rotation distance (FlowGuard
+  resumed after extrusion). FlowGuard turned on again before any extrusion re-reads the sensor without a record, so
+  what follows belongs to the same run. It names the `columns` of `v`, and says `unit`, `gate`, `tool`, `rd_start`,
   `sensor_type`, `twolevel_active`, `buffer_range_mm`, `buffer_max_range_mm` and `flowguard_max_relief`.
 - `flowguard`: FlowGuard was turned on or off between updates (`unit`, `gate`, `active`).
 
