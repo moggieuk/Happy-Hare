@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+
+reviews:
+  profile: chill
+  poem: false
+  in_progress_fortune: false
+  suggested_labels: false
+  suggested_reviewers: false
+  auto_review:
+    drafts: false
+    # main is the default branch and is always reviewed; PRs normally target development
+    base_branches:
+      - "^development$"
+    # Contributor PRs only. Comment "@coderabbitai review" to review any other PR
+    ignore_usernames:
+      - moggieuk
+      - "happy-hare-branch-sync[bot]"
+      - happy-hare-branch-sync
+  pre_merge_checks:
+    # Titles are enforced by .github/workflows/semantic-prs.yml
+    title:
+      mode: "off"
+    docstrings:
+      mode: "off"
+  path_instructions:
+    - path: "extras/**"
+      instructions: >-
+        This is a Klipper plugin running on users' printers. Flag any change
+        that alters shipped behavior for existing setups: a changed default, a
+        reinterpreted or removed config parameter, or a renamed gcode command
+        or parameter. Prefer an additive option or a validator warning. A bug
+        fix should come with a test under test/ that fails without it.
+    - path: "installer/**"
+      instructions: >-
+        A config option is a Kconfig symbol. When one is added, renamed or
+        removed, check that the templates under config/ and the profiles in
+        test/hh/profiles.py are updated to match, and that an upgrade of an
+        existing install keeps working.
+    - path: "config/**"
+      instructions: >-
+        These are templates rendered by the installer into users' config
+        files. Flag parameters that have no matching Kconfig symbol or that
+        would change the rendered output for an existing install.
+
+knowledge_base:
+  code_guidelines:
+    filePatterns:
+      - "AGENTS.md"
+      - ".github/CONTRIBUTING.md"
+      - ".agents/skills/**/SKILL.md"
+
+issue_enrichment:
+  planning:
+    enabled: false
