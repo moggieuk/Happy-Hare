@@ -93,6 +93,7 @@ class MmuUnitParameters(TunableParametersBase):
             if u.sync_feedback.flowguard_active and u.encoder.active_mmu_unit is u:
                 # If we own the active encoder make sure config change gets to it immediately
                 u.encoder.enable_flowguard(u)
+                u.sync_feedback.telemetry_encoder_changed() # Off stops the recording of it too
 
     def _on_gate_homing_endstop(self, old, new):
         if new != old:

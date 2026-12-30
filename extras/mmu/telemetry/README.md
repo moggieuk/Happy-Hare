@@ -324,7 +324,9 @@ A unit with an encoder and no buffer has no sync controller, and makes these upd
 updated on (`sync_feedback_extrude_threshold`), so no more often than a unit with a buffer and not at all while
 the extruder is still. They are made only while the encoder's detection is armed. Arming it sends a
 `sync_feedback_reset` (`hard` where the gate is another than it last watched, or the print is a new one) and one
-update; disarming it sends a last update, which says so (`enc_active` 0).
+update; disarming it, which turning `flowguard_encoder_mode` off also does, sends a last update, which says so
+(`enc_active` 0). A print arms it before it is printing, and the encoder detects nothing until then, so the reset
+and the first update are sent when the print is printing.
 
 These are not state: none is preceded by a `state_delta`, and a consumer replaying the stream may ignore them. What
 was kept before a baseline is in the baseline itself, as the session record's `sync_feedback_history`: for each

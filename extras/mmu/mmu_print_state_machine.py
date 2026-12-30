@@ -148,6 +148,8 @@ class MmuPrintStateMachine:
         telemetry = self.mmu.movement_telemetry
         if print_state in ('started', 'printing') and not self.print_under_way:
             self.print_under_way = True
+            for unit in self.mmu.mmu_machine.units:
+                unit.sync_feedback.telemetry_print_started()
             telemetry.print_changed('print_start', filename=getattr(self.mmu.print_stats, 'filename', None) or '')
         elif self.print_under_way and print_state not in ('started', 'printing', 'pause_locked', 'paused'):
             self.print_under_way = False

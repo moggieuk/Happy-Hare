@@ -81,6 +81,7 @@ class MmuSyncFeedback:
         self._telemetry_flowguard_active = False
         self._telemetry_encoder_watching = False # Recording the encoder of a unit that has no buffer
         self._telemetry_encoder_gate = None      # The gate it was last recorded for: another begins a run
+        self._telemetry_encoder_waiting = False  # Armed before the print is printing: recorded from when it is
         self.flowguard_trip = None    # What paused the print, {'trigger', 'reason'}, held for status until it resumes
 
         # Coalescing state for deferred gear rd updates: keep only the latest
@@ -129,8 +130,9 @@ class MmuSyncFeedback:
             self.printer.register_event_handler("mmu:synced", self._handle_mmu_synced)
             self.printer.register_event_handler("mmu:unsynced", self._handle_mmu_unsynced)
             self.printer.register_event_handler("mmu:sync_feedback", self._handle_sync_feedback)
-            self.printer.register_event_handler("mmu:printing", self._handle_printing)
             self.printer.register_event_handler("mmu:gate_selected", self._handle_gate_selected)
+        # After the encoder's own handler (registered when it was made), which is what makes it active
+        self.printer.register_event_handler("mmu:printing", self._handle_printing)
 
 
     def handle_mmu_initialized(self):
@@ -155,8 +157,9 @@ class MmuSyncFeedback:
         again, or a new one has begun, so what tripped is no longer reported
         """
         self.flowguard_trip = None
-        self._telemetry_encoder_gate = None # A new print's first arming begins a run
-        if not self.mmu_unit.has_buffer(): return
+        if not self.mmu_unit.has_buffer():
+            self._telemetry_encoder_printing()
+            return
 
         if self.active and self.ctrl is not None:
             self._rd_start = self.mmu_unit.calibrator.get_gear_rd()
@@ -254,14 +257,15 @@ class MmuSyncFeedback:
                     encoder.disable_flowguard()
             if u.encoder.active_mmu_unit is not u:
                 self.flowguard_active = False
-                self._telemetry_encoder_disarmed()
             elif u.encoder.is_flowguard_enabled():
                 if not u.encoder.disable_flowguard():
+                    self._telemetry_encoder_disarmed()
                     self._telemetry_flowguard()
                     return # Must be in off mode
                 self.flowguard_active = False
                 msg = msg or "FlowGuard monitoring with encoder deactivated"
-                self._telemetry_encoder_disarmed()
+            # Whatever disarmed it: a change of flowguard_encoder_mode to off does so with no call here
+            self._telemetry_encoder_disarmed()
 
         if msg:
             self.mmu.log_info(msg)
@@ -885,12 +889,36 @@ class MmuSyncFeedback:
     # clog detection, so it makes updates of its own: on the same extruder movement event the
     # controller is updated on, and so no more often, and only while its detection is armed
 
-    def _telemetry_encoder_armed(self):
-        """The encoder's detection was armed for the selected gate: a reset says what the updates
-        are, `hard` where the gate is another than it last watched, and one update says how it starts."""
+    def telemetry_print_started(self):
+        """A print began: its first arming begins a run, whichever gate the last print ended on."""
+        self._telemetry_encoder_gate = None
+
+
+    def telemetry_encoder_changed(self):
+        """The encoder's detection was armed or disarmed where this unit was not asked to (a change of
+        flowguard_encoder_mode goes to the encoder): the recording follows it."""
         u = self.mmu_unit
         if u.has_buffer() or not u.has_encoder():
             return
+        if u.encoder.active_mmu_unit is u and u.encoder.is_flowguard_enabled():
+            if not (self._telemetry_encoder_watching or self._telemetry_encoder_waiting):
+                self._telemetry_encoder_armed()
+        else:
+            self._telemetry_encoder_disarmed()
+
+
+    def _telemetry_encoder_armed(self):
+        """The encoder's detection was armed for the selected gate: a reset says what the updates
+        are, `hard` where the gate is another than it last watched, and one update says how it starts.
+        A print arms it before it is printing, and the encoder detects nothing until then, so that
+        waits for the print: its first update then says the detection is active, as it is."""
+        u = self.mmu_unit
+        if u.has_buffer() or not u.has_encoder() or self._telemetry_encoder_watching:
+            return
+        if not u.encoder.active:
+            self._telemetry_encoder_waiting = True
+            return
+        self._telemetry_encoder_waiting = False
         gate = self.mmu.gate_selected
         self._telemetry_reset = dict(
             unit=u.name, gate=gate, tool=self.mmu.tool_selected, hard=gate != self._telemetry_encoder_gate,
@@ -908,6 +936,7 @@ class MmuSyncFeedback:
     def _telemetry_encoder_disarmed(self):
         """The encoder's detection was disarmed: no more updates, after one that says so with the
         movement since the last."""
+        self._telemetry_encoder_waiting = False
         if not self._telemetry_encoder_watching:
             return
         self._telemetry_encoder_watching = False
@@ -918,6 +947,16 @@ class MmuSyncFeedback:
             moved = 0.
         monitor.remove_callback(self._handle_encoder_movement)
         self._telemetry_encoder_update(moved)
+
+
+    def _telemetry_encoder_printing(self):
+        """The print is printing: what was armed before it is recorded from now."""
+        u = self.mmu_unit
+        if self._telemetry_encoder_waiting and u.has_encoder():
+            if u.encoder.active_mmu_unit is u and u.encoder.is_flowguard_enabled():
+                self._telemetry_encoder_armed()
+            else:
+                self._telemetry_encoder_waiting = False
 
 
     def _handle_encoder_movement(self, eventtime, move):

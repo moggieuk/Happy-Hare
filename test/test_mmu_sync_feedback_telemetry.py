@@ -513,6 +513,60 @@ class TestEncoderInSyncFeedbackTelemetry(unittest.TestCase):
         self.assertIn('flowguard_encoder_max_motion', record['reason'])
 
 
+class TestEncoderAlonePrints(unittest.TestCase):
+    """A unit with an encoder and no buffer, through prints as the print state machine starts and ends them."""
+
+    def setUp(self):
+        self.hh = session('ercf_mmu_cutter')
+        self.addCleanup(self.hh.close)
+        self.hh.boot(calibrate=True, selected_gate=0)
+        self.mmu = self.hh.mmu
+        self.unit = self.mmu.mmu_unit(0)
+        self.sf = self.unit.sync_feedback
+        self.encoder = self.unit.encoder
+        self.hh.run_gcode('MMU_TEST_CONFIG flowguard_encoder_mode=2')  # The profile has it off
+        from extras.mmu.telemetry.capture import TelemetryCapture
+        from extras.mmu.unit.mmu_sync_feedback import TELEMETRY_ENCODER_COLUMNS
+        self.columns = ['d_mm'] + list(TELEMETRY_ENCODER_COLUMNS)
+        self.capture = TelemetryCapture(self.mmu)
+        self.addCleanup(self.capture.close)
+
+    def flow(self):
+        return [r for r in self.capture.records if r['event'].startswith('sync_feedback')]
+
+    def print_once(self):
+        self.hh.run_gcode('MMU_PRINT_START')
+        self.mmu.set_print_state('printing')
+        self.hh.run_gcode('MMU_PRINT_END')
+
+    def test_each_print_begins_a_run_of_its_own_on_the_same_gate(self):
+        self.print_once()
+        self.print_once()
+        resets = [r for r in self.flow() if r['event'] == 'sync_feedback_reset']
+        self.assertEqual([(r['gate'], r['hard']) for r in resets], [(0, True), (0, True)])
+
+    def test_a_prints_first_update_says_the_detection_is_active(self):
+        self.hh.run_gcode('MMU_PRINT_START')
+        self.mmu.set_print_state('printing')
+        self.assertTrue(self.encoder.active)
+        reset, first = self.flow()[:2]
+        self.assertEqual(reset['event'], 'sync_feedback_reset')
+        self.assertEqual(first['v'][self.columns.index('enc_active')], 1)
+
+    def test_turning_the_detection_off_in_a_print_ends_its_updates(self):
+        self.hh.run_gcode('MMU_PRINT_START')
+        self.mmu.set_print_state('printing')
+        monitor = self.unit.extruder_monitor()
+        self.assertIn(self.sf._handle_encoder_movement, monitor._callbacks)
+        self.hh.run_gcode('MMU_TEST_CONFIG flowguard_encoder_mode=0')
+        self.assertNotIn(self.sf._handle_encoder_movement, monitor._callbacks)
+        self.assertEqual(self.flow()[-1]['v'][self.columns.index('enc_active')], 0)
+        before = len(self.flow())
+        self.sf._handle_encoder_movement(self.mmu.reactor.monotonic(), 5.)
+        self.sf.deactivate_flowguard(self.mmu.reactor.monotonic())
+        self.assertEqual(len(self.flow()), before)
+
+
 class TestEncoderAloneTelemetry(unittest.TestCase):
     """A unit with an encoder and no buffer makes the updates itself, at the rate a sync controller would."""
 
