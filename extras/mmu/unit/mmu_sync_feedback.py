@@ -76,6 +76,7 @@ class MmuSyncFeedback:
         self._telemetry_reset = None
         self._telemetry_reset_pending = False
         self._telemetry_flowguard_active = False
+        self.flowguard_trip = None    # What paused the print, {'trigger', 'reason'}, held for status until it resumes
 
         # Coalescing state for deferred gear rd updates: keep only the latest
         # target with a single in-flight lookahead callback (all on reactor greenlet)
@@ -145,8 +146,10 @@ class MmuSyncFeedback:
         """
         On transition into the printing state: if a gate is already synced/active (so no sync
         transition will reset the controller), rebase the correction on the rd calibrated now
-        (may have been autotune-saved last print)
+        (may have been autotune-saved last print). A print that FlowGuard paused is under way
+        again, or a new one has begun, so what tripped is no longer reported
         """
+        self.flowguard_trip = None
         if not self.mmu_unit.has_buffer(): return
 
         if self.active and self.ctrl is not None:
@@ -420,6 +423,10 @@ class MmuSyncFeedback:
                 'active': self.flowguard_active,
                 'enabled': bool(self.p.flowguard_enabled),
             })
+            # The controller forgets a trip at its next update. A front end goes on showing what
+            # paused the print for as long as it is paused
+            if self.flowguard_trip and not flowguard_status.get('trigger') and self._trip_held():
+                flowguard_status.update(self.flowguard_trip)
             if self.mmu_unit.has_encoder():
                 flowguard_status['encoder_mode'] = self.p.flowguard_encoder_mode
             status.update({
@@ -456,6 +463,12 @@ class MmuSyncFeedback:
     #
     # Internal implementation --------------------------------------------------
     #
+
+    def _trip_held(self):
+        """True from a FlowGuard trip until the print it paused is resumed or over. 'printing' is
+        the moment between the trip and the pause it raises: a resume clears the trip itself."""
+        return self.mmu.psm.print_state in ('printing', 'pause_locked', 'paused')
+
 
     def _invalidate_rd_scheduler(self):
         """
@@ -711,6 +724,7 @@ class MmuSyncFeedback:
 
                 if sensor is not None and sensor.runout_helper.sensor_enabled:
                     self.mmu.flowguard_trip_reason = f_reason
+                    self.flowguard_trip = {'trigger': f_trigger, 'reason': f_reason}
                     sensor.runout_helper.note_clog_tangle(f_trigger)
                 elif sensor is not None:
                     self.mmu.log_debug(

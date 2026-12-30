@@ -5,7 +5,7 @@ import json
 import os
 import math
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from test.hh import session
 
@@ -238,6 +238,45 @@ class TestSyncFeedbackTelemetry(unittest.TestCase):
         kept, = capture.read()['records'][0]['sync_feedback_history']
         self.assertEqual(len(kept['rows']), 2)
         self.assertEqual([(r['row'], r['hard']) for r in kept['resets']], [(0, True), (2, False)])
+
+    def trip(self, trigger='clog'):
+        """A trip that FlowGuard handles: the sensor it is assigned to is told, as when it pauses the print."""
+        self.sf.p.flowguard_enabled = True
+        self.reset()
+        self.sf.activate_flowguard(self.mmu.reactor.monotonic())
+        status = self.sf.ctrl.update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        status['output']['flowguard'].update(trigger=trigger, reason='why', active=True)
+        sensor = MagicMock()
+        sensor.runout_helper.sensor_enabled = True
+        with patch.object(self.mmu.sensor_manager, 'get_sensor_obj', return_value=sensor):
+            self.sf._process_status(self.mmu.reactor.monotonic(), status)
+        sensor.runout_helper.note_clog_tangle.assert_called_once_with(trigger)
+
+    def flowguard(self):
+        return self.mmu.get_status(self.mmu.reactor.monotonic())['flowguard']
+
+    def test_what_tripped_is_reported_while_the_print_is_paused_and_not_once_it_resumes(self):
+        # The controller forgets a trip at its next update, so a dial read Off through the pause
+        self.trip('tangle')
+        self.mmu.psm.print_state = 'pause_locked'
+        self.tick()
+        self.assertFalse(self.sf.flowguard_status.get('trigger'))
+        status = self.flowguard()
+        self.assertEqual((status['trigger'], status['reason'], status['active']), ('tangle', 'why', False))
+        self.mmu.psm.print_state = 'paused'
+        self.assertEqual(self.flowguard()['trigger'], 'tangle')
+        self.mmu.psm.set_print_state('printing', call_macro=False)
+        self.assertFalse(self.flowguard()['trigger'])
+        self.mmu.psm.print_state = 'paused'
+        self.assertFalse(self.flowguard()['trigger'])
+
+    def test_what_tripped_is_not_reported_once_the_print_it_paused_is_over(self):
+        self.trip()
+        self.mmu.psm.print_state = 'pause_locked'
+        self.assertEqual(self.flowguard()['trigger'], 'clog')
+        self.mmu.psm.print_state = 'cancelled'
+        self.tick()
+        self.assertFalse(self.flowguard()['trigger'])
 
     def test_a_trigger_that_flowguard_is_not_handling_is_not_a_trip(self):
         capture = self.capture()
