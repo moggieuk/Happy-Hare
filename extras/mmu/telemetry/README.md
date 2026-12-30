@@ -304,8 +304,9 @@ each is also a record:
 - `sync_feedback_reset`: the controller started again, just before the update that is its first. It is recorded
   only while the gear is synced to the extruder. `hard` is true where it was started afresh (the gear newly synced,
   or `MMU_SYNC_FEEDBACK RESET=1`) and false where it carried on from its autotuned rotation distance (FlowGuard
-  resumed after extrusion). FlowGuard turned on again before any extrusion re-reads the sensor without a record, so
-  what follows belongs to the same run. It names the `columns` of `v`, and says `unit`, `gate`, `tool`, `rd_start`,
+  resumed after extrusion it had watched). FlowGuard turned on with nothing extruded since the last reset, or only
+  what was extruded while it was off (the purge of a load), re-reads the sensor without a record, so what follows
+  belongs to the same run. It names the `columns` of `v`, and says `unit`, `gate`, `tool`, `rd_start`,
   `sensor_type`, `twolevel_active`, `buffer_range_mm`, `buffer_max_range_mm` and `flowguard_max_relief`.
 - `flowguard`: FlowGuard was turned on or off between updates (`unit`, `gate`, `active`).
 

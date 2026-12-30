@@ -202,6 +202,23 @@ class TestSyncFeedbackTelemetry(unittest.TestCase):
         self.assertEqual(len(history['rows']), 2)
         self.assertEqual([(r['row'], r['hard']) for r in history['resets']], [(0, True)])
 
+    def test_extrusion_with_flowguard_off_is_part_of_the_run_it_follows(self):
+        # A load that purges extrudes between the gear syncing and FlowGuard turning on. Nothing
+        # was watching it, so FlowGuard turning on is not a second start
+        capture = self.capture()
+        self.reset()
+        self.tick()
+        self.tick()
+        self.arm()
+        self.assertEqual(len([r for r in capture.records if r['event'] == 'sync_feedback_reset']), 1)
+        self.assertEqual([(r['row'], r['hard']) for r in self.sf.telemetry_history()['resets']], [(0, True)])
+        # What is extruded from here is watched: turned off and on again it is a new run
+        self.tick()
+        self.sf.deactivate_flowguard(self.mmu.reactor.monotonic())
+        self.tick()
+        self.arm()
+        self.assertEqual([r['hard'] for r in capture.records if r['event'] == 'sync_feedback_reset'], [True, False])
+
     def test_flowguard_turned_on_again_after_extrusion_is_a_new_run(self):
         capture = self.capture()
         self.reset()
