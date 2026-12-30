@@ -270,6 +270,26 @@ class TestPrintJob(unittest.TestCase):
         self.assertEqual(hh.mmu.num_toolchanges, 2)         # the initial load, then T1
         self.assertEqual(console.fil.feed, {})
 
+    def test_the_sync_controller_is_reset_once_a_load_and_never_with_nothing_loaded(self):
+        # FlowGuard turning on was a second reset a second after each load's, and one before the
+        # first load and after the last unload, where no gear is synced
+        from extras.mmu.telemetry.capture import TelemetryCapture
+        console = self.console()
+        capture = TelemetryCapture(console.hh.mmu, limit=1000000)
+        self.addCleanup(capture.close)
+        out = self.meta(console, '/print job test TOOLCHANGES=3 LENGTH=50 SEED=3')
+        self.assertIn('Print job test_job.gcode complete', out)
+        self.assertEqual(console.hh.mmu.num_toolchanges, 4)  # the initial load, then three changes
+        marks = [(r['event'], r.get('hard')) for r in capture.records
+                 if r['event'] in ('toolchange', 'sync_feedback_reset')]
+        changes = [i for i, (event, _) in enumerate(marks) if event == 'toolchange']
+        resets = [i for i, (event, _) in enumerate(marks) if event == 'sync_feedback_reset']
+        self.assertEqual(len(changes), 5, marks)             # four loads and the unload that ends the job
+        self.assertEqual([marks[i][1] for i in resets], [True] * 4, marks)
+        self.assertEqual([len([r for r in resets if a < r < b]) for a, b in zip(changes, changes[1:])],
+                         [1, 1, 1, 1], marks)
+        self.assertFalse([r for r in resets if r < changes[0] or r > changes[-1]], marks)
+
     def test_a_stretch_of_printing_is_shown_for_real_time_where_somebody_is_watching(self):
         # A job's printing passed in an instant, so a front end never saw FlowGuard watching
         console = self.console()
