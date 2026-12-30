@@ -326,7 +326,7 @@ class TestEncoderCheck(UnloadTestCase):
 
 
 class TestEncoderCheckNearTheGears(UnloadTestCase):
-    """Unsynced, the safety margin part of the exit move shifts nothing, so it can't make the move worth checking"""
+    """Unsynced, the encoder can only see travel up to the gears"""
     PROFILE = 'ercf_vvd'
     DISABLE_SENSORS = ('extruder', 'toolhead')
 
@@ -339,6 +339,15 @@ class TestEncoderCheckNearTheGears(UnloadTestCase):
         self.unload()
         self.assertEqual(self.hh.errors, [])
         self.assertEqual(self.hh.mmu.filament_pos, FILAMENT_POS_UNLOADED)
+
+    def test_jam_10mm_inside_gears_pauses_before_bowden_unload(self):
+        self.set_level(2)
+        self.hh.printer.lookup_object('gcode_macro _MMU_CUT_TIP_VARS').variables['pushback_length'] = 0
+        self.tip_effect(26.1) # 10mm of grip plus the default 10mm margin exceeds the 15mm step
+        self.fil.jam(0, behind=self.fil._extruder_position(0) + 10.)
+        self.unload()
+        self.assertTrue(any('Encoder not sensing any movement' in e for e in self.hh.errors), self.hh.errors)
+        self.assertNotIn('Unloading bowden tube', self.debug)
 
 
 class TestOvershoot(UnloadTestCase):
