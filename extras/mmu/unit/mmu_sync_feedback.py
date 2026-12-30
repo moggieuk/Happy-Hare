@@ -71,7 +71,7 @@ class MmuSyncFeedback:
         self.flow_rate_calibrated = 100. # Same estimate against the calibrated rd instead of the autotuned one
         self.rd_correction = 0.       # % deviation of tuned rd from the rd the gate started with
         self._rd_start = None         # Calibrated rd the controller was last hard reset with
-        self._moved_since_reset = False # Has the controller seen extruder movement since its last reset?
+        self._moved_since_reset = False # Has FlowGuard watched extruder movement since the controller's last reset?
 
         # Telemetry: the controller's last updates as (time, gate, numbers, marks, reset, first), kept
         # whether or not anything is listening, and the reset the next update is the first after
@@ -216,7 +216,8 @@ class MmuSyncFeedback:
             self.flowguard_active = True
             # This resets controller with last good autotuned RD, resets Flowguard then resumes Autotune.
             # Only while the gear is synced: with nothing loaded there is nothing to start. It is a new
-            # run (and said as a reset) only if the extruder has moved since the last one
+            # run (and said as a reset) only if FlowGuard has watched the extruder move since the last
+            # one: what a load extrudes before FlowGuard is turned on (its purge) is part of that load
             if self.active:
                 self._reset_controller(eventtime, hard_reset=False, announce=self._moved_since_reset)
             self.ctrl.autotune.resume()
@@ -685,7 +686,7 @@ class MmuSyncFeedback:
         Common logic to process the rotation distance recommendations of the sync controller
         """
         output = status['output']
-        if status.get('input', {}).get('d_mm'):
+        if self.flowguard_active and status.get('input', {}).get('d_mm'):
             self._moved_since_reset = True
 
         # Handle estimated sensor position
