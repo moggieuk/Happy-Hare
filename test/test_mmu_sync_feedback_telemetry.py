@@ -278,6 +278,21 @@ class TestSyncFeedbackTelemetry(unittest.TestCase):
         self.tick()
         self.assertFalse(self.flowguard()['trigger'])
 
+    def test_a_later_pause_for_something_else_does_not_report_a_trip_from_a_print_that_is_over(self):
+        # The trip was only hidden when its print ended, so MMU_PAUSE FORCE_IN_PRINT=1 brought it back
+        for ending in ('cancelled', 'complete', 'error'):
+            self.mmu.psm.set_print_state('printing', call_macro=False)
+            self.trip()
+            self.mmu.psm.set_print_state('pause_locked', call_macro=False)
+            self.tick()                 # The controller's own report of the trip goes at its next update
+            self.assertEqual(self.flowguard()['trigger'], 'clog', ending)
+            self.mmu.psm.set_print_state(ending, call_macro=False)
+            self.assertFalse(self.flowguard()['trigger'], ending)
+            self.mmu.psm.set_print_state('pause_locked', call_macro=False)
+            status = self.flowguard()
+            self.assertFalse(status['trigger'] or status['reason'], ending)
+            self.assertIsNone(self.sf.flowguard_trip, ending)
+
     def test_a_trigger_that_flowguard_is_not_handling_is_not_a_trip(self):
         capture = self.capture()
         self.reset()
