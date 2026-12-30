@@ -1,0 +1,254 @@
+# Happy Hare: the sync controller's updates are kept in memory and put in the motion telemetry stream.
+# This file may be distributed under the terms of the GNU GPLv3 license.
+
+import json
+import math
+import unittest
+from unittest.mock import patch
+
+from test.hh import session
+
+
+class TestSyncFeedbackTelemetry(unittest.TestCase):
+    def setUp(self):
+        self.hh = session('emu')
+        self.addCleanup(self.hh.close)
+        self.hh.boot(calibrate=True, selected_gate=0)
+        self.assertEqual(self.hh.errors, [])
+        self.mmu = self.hh.mmu
+        self.sf = self.mmu.mmu_unit(0).sync_feedback
+        self.sf.p.sync_feedback_enabled = True
+        self.sf.active = True
+        self.telemetry = self.mmu.movement_telemetry
+        from extras.mmu.telemetry.capture import TelemetryCapture
+        from extras.mmu.unit.mmu_sync_feedback import TELEMETRY_COLUMNS, TELEMETRY_HISTORY
+        self.Capture, self.columns, self.limit = TelemetryCapture, TELEMETRY_COLUMNS, TELEMETRY_HISTORY
+
+    def capture(self, **kwargs):
+        capture = self.Capture(self.mmu, **kwargs)
+        self.addCleanup(capture.close)
+        return capture
+
+    def reset(self, hard=True):
+        self.sf._reset_controller(self.mmu.reactor.monotonic(), hard_reset=hard)
+
+    def tick(self, move=2.0, state=0.1):
+        self.sf._do_update(self.mmu.reactor.monotonic(), move, state)
+
+    def value(self, numbers, name):
+        return numbers[self.columns.index(name)]
+
+    def test_an_update_with_nothing_listening_is_kept_in_memory_and_reads_no_state(self):
+        self.assertEqual(self.telemetry.listeners, [])
+        with patch.object(self.telemetry, 'sync_feedback') as sent, \
+                patch('extras.mmu.telemetry.capture.ReplayState.__call__', side_effect=AssertionError('state read')):
+            self.reset()
+            self.tick()
+            self.tick()
+        sent.assert_not_called()
+        history = self.sf.telemetry_history()
+        self.assertEqual(len(history['rows']), 3)  # The reset's own update, then two more
+        self.assertEqual(history['columns'], list(self.columns))
+        self.assertEqual(history['unit'], self.mmu.mmu_unit(0).name)
+        self.assertEqual([len(row) for row in history['rows']], [2 + len(self.columns)] * 3)
+        self.assertEqual(history['rows'][1][1], 0)  # The gate
+        self.assertEqual(self.value(history['rows'][1][2:], 'd_mm'), 2.0)
+        self.assertEqual(self.value(history['rows'][1][2:], 'sensor'), 0.1)
+
+    def test_an_update_is_one_record_with_no_state_read_or_delta(self):
+        capture = self.capture()
+        self.reset()
+        before = capture.sequence
+        with patch.object(capture, '_read', side_effect=AssertionError('state read')):
+            self.tick()
+        self.assertEqual(capture.sequence, before + 1)
+        record = capture.records[-1]
+        self.assertEqual(record['event'], 'sync_feedback')
+        self.assertEqual(record['unit'], self.mmu.mmu_unit(0).name)
+        self.assertEqual(record['gate'], 0)
+        self.assertEqual(len(record['v']), len(self.columns))
+        self.assertEqual(self.value(record['v'], 'd_mm'), 2.0)
+        for name in ('rd_current', 'rd_tuned', 'rd_target', 'rd_ref', 'x_est', 'c_est', 'relief_headroom'):
+            self.assertIsNotNone(self.value(record['v'], name), name)
+        self.assertFalse([r for r in capture.records if r['event'] == 'state_delta' and r['sequence'] > before])
+
+    def test_a_reset_is_recorded_before_its_update_and_says_what_the_run_started_with(self):
+        capture = self.capture()
+        self.reset()
+        kinds = [record['event'] for record in capture.records]
+        self.assertEqual(kinds[-2:], ['sync_feedback_reset', 'sync_feedback'])
+        said = capture.records[-2]
+        self.assertTrue(said['hard'])
+        self.assertEqual(said['gate'], 0)
+        self.assertEqual(said['tool'], self.mmu.tool_selected)
+        self.assertEqual(said['columns'], list(self.columns))
+        self.assertEqual(said['rd_start'], round(self.mmu.mmu_unit(0).calibrator.get_gear_rd(), 4))
+        self.assertEqual(said['flowguard_max_relief'], self.sf.p.flowguard_max_relief)
+        for name in ('sensor_type', 'twolevel_active', 'buffer_range_mm', 'buffer_max_range_mm'):
+            self.assertIn(name, said)
+        self.reset(hard=False)
+        self.assertFalse(capture.records[-2]['hard'])
+
+    def test_a_trip_an_autotune_and_a_note_are_carried_only_by_the_update_that_has_them(self):
+        capture = self.capture()
+        self.reset()
+        self.tick()
+        self.assertFalse({'trigger', 'reason', 'autotune', 'rd_note'} & set(capture.records[-1]))
+        status = self.sf.ctrl.update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        status['output']['flowguard'].update(trigger='clog', reason='why')
+        status['output']['autotune'] = dict(rd=20.1234567, note='tuned', save=True)
+        status['output']['rd_note'] = 'snapped'
+        self.sf._telemetry_update(status, True, tripped=True)
+        record = capture.records[-1]
+        self.assertEqual((record['trigger'], record['reason'], record['rd_note']), ('clog', 'why', 'snapped'))
+        self.assertEqual(record['autotune'], dict(rd=20.1235, note='tuned', save=True))
+        marks = self.sf.telemetry_history()['marks']
+        self.assertEqual(marks, [dict(autotune=record['autotune'], rd_note='snapped', trigger='clog', reason='why',
+                                      row=2)])
+
+    def test_a_number_that_is_not_finite_is_sent_as_null(self):
+        capture = self.capture()
+        self.reset()
+        status = self.sf.ctrl.update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        status['output'].update(rd_target=math.nan, x_est=math.inf)
+        self.sf._telemetry_update(status, False)
+        record = capture.records[-1]
+        self.assertIsNone(self.value(record['v'], 'rd_target'))
+        self.assertIsNone(self.value(record['v'], 'x_est'))
+        json.dumps(capture.read()['records'], allow_nan=False)  # As Moonraker's recorder writes them
+
+    def test_a_new_consumer_is_given_what_was_kept_in_its_baseline(self):
+        self.reset()
+        self.tick()
+        self.tick()
+        capture = self.capture()
+        header = capture.read()['records'][0]
+        self.assertEqual(header['event'], 'session')
+        kept, = header['sync_feedback_history']
+        self.assertEqual(len(kept['rows']), 3)
+        self.assertEqual(kept['resets'][0]['row'], 0)
+        self.assertTrue(kept['resets'][0]['hard'])
+        json.dumps(header, allow_nan=False)
+
+    def test_the_baseline_holds_what_came_before_it_and_the_records_what_came_after(self):
+        self.reset()
+        capture = self.capture()
+        self.tick()
+        self.tick()
+        batch = capture.read()['records']
+        self.assertEqual(len(batch[0]['sync_feedback_history'][0]['rows']), 1)
+        self.assertEqual([r['event'] for r in batch[1:]], ['sync_feedback', 'sync_feedback'])
+        # Acknowledged records fold into the baseline: a consumer that starts again is not told them twice
+        capture.fold_through(batch[1]['sequence'])
+        again = capture.read()['records']
+        self.assertEqual(len(again[0]['sync_feedback_history'][0]['rows']), 2)
+        self.assertEqual([r['event'] for r in again[1:]], ['sync_feedback'])
+        # And one that asks only for where things are now is told it all in the baseline
+        current = capture.read(history='current')['records']
+        self.assertEqual(len(current), 1)
+        self.assertEqual(len(current[0]['sync_feedback_history'][0]['rows']), 3)
+
+    def test_the_history_is_bounded_and_keeps_the_reset_of_the_run_it_begins_in(self):
+        self.reset()
+        status = self.sf.ctrl.update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        for _ in range(self.limit + 10):
+            self.sf._telemetry_update(status, False)
+        kept = self.sf.telemetry_history()
+        self.assertEqual(len(kept['rows']), self.limit)
+        self.assertEqual([reset['row'] for reset in kept['resets']], [0])
+
+    def test_flowguard_turned_off_between_updates_is_recorded(self):
+        capture = self.capture()
+        self.sf.p.flowguard_enabled = True
+        self.sf.activate_flowguard(self.mmu.reactor.monotonic())
+        self.assertTrue(self.sf.flowguard_active)
+        self.sf.deactivate_flowguard(self.mmu.reactor.monotonic())
+        record = capture.records[-1]
+        self.assertEqual((record['event'], record['active'], record['gate']), ('flowguard', False, 0))
+
+    def test_the_update_that_trips_is_recorded_before_the_pause_it_causes(self):
+        # Handling a trip pauses the print, which may not return until it is resumed (the
+        # simulator showed the tripping update missing from the stream)
+        capture = self.capture()
+        self.sf.p.flowguard_enabled = True
+        self.reset()
+        self.sf.activate_flowguard(self.mmu.reactor.monotonic())
+        status = self.sf.ctrl.update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        status['output']['flowguard'].update(trigger='clog', reason='why', active=True)
+        seen = []
+        with patch.object(self.sf, 'get_active_sensors', side_effect=lambda: seen.append(dict(capture.records[-1]))
+                          or (False, False, False)), \
+                patch.object(self.mmu.sensor_manager, 'get_sensor_obj', return_value=None):
+            self.sf._process_status(self.mmu.reactor.monotonic(), status)
+        self.assertEqual((seen[0]['event'], seen[0].get('trigger')), ('sync_feedback', 'clog'))
+        self.assertTrue(self.value(seen[0]['v'], 'active'))
+        self.assertEqual(len([r for r in capture.records if r.get('trigger')]), 1)
+
+    def test_the_update_that_trips_carries_the_flow_rate_of_its_own_rotation_distances(self):
+        # It is recorded ahead of the pause, which used to be ahead of where these are worked out
+        capture = self.capture()
+        self.sf.p.flowguard_enabled = True
+        self.reset()
+        self.sf.activate_flowguard(self.mmu.reactor.monotonic())
+        self.sf.flow_rate, self.sf.rd_correction, self.sf._rd_start = 100., 0., 4.
+        status = self.sf.ctrl.update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        status['output'].update(rd_current=6., rd_tuned=5.)
+        status['output']['flowguard'].update(trigger='clog', reason='why', active=True)
+        with patch.object(self.sf, 'get_active_sensors', return_value=(False, False, False)), \
+                patch.object(self.mmu.sensor_manager, 'get_sensor_obj', return_value=None), \
+                patch.object(self.mmu.sensor_manager, 'has_sensor', return_value=True):
+            self.sf._process_status(self.mmu.reactor.monotonic(), status)
+        tripped, = [r for r in capture.records if r.get('trigger')]
+        self.assertEqual(self.value(tripped['v'], 'flow_rate'), 83.33)
+        self.assertEqual(self.value(tripped['v'], 'rd_correction'), 25.)
+
+    def test_updates_whose_reset_record_has_expired_are_still_described_to_a_new_consumer(self):
+        # A consumer that stops acknowledging: the reset goes, and every update after it is still to be sent
+        capture = self.capture(limit=8)
+        self.reset()                    # The reset record and its own update
+        for _ in range(7):
+            self.tick()
+        self.assertEqual([r['event'] for r in capture.records], ['sync_feedback'] * 8)
+        batch = capture.read()['records']
+        kept, = batch[0]['sync_feedback_history']
+        self.assertEqual(kept['rows'], [])
+        self.assertEqual(kept['columns'], list(self.columns))
+        reset, = kept['resets']
+        self.assertEqual((reset['row'], reset['hard'], reset['columns']), (0, True, list(self.columns)))
+        self.assertEqual(len(batch), 9)
+        json.dumps(batch[0], allow_nan=False)
+        # Once its first update has gone into the history too, that says it, and only once
+        self.tick()
+        kept, = capture.read()['records'][0]['sync_feedback_history']
+        self.assertEqual((len(kept['rows']), [r['row'] for r in kept['resets']]), (1, [0]))
+
+    def test_a_later_run_whose_reset_record_has_expired_is_described_after_the_rows_before_it(self):
+        self.reset()
+        self.tick()
+        capture = self.capture(limit=4)
+        self.reset(hard=False)          # A second run: its reset record, then its own update
+        self.tick()
+        self.tick()
+        # The reset is still among the records: they describe the run, and the history does not
+        kept, = capture.read()['records'][0]['sync_feedback_history']
+        self.assertEqual((len(kept['rows']), [r['row'] for r in kept['resets']]), (2, [0]))
+        self.tick()
+        self.assertEqual([r['event'] for r in capture.records], ['sync_feedback'] * 4)
+        kept, = capture.read()['records'][0]['sync_feedback_history']
+        self.assertEqual(len(kept['rows']), 2)
+        self.assertEqual([(r['row'], r['hard']) for r in kept['resets']], [(0, True), (2, False)])
+
+    def test_a_trigger_that_flowguard_is_not_handling_is_not_a_trip(self):
+        capture = self.capture()
+        self.reset()
+        status = self.sf.ctrl.update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        status['output']['flowguard'].update(trigger='clog', reason='why')
+        self.sf._process_status(self.mmu.reactor.monotonic(), status)
+        self.assertNotIn('trigger', capture.records[-1])
+
+    def test_a_unit_that_has_done_nothing_adds_nothing_to_a_baseline(self):
+        self.assertNotIn('sync_feedback_history', self.capture().read()['records'][0])
+
+
+if __name__ == '__main__':
+    unittest.main()
