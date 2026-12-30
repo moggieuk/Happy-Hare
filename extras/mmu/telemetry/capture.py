@@ -18,6 +18,7 @@ import collections
 import copy
 import logging
 import math
+import time
 
 from ..mmu_constants import FILAMENT_POS_UNLOADED
 
@@ -249,6 +250,9 @@ class ReplayState:
                                 homed_axes=travel['homed_axes'])),
             mmu=dict(unit=mmu.mmu_unit().name, tool=mmu.tool_selected, gate=mmu.gate_selected,
                      filament_pos=mmu.filament_pos, filament_direction=mmu.filament_direction,
+                     # The print under way, for a recording that begins part-way through one
+                     print_state=mmu.psm.print_state,
+                     print_file=getattr(mmu.print_stats, 'filename', None) or '',
                      filament_position=plain(round(drive.get_filament_position(), 2)),
                      selector=plain(mmu.selector().get_status(now)),
                      pending_spool_id=mmu.pending_spool_id, pending_spool_id_timeout=mmu.pending_spool_id_timeout,
@@ -296,6 +300,9 @@ kept; the limit only bounds a consumer that stops acknowledging.
         self.sequence = 0
         self.failed = False  # Set when the source detaches this capture after an error; the stream then replaces it
         self.on_recording_end = None
+        # When the clock the records are stamped with read zero, as Unix time: a record's date and time
+        # is this plus its timestamp. Worked out once, so that every baseline of the session says the same
+        self.clock_epoch = round(time.time() - mmu.reactor.monotonic(), 3)
         # MODE=toolchange records one tool's load, print and unload (see README.md)
         self.command = None  # (toolchange_id, whether it loads) of the command begun while that mode was set
         self.recording = None  # Once begun: whether the command that began it has ended, and whether a print is on
@@ -487,6 +494,7 @@ kept; the limit only bounds a consumer that stops acknowledging.
             header = dict(schema='happy_hare.motion', version=1, event='session',
                           session_id=self.telemetry.session_id,
                           sequence=self.baseline_sequence, timestamp=self.baseline_time,
+                          clock_epoch=self.clock_epoch,
                           checkpoint=self.baseline_sequence > 0, state=copy.deepcopy(self.baseline))
             records.append(header)
             if history == 'current':

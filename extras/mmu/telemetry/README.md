@@ -269,6 +269,24 @@ The bypass is gate and tool `-2`; its loads and unloads are extruder-only moves 
   `color`, `td`, `spool_id`, `temperature`), empty when nothing is. Setting or clearing it is recorded as a
   `state_delta` where it happens.
 
+### When it was recorded, and of which print
+
+Records are stamped with the host's monotonic clock, which says how far apart they are and not when they were. The
+session record therefore carries `clock_epoch`: the Unix time at which that clock read zero. A record's date and time
+is `clock_epoch` plus its `timestamp`. It is in every session record, so a checkpoint, and each rotated file that
+begins with one, says when it was made.
+
+A print is marked where it begins and ends:
+
+- `print_start`: the print state machine has gone to `started` or `printing` with no print under way. `filename` is
+  the file Klipper's `print_stats` names, and empty where none is (a print streamed by a host has no file).
+- `print_end`: that print is over. `print_state` is what it went to: `complete`, `cancelled`, `error`, or the state
+  that otherwise followed.
+
+A pause is part of the print it paused, and a pause outside a print begins and ends nothing. The replay state also
+holds `printer.mmu.print_state` and `printer.mmu.print_file`, so a recording that begins part-way through a print
+says which one.
+
 ### Sync feedback and FlowGuard
 
 A unit with a sync-feedback buffer runs a controller that trims the gear's rotation distance and watches for a clog

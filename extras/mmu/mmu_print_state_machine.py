@@ -34,6 +34,7 @@ class MmuPrintStateMachine:
 
     def reinit(self):
         self.last_print_stats = None
+        self.print_under_way = False # A print has started and not ended: what the telemetry is told of
         self.paused_extruder_temp = None
         self.paused_extruder = None
         self.reason_for_pause = None
@@ -138,7 +139,17 @@ class MmuPrintStateMachine:
             )
 
         self.print_state = print_state
-        self.mmu.movement_telemetry.state_changed() # A recording of one toolchange ends with the print
+        # A recording of one toolchange ends with the print, and a print's start and end are said in the telemetry
+        # A pause is part of the print it paused, and one outside a print begins nothing
+        telemetry = self.mmu.movement_telemetry
+        if print_state in ('started', 'printing') and not self.print_under_way:
+            self.print_under_way = True
+            telemetry.print_changed('print_start', filename=getattr(self.mmu.print_stats, 'filename', None) or '')
+        elif self.print_under_way and print_state not in ('started', 'printing', 'pause_locked', 'paused'):
+            self.print_under_way = False
+            telemetry.print_changed('print_end', print_state=print_state)
+        else:
+            telemetry.state_changed()
 
         # What FlowGuard tripped on is reported for as long as the print it paused is paused. Once
         # that print is over it is forgotten, or a later pause for something else would report it
