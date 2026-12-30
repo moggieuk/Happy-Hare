@@ -33,6 +33,7 @@ class MmuDryRotateCommand(BaseCommand):
     HELP_PARAMS = (
         f"{CMD}: {HELP_BRIEF}\n"
         + "UNIT   = #(int)|_name_\n"
+        + "CYCLE  = #(int) Drying cycle that queued this command\n"
         + "FINISH = [0|1] Unload the gate being rotated and restore the gate selection\n"
     )
     HELP_SUPPLEMENT = ""  # Internal callback command
@@ -53,6 +54,9 @@ class MmuDryRotateCommand(BaseCommand):
         # BaseCommand wrapper already logs commandline + handles HELP=1.
         mmu = self.mmu
         em = mmu_unit.environment_manager
+        # Check after taking the G-code mutex, before touching the new cycle's queue or gear.
+        if gcmd.get_int('CYCLE') != em.rotation_cycle:
+            return
         finish = bool(gcmd.get_int('FINISH', 0, minval=0, maxval=1))
         action = em.finish_loaded_rotation if finish else em.run_loaded_rotation
 

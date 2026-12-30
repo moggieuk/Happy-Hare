@@ -164,7 +164,7 @@ class MmuEnvironmentManager:
         self._walk_restore = None       # (tool, gate) selected before the first gate was fed
         self._walk_step_queued = False  # A rotation step is waiting to run
         self._walk_stopped = None       # Why rotation of loaded gates stopped early, None if it didn't
-        self._walk_empty_gates = []     # Empty gates whose gear turns the spool, rotated by the next step
+        self.rotation_cycle = 0         # Reject commands still waiting on the previous cycle
         self._walk_idle_noted = False   # Said this cycle that no loaded gate can be rotated
 
 
@@ -274,6 +274,8 @@ class MmuEnvironmentManager:
 
         self.spools_to_rotate = []
         self._rotate_enabled = bool(rotate)
+        self.rotation_cycle += 1
+        self._walk_step_queued = False
         self._rotate_loaded = rotate == ROTATE_LOADED
         self._walk_last_gate = None
         self._walk_stopped = None
@@ -311,6 +313,8 @@ class MmuEnvironmentManager:
                         "Drying cycle stopped (all selected gates cancelled)",
                         reset_state=True,
                     )
+                elif self._walk_gate_finished():
+                    self._queue_loaded_rotation()
 
                 if cancelled:
                     return "Cancelled drying for gates: %s" % ",".join(map(str, gates))
@@ -709,33 +713,20 @@ class MmuEnvironmentManager:
             self._rotate_timer -= ENV_CHECK_INTERVAL
 
             if self._rotate_timer < 0:
-                # Re-check EMPTY status at time of rotation (supports dynamic state changes)
-                if self.has_per_gate_heaters():
-                    candidates = list(self._get_active_gates())
-                else:
-                    candidates = self.mmu_unit.gate_range()
-
-                gates_to_rotate = []
-                for gate in candidates:
-                    try:
-                        if self.mmu.gate_status[gate] == GATE_EMPTY:
-                            gates_to_rotate.append(gate)
-                    except Exception:
-                        pass
-
-                if gates_to_rotate and self.can_rotate_empty_spools():
-                    if self._rotate_loaded and self.mmu_unit.gear_rotates_spool:
-                        # Turning an empty spool with its gear selects that gate, so it waits for the
-                        # queued command below, where it can't clash with a loaded gate in the bowden
-                        self._walk_empty_gates = gates_to_rotate
-                    else:
-                        self._rotate_spools_in_gates(gates_to_rotate)
+                # Gear-driven empty spools share the selector with loaded gates. Decide which
+                # are empty inside the queued command, after any pending preload has finished.
+                if self.can_rotate_empty_spools() and not (self._rotate_loaded and self.mmu_unit.gear_rotates_spool):
+                    self._rotate_empty_spools()
 
                 # Loaded gates are moved by a queued command so the move never cuts into another
                 if self._rotate_loaded:
                     self._queue_loaded_rotation()
 
                 self._rotate_timer = self._drying_rotate_interval * 60.0 # To seconds
+
+        # Park a finished gate promptly even if the next rotation is minutes away.
+        if self._walk_gate_finished():
+            self._queue_loaded_rotation()
 
         # Reschedule
         return eventtime + ENV_CHECK_INTERVAL
@@ -1358,6 +1349,11 @@ class MmuEnvironmentManager:
         return None
 
 
+    def _walk_gate_finished(self):
+        return (self._rotate_loaded and self._walk_gate is not None
+                and self.has_per_gate_heaters() and self._state_get(self._walk_gate) != DRYING_STATE_ACTIVE)
+
+
     def _next_walk_gate(self):
         """
         The loaded gate to feed next: the first after the last one fed, looping round. A gate of
@@ -1387,7 +1383,8 @@ class MmuEnvironmentManager:
             if self._walk_step_queued:
                 return
             self._walk_step_queued = True
-        cmd = "%s UNIT=%s%s" % (DRY_ROTATE_GCODE, self.mmu_unit.name, " FINISH=1" if finish else "")
+        cmd = "%s UNIT=%s CYCLE=%d%s" % (
+            DRY_ROTATE_GCODE, self.mmu_unit.name, self.rotation_cycle, " FINISH=1" if finish else "")
 
         def run(eventtime):
             try:
@@ -1404,7 +1401,6 @@ class MmuEnvironmentManager:
         length is unloaded again so the next loaded gate can start
         """
         self._walk_step_queued = False
-        empty_gates, self._walk_empty_gates = self._walk_empty_gates, []
         if not (self.is_drying() and self._rotate_loaded):
             return
 
@@ -1414,8 +1410,8 @@ class MmuEnvironmentManager:
                 self._walk_last_gate, self._walk_gate, self._walk_fed = self._walk_gate, None, 0.
 
             # Empty gates turned by their gear (selecting each), only while no loaded gate is in the bowden
-            if empty_gates and self._walk_gate is None:
-                self._rotate_spools_in_gates(empty_gates)
+            if self.mmu_unit.gear_rotates_spool and self._walk_gate is None:
+                self._rotate_empty_spools()
 
             reason = self._walk_blocked(starting=self._walk_gate is None)
             if reason:
@@ -1430,6 +1426,8 @@ class MmuEnvironmentManager:
                         self.mmu.log_info("No loaded gate to rotate among the gates being dried on %s" % self.mmu_unit.name)
                     return
                 self._walk_start(gate)
+            elif self._walk_gate_finished():
+                self._walk_unload()
             else:
                 self._walk_feed()
 
@@ -1606,6 +1604,13 @@ class MmuEnvironmentManager:
             self._queue_loaded_rotation(finish=True)
 
 
+    def _rotate_empty_spools(self):
+        candidates = self._get_active_gates() if self.has_per_gate_heaters() else self.mmu_unit.gate_range()
+        gates = [g for g in candidates if self.mmu.gate_status[g] == GATE_EMPTY]
+        if gates:
+            self._rotate_spools_in_gates(gates)
+
+
     def _rotate_spools_in_gates(self, gates):
         """
         Rotation of empty spools, by eSpooler or by a gear that turns the spool.
@@ -1628,6 +1633,11 @@ class MmuEnvironmentManager:
         if not self.mmu.is_in_print():
             prev_gate_selected = self.mmu.gate_selected
             for gate in gates:
+                # A previous gear move can yield to the reactor.
+                if self.mmu.gate_status[gate] != GATE_EMPTY:
+                    continue
+                if self.has_per_gate_heaters() and self._state_get(gate) != DRYING_STATE_ACTIVE:
+                    continue
                 self.mmu.select_gate(gate)
                 # heater_rotate_speed 0 = the default gear speed
                 _,_,_,_ = self.mmu.move_filament("Rotating spool for drying", -self.mmu_unit.p.heater_rotate_distance,

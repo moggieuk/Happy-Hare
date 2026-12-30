@@ -1064,7 +1064,7 @@ class TestDryingRotationOfLoadedGates(unittest.TestCase):
         self.assertTrue(self.manager.is_drying())
         self.assertFalse(self.manager.get_drying_snapshot()['rotate_loaded'])
 
-    def test_a_step_waits_for_the_command_running_now(self):
+    def _hold_command_during_rotation(self, command=None):
         # A command paused part way through a move holds the G-code mutex, and the step must wait
         # for it. Klipper's run_script() takes the mutex; the harness's doesn't, so this one does
         gcode = self.hh.gcode
@@ -1080,9 +1080,26 @@ class TestDryingRotationOfLoadedGates(unittest.TestCase):
             try:
                 self._rotate()
                 self.assertEqual(self.events, [], 'moved filament while another command held the mutex')
+                if command is not None:
+                    command()
             finally:
                 mutex.unlock()
             self.hh.settle()
+
+    def test_queued_step_does_not_run_in_a_new_cycle(self):
+        def restart():
+            self.hh.gcode.run_script_from_command('MMU_HEATER STOP=1')
+            self.hh.gcode.run_script_from_command(
+                'MMU_HEATER DRY=1 TEMP=45 TIMER=600 ROTATE=2 ROTATE_INTERVAL=1 GATES=1')
+        self._hold_command_during_rotation(restart)
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.retracts, [])
+        self._rotate()
+        self.assertEqual(self.events, [('load', 1, self.step)])
+        self.assertEqual(self.hh.errors, [])
+
+    def test_a_step_waits_for_the_command_running_now(self):
+        self._hold_command_during_rotation()
         self.assertEqual(self.events, [('load', 0, self.step)])
         self.assertEqual(self.hh.errors, [])
 
@@ -1206,6 +1223,16 @@ class TestDryingRotationOfLoadedGatesOnAGearTurnedUnit(TestDryingRotationOfLoade
 
     PROFILE = 'qidi'
 
+    def test_queued_step_does_not_retract_a_newly_preloaded_gate(self):
+        def preload():
+            self.hh.place_filament(3, position=TIP_AT_GATE)
+            self.hh.gcode.run_script_from_command('MMU_PRELOAD GATE=3')
+            self.assertGreater(self.mmu.gate_status[3], GATE_EMPTY)
+        self._hold_command_during_rotation(preload)
+        self.assertEqual(self.retracts, [])
+        self.assertEqual(self.events, [('load', 0, self.step)])
+        self.assertEqual(self.hh.errors, [])
+
     def test_empty_spools_turn_only_while_no_loaded_gate_is_out(self):
         self._dry()
         self._rotate(len(self._gate_walk(0)) + 1) # A whole walk of gate 0 and the start of gate 1
@@ -1275,6 +1302,35 @@ class TestDryingRotationOfLoadedGatesPerGate(unittest.TestCase):
             self.hh.place_filament(gate, position=TIP_AT_GATE)
             self.hh.run_gcode('MMU_PRELOAD GATE=%d' % gate)
         self.assertEqual(self.hh.errors, [])
+
+    def _start_gate_zero(self):
+        self.hh.run_gcode('MMU_HEATER DRY=1 TEMP=45 TIMER=600 ROTATE=2 ROTATE_INTERVAL=1')
+        self.hh.settle()
+        self.hh.reactor.advance(90)
+        self.hh.settle()
+        self.assertEqual(self.manager.get_drying_snapshot()['rotate_gate'], 0)
+
+    def _check_parked_then_next_gate(self):
+        self.assertEqual(self.manager._get_active_gates(), [1])
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.assertIsNone(self.manager.get_drying_snapshot()['rotate_gate'])
+        self.hh.reactor.advance(90)
+        self.hh.settle()
+        self.assertEqual(self.manager.get_drying_snapshot()['rotate_gate'], 1)
+        self.assertEqual(self.hh.errors, [])
+
+    def test_completed_gate_is_parked_before_next_feed(self):
+        self._start_gate_zero()
+        self.manager._gate_drying[0]['end_time'] = self.hh.reactor.monotonic() + 1
+        self.hh.reactor.advance(30)
+        self.hh.settle()
+        self._check_parked_then_next_gate()
+
+    def test_cancelled_gate_is_parked_while_other_gates_keep_drying(self):
+        self._start_gate_zero()
+        self.hh.run_gcode('MMU_HEATER STOP=1 GATES=0')
+        self.hh.settle()
+        self._check_parked_then_next_gate()
 
     def test_loaded_gates_rotate_without_gates(self):
         self.assertTrue(self.manager.has_per_gate_heaters())
