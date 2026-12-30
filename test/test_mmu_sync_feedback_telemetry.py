@@ -2,6 +2,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
 import json
+import os
 import math
 import unittest
 from unittest.mock import patch
@@ -248,6 +249,44 @@ class TestSyncFeedbackTelemetry(unittest.TestCase):
 
     def test_a_unit_that_has_done_nothing_adds_nothing_to_a_baseline(self):
         self.assertNotIn('sync_feedback_history', self.capture().read()['records'][0])
+
+
+
+class TestDebugLogDeprecated(unittest.TestCase):
+    """sync_feedback_debug_log wrote a file from the printer on every update. It is still read, so that a cfg
+    from before it went loads, and does nothing."""
+    def boot(self, edit=None):
+        hh = session('boxturtle', config_edit=edit)
+        hh.build()
+        self.addCleanup(hh.close)
+        with patch.object(hh.mmu, 'log_warning') as warned:
+            hh.boot(calibrate=True)
+        return hh, [call.args[0] for call in warned.call_args_list if 'sync_feedback_debug_log' in call.args[0]]
+
+    def test_a_cfg_that_still_sets_it_loads_with_one_warning_and_writes_no_file(self):
+        def edit(config):
+            sections = [name for name in config.sections() if name.startswith('mmu_unit_parameters')]
+            self.assertTrue(sections)
+            for name in sections:
+                config.set(name, 'sync_feedback_debug_log', '1')
+        hh, warnings = self.boot(edit)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('deprecated', warnings[0])
+        feedback = hh.mmu.mmu_unit(0).sync_feedback
+        self.assertFalse(feedback.ctrl.cfg.log_sync)
+        feedback._reset_controller(hh.mmu.reactor.monotonic())
+        feedback._do_update(hh.mmu.reactor.monotonic(), 2.0, 0.1)
+        logs = os.path.dirname(hh.printer.start_args['log_file'])
+        self.assertEqual([name for name in os.listdir(logs) if name.startswith('sync_')], [])
+
+    def test_a_cfg_without_it_is_not_warned(self):
+        self.assertEqual(self.boot()[1], [])
+
+    def test_it_is_not_offered_as_a_runtime_parameter(self):
+        hh, _ = self.boot()
+        params = hh.mmu.mmu_unit(0).p
+        self.assertNotIn('sync_feedback_debug_log', str(params.format_params(include_not_in_configfile=True)))
+        self.assertIn('sync_feedback_extrude_threshold', str(params.format_params(include_not_in_configfile=True)))
 
 
 if __name__ == '__main__':

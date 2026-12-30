@@ -274,9 +274,8 @@ class Session:
         self.reactor = reactor_mod.VirtualReactor(start_time=1000.)
         # start_args['log_file'] MUST point into the session temp dir: MmuLogger opens
         # dirname(log_file)/mmu.log with a TimedRotatingFileHandler
-        # (extras/mmu/mmu_logger.py:39-53) and MmuSyncFeedback writes
-        # sync_<gate>.jsonl beside it (mmu_sync_feedback.py:366). Left empty, both
-        # fall back to /tmp and collide across parallel runs.
+        # (extras/mmu/mmu_logger.py:39-53). Left empty, it falls back to /tmp and
+        # collides across parallel runs.
         log_root = self.log_dir or self.tmpdir
         if self.log_dir:
             os.makedirs(self.log_dir, exist_ok=True)

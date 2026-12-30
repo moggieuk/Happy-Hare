@@ -1,6 +1,5 @@
-# FlowGuard telemetry plotting dependencies. Deliberately separate from the
-# production installer and test harness: `make plot_sync` creates ./venv and
-# installs or refreshes these automatically via Makefile's generic stamp rule.
+# What utils/sync_feedback_sim.py needs to plot. Deliberately separate from the
+# production installer and test harness: pip install -r utils/requirements.txt
 
 matplotlib
 numpy
