@@ -972,8 +972,8 @@ class MmuSyncFeedback:
             self._telemetry_encoder_update(move)
 
 
-    def _telemetry_encoder_update(self, move, marks=None):
-        numbers = [_number(move)] + self._telemetry_encoder()
+    def _telemetry_encoder_update(self, move, marks=None, encoder=None):
+        numbers = [_number(move)] + (self._telemetry_encoder() if encoder is None else encoder)
         now = self.mmu.reactor.monotonic()
         gate = self.mmu.gate_selected
         self._telemetry_history.append((now, gate, numbers, marks, self._telemetry_reset, self._telemetry_reset_pending))
@@ -999,15 +999,20 @@ class MmuSyncFeedback:
     def telemetry_encoder_trip(self, trigger, reason):
         """The encoder's clog detection fired, and what it was judged to be: marked on an update of its
         own, since the controller makes none for it. The controller's numbers are those of its last
-        update, with no movement."""
+        update, with no movement. Each detector is said as it was when the encoder tripped, as on an
+        update the controller trips on: the handler that calls this has turned FlowGuard off by then,
+        and the encoder, which was watching or it could not have fired, would say that it is not."""
         if not self.mmu_unit.has_encoder() or not self._telemetry_history:
             return
         marks = dict(trigger=str(trigger), reason=str(reason), source='encoder')
+        encoder = self._telemetry_encoder()
+        if encoder[0] is not None:
+            encoder[-1] = 1
         if not self.mmu_unit.has_buffer():
-            return self._telemetry_encoder_update(0., marks)
+            return self._telemetry_encoder_update(0., marks, encoder)
         numbers = list(self._telemetry_history[-1][2])
         numbers[TELEMETRY_COLUMNS.index('d_mm')] = 0.
-        numbers[len(TELEMETRY_COLUMNS):] = self._telemetry_encoder()
+        numbers[len(TELEMETRY_COLUMNS):] = encoder
         now = self.mmu.reactor.monotonic()
         gate = self.mmu.gate_selected
         self._telemetry_history.append((now, gate, numbers, marks, self._telemetry_reset, self._telemetry_reset_pending))

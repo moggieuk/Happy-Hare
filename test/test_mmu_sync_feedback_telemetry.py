@@ -517,6 +517,19 @@ class TestEncoderInSyncFeedbackTelemetry(unittest.TestCase):
         self.assertEqual(len(history['rows']), rows + 1)
         self.assertEqual(history['marks'][-1], dict(trigger='clog', reason='why', source='encoder', row=rows))
 
+    def test_the_encoders_trip_says_what_was_watching_when_it_tripped(self):
+        # The runout handler turns FlowGuard off before it marks the trip: the trip's own update still says
+        # each detector as it was, as an update the controller trips on does
+        self.sf._do_update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        before = self.capture.records[-1]['v']
+        self.assertEqual(self.value(before, 'enc_active'), 1)
+        self.sf.deactivate_flowguard(self.mmu.reactor.monotonic())
+        self.sf.telemetry_encoder_trip('clog', 'why')
+        numbers = self.capture.records[-1]['v']
+        self.assertEqual(self.capture.records[-1]['trigger'], 'clog')
+        self.assertEqual(self.value(numbers, 'enc_active'), 1)
+        self.assertEqual(self.value(numbers, 'active'), self.value(before, 'active'))
+
     def test_a_runout_the_encoder_raised_that_is_a_clog_is_marked_as_the_encoders(self):
         from extras.mmu.mmu_utils import MmuError
         self.sf._do_update(self.mmu.reactor.monotonic(), 2.0, 0.1)
@@ -695,6 +708,14 @@ class TestEncoderAloneTelemetry(unittest.TestCase):
         record = self.capture.records[-1]
         self.assertEqual((record['trigger'], record['source']), ('clog', 'encoder'))
         self.assertEqual(len(record['v']), len(self.columns))
+
+    def test_its_trip_says_the_encoder_was_watching_though_it_has_been_turned_off(self):
+        self.sf.activate_flowguard(self.now())
+        self.sf.deactivate_flowguard(self.now())
+        self.sf.telemetry_encoder_trip('clog', 'why')
+        record = self.capture.records[-1]
+        self.assertEqual(record['trigger'], 'clog')
+        self.assertEqual(record['v'][self.columns.index('enc_active')], 1)
 
     def test_nothing_is_recorded_with_the_encoders_detection_off(self):
         self.sf.p.flowguard_encoder_mode = 0
