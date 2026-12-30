@@ -2502,6 +2502,14 @@ class Console:
     JOB_MOTION = re.compile(r'^(G0|G1|G2|G3|G4|G90|G91|G92|M82|M83)$')
     # Virtual time owed by moves is paid in slices this long, so timers fire across a print
     JOB_TICK = 0.5
+    # A job's printing costs virtual time only, so a stretch of it was over in an instant and a
+    # front end never saw what holds only while printing (FlowGuard watching, a flow rate). Where
+    # somebody is watching, each stretch of printing is shown for this long in real time...
+    JOB_PRINT_WALL = 4.
+    # ...a stretch being at least this many moves on end, so that a retract or a travel is not one
+    JOB_PRINT_MOVES = 20
+    # Real time is waited for in pieces no shorter than this
+    JOB_WAIT_TICK = 0.05
 
     def _job_start(self, path, options=None):
         if self.job is not None:
@@ -2534,6 +2542,7 @@ class Console:
                     raise ValueError('line %d: %s' % (number, exc))
         name = os.path.basename(path)
         self.job = _Job(name=name, lines=lines)
+        self.job.wall = self._job_print_wall(lines)
         if options is not None and options['end'] != 'ok':
             self.job.fault = options['end']
         self.info('Print job %s: %d lines, %s' % (name, len(lines), note))
@@ -2626,7 +2635,7 @@ class Console:
         saved = {n: effects.get(n) for n in names}
         for n in names:
             effects[n] = self._run_macro_body
-        owed = 0.
+        owed = wall = 0.
         outcome = 'complete'
         try:
             while job.next < len(job.lines):
@@ -2668,6 +2677,7 @@ class Console:
                     xyz = sum((a - b) ** 2 for a, b in zip(after[:3], before[:3])) ** .5
                     if gcode_move.speed > 0:
                         owed += max(xyz, abs(de)) / gcode_move.speed
+                    wall += job.wall.get(job.next - 1, 0.)
                     owed += sum(toolhead.dwells[dwells:])
                 else:
                     owed = self._job_pay(owed, 0.)
@@ -2685,6 +2695,7 @@ class Console:
                         else:
                             job.ignored[word] += 1
                 owed = self._job_pay(owed, self.JOB_TICK)
+                wall = self._job_wait(wall)
                 stats.total_duration = stats.print_duration = (
                     self.hh.reactor.monotonic() - job.started)
                 if self.failures > failures:
@@ -2724,6 +2735,44 @@ class Console:
             summary += '\nIgnored (not simulated): %s' % ', '.join(
                 '%s x%d' % (w, n) for w, n in sorted(job.ignored.items()))
         self.info(summary)
+
+    def _job_print_wall(self, lines):
+        """
+        The real time to spend on each of a job's lines, by index: JOB_PRINT_WALL shared among the
+        moves of each stretch of printing. A stretch is moves on end, which comments and /feed
+        steps do not break and any other command does.
+        """
+        wall, stretch = {}, []
+
+        def close():
+            if len(stretch) >= self.JOB_PRINT_MOVES:
+                for index in stretch:
+                    wall[index] = self.JOB_PRINT_WALL / len(stretch)
+            del stretch[:]
+
+        for index, line in enumerate(lines):
+            word = line.split(None, 1)[0].upper() if line.strip() else ''
+            if not word or word.startswith(';') or word == '/FEED':
+                continue
+            if self.JOB_MOTION.match(word):
+                stretch.append(index)
+            else:
+                close()
+        close()
+        return wall
+
+    def _job_wait(self, wall):
+        """Wait out the real time the moves played so far are to be shown for, once it adds up,
+        and let a front end have its status. Nothing is waited for where nobody is watching."""
+        if not self.hh.pacing_wall:
+            return 0.
+        if wall < self.JOB_WAIT_TICK:
+            return wall
+        time.sleep(wall)
+        observer = getattr(self.hh.printer, 'harness_pace_observer', None)
+        if observer is not None:
+            observer()
+        return 0.
 
     def _job_pay(self, owed, threshold):
         """Spend the virtual time the moves played so far would have taken, once it adds up."""
@@ -3441,6 +3490,7 @@ class _Job:
         self.fed = False                            # whether a /feed step has run
         self.fault = None                           # the fault a test job ends in, if any
         self.holds = 0                              # times a pause (or Ctrl-C) has held it
+        self.wall = {}                              # real seconds to show a line for, by its index
 
 
 def _duration(seconds):
