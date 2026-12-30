@@ -434,27 +434,46 @@ class TestOneToolchangeWithRealCommands(unittest.TestCase):
         self.assertEqual([r['reason'] for r in records if r['event'] == 'recording_end'], ['error'])
         self.assertEqual(self.stream.record_mode, 'off')
 
-    def test_a_recording_under_way_goes_on_in_the_capture_that_replaces_a_failed_one(self):
-        # The replacement took the mode and not the recording: the unload did not end it, and the next
-        # load began a second one
-        self.stream.set_record_mode('toolchange')
-        self.stream.subscribe('console', lambda batch: None, lambda: False)
+    def fail_capture(self):
         from unittest import mock
-        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
         failed = self.stream.capture
         with mock.patch.object(failed, 'state_provider', side_effect=RuntimeError('boom')):
             self.hh.mmu.movement_telemetry.state_changed()
         self.assertTrue(failed.failed)
         self.stream.pump()
         self.assertIsNot(self.stream.capture, failed)
-        self.hh.run_gcode('MMU_UNLOAD')
-        marks = [(r['event'], r.get('reason')) for r in self.stream.capture.read()['records']
-                 if r['event'] in ('recording_start', 'recording_end')]
-        self.assertEqual(marks, [('recording_end', 'unloaded')])
+
+    def recording_marks(self):
+        return [(r['event'], r.get('reason')) for r in self.stream.capture.read()['records']
+                if r['event'] in ('recording_start', 'recording_end')]
+
+    def test_a_capture_that_fails_ends_the_recording_under_way_as_an_error(self):
+        # The replacement took the mode and not the recording: the unload did not end it, and the next
+        # load began a second one. What the failed capture knew of it may be stale, so it is ended there
+        self.stream.set_record_mode('toolchange')
+        self.stream.subscribe('console', lambda batch: None, lambda: False)
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
+        self.fail_capture()
+        records = self.stream.capture.read()['records']
+        tail = [(r['event'], r.get('reason') or r.get('mode')) for r in records
+                if r['event'] in ('recording_end', 'record_mode')][-2:]
+        self.assertEqual(tail, [('recording_end', 'error'), ('record_mode', 'off')])
         self.assertEqual(self.stream.record_mode, 'off')
+        self.assertIsNone(self.stream.capture.recording)
+        self.hh.run_gcode('MMU_UNLOAD')
         self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1')
-        self.assertEqual([r['event'] for r in self.stream.capture.read()['records']
-                          if r['event'] == 'recording_start'], [])
+        self.assertEqual(self.recording_marks(), [('recording_end', 'error')])
+
+    def test_a_capture_that_fails_before_a_recording_begins_leaves_it_armed(self):
+        self.stream.set_record_mode('toolchange')
+        self.stream.subscribe('console', lambda batch: None, lambda: False)
+        self.fail_capture()
+        self.assertEqual(self.stream.record_mode, 'toolchange')
+        self.assertEqual(self.recording_marks(), [])
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.recording_marks(), [('recording_start', None), ('recording_end', 'unloaded')])
+        self.assertEqual(self.stream.record_mode, 'off')
 
     def test_an_unload_alone_leaves_it_armed(self):
         self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')

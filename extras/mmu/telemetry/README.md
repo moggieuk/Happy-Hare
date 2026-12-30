@@ -174,6 +174,9 @@ and clients only read them.
 - It **ends when that filament is unloaded**, whichever command does it: at the end of a later `MMU_UNLOAD`;
   in a later `MMU_CHANGE_TOOL` where its unload is done, before it loads the next tool; when the print ends
   (complete, cancelled or error) with the filament still loaded; and at the end of a command that fails.
+- It also **ends, as an error, if the capture fails** and is replaced while it is under way: what the failed
+  capture knew of the recording cannot be relied on, so the recording stops there rather than going on
+  incomplete. A mode that was armed with no recording begun stays armed.
 - Klipper marks the two ends with `recording_start` and `recording_end` records (the `tool` and `gate` selected
   at that moment, which at the start are not yet those being loaded; the end's `reason` is `unloaded`,
   `print_end` or `error`), and follows the end with `record_mode` `off`. The mode is
@@ -467,8 +470,8 @@ State records share the same versioned stream and sequence numbers:
 `toolchange` marks the start of `MMU_CHANGE_TOOL`, `MMU_LOAD`, and
 `MMU_UNLOAD`, including the initiating command line and current tool/gate. `toolchange_end`
 marks its end on every exit path, with the resulting tool, gate, `filament_pos` and a status of
-`completed` or `error` (a raised error; errors the command handles itself still end as
-`completed`). Both are emitted by the command registration (`toolchange=True`), only for the
+`completed` or `error` (a raised error, or one the command handled itself and passed to
+`handle_mmu_error()`). Both are emitted by the command registration (`toolchange=True`), only for the
 outermost command, and nothing is emitted for `HELP=1`. The capture commits the settled state
 just before `toolchange_end`, so the segment between the two replays from a known start to the
 final state. Both records carry the same `toolchange_id`. Because the pair brackets the whole command,

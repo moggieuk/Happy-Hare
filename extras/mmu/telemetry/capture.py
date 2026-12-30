@@ -420,6 +420,10 @@ kept; the limit only bounds a consumer that stops acknowledging.
         if self.on_recording_end:
             self.on_recording_end()  # The mode goes off, and the stream says so next
 
+    def end_recording(self, reason):
+        """End, from outside, a recording that this capture did not see begin."""
+        self._end_recording(reason, self.reactor.monotonic())
+
     def mark_record_mode(self, mode):
         """Commit the settled state, then tell the consumers, in order, that recording changed mode."""
         if mode != 'toolchange':

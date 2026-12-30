@@ -115,13 +115,14 @@ class TelemetryStream:
         logging.error('MMU telemetry capture failed; restarting it')
         failed = self.capture
         failed.close()
+        was_off = self.record_mode == 'off'
         self._new_capture()
-        if self.record_mode == 'toolchange':
-            # A recording of one tool that was under way goes on: the mode alone would leave its unload
-            # unmarked, and the next load would begin another
-            self.capture.command, self.capture.recording = failed.command, failed.recording
-        if self.record_mode == 'off':
+        if was_off:
             self.capture.mark_record_mode('off')  # The failed capture may have lost the record that said so
+        elif self.record_mode == 'toolchange' and failed.recording is not None:
+            # A recording of one tool was under way, and what the failed capture knew of it cannot be relied on:
+            # it ends here, as an error, and the mode goes off. One that had not begun stays armed
+            self.capture.end_recording('error')
         self.stream_id = uuid.uuid4().hex
         for client in self.clients.values():
             client.update(after=None, inflight=None)
