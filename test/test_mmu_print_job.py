@@ -369,19 +369,46 @@ class TestPrintJob(unittest.TestCase):
              'MMU_START_LOAD_INITIAL_TOOL\nM83\n')
 
     def buffer_travel(self, step):
+        """How far the buffer is after 20mm printed, and how much the stepped gear over-feeds."""
         console = self.console()
         geometry = next(iter(console.fil.buffers.values()))
+        over, set_feed = [], console.fil.set_feed
+
+        def noted(gate, *args, **kwargs):
+            calibrated, in_force = console.fil._gear_rd(gate)
+            over.append(calibrated / in_force)
+            return set_feed(gate, *args, **kwargs)
+        console.fil.set_feed = noted
         out = self.meta(console, '/print job %s' % self.job_file(
             self.START + step + 'G1 E20 F300\n'))
         self.assertIn('complete', out[-3000:])
         self.assertEqual(console.fil.feed, {})
-        return geometry['travel'][0]
+        return geometry['travel'][0], (over or [1.])[0]
 
     def test_a_feed_step_puts_the_difference_into_the_buffer(self):
-        even = self.buffer_travel('')
-        self.assertAlmostEqual(self.buffer_travel('/feed GEAR=1.1\n') - even, 2., places=3)
-        self.assertAlmostEqual(self.buffer_travel('/feed GEAR=0.9\n') - even, -2., places=3)
-        self.assertAlmostEqual(self.buffer_travel('/feed EXTRUDER=0.9\n') - even, 2., places=3)
+        # The difference is of what the gear really feeds: its share of the move, at the rotation
+        # distance sync feedback has stepped it to, against the calibrated one
+        even, _ = self.buffer_travel('')
+        for step, gear, extruder in (('/feed GEAR=1\n', 1., 1.), ('/feed GEAR=0.9\n', 0.9, 1.),
+                                     ('/feed EXTRUDER=1.05\n', 1., 1.05)):
+            travel, over = self.buffer_travel(step)
+            self.assertNotAlmostEqual(over, 1., places=2) # the two-level buffer has stepped it
+            self.assertAlmostEqual(travel - even, 20. * (gear * over - extruder), places=3, msg=step)
+
+    def test_a_feed_is_true_at_the_calibrated_rotation_distance_not_the_one_in_force(self):
+        # Sync feedback has usually stepped the rotation distance away from the calibrated one
+        # by the time a job sets a feed (a two-level buffer always has): taking that as true
+        # left a buffer in tension for good, and FlowGuard tripped on a healthy print
+        console = self.console()
+        gate = console.hh.mmu.gate_selected
+        calibrated, _ = console.fil._gear_rd(gate)
+        stepper = console.hh.mmu.mmu_unit(gate).drive_obj(gate).mmu_gear_stepper.stepper
+        stepper.set_rotation_distance(calibrated * 0.92)
+        feed = console.fil.set_feed(gate, gear=1.)
+        self.assertAlmostEqual(feed.true_rd, calibrated)
+        # So the gear, stepped to feed 8% more, does: the share left in the buffer is not zero
+        self.assertAlmostEqual(console.fil._feed_error(gate)[0], 1. / 0.92 - 1., places=4)
+        console.fil.clear_feed()
 
     def test_a_sensor_step_in_a_job_is_let_go_when_the_job_ends(self):
         console = self.console()
