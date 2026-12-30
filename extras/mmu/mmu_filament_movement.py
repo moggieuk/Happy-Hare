@@ -2408,10 +2408,8 @@ class MmuFilamentMovement:
                 # If synced this may move toolhead_unload_safety_margin into the bowden
                 # If unsynced filament should be exactly at extruder gear (reference point)
                 # -------------------------------------------------------------------------------
-                length = (
-                    max(0, u.toolhead_wrapper.p.toolhead_extruder_to_nozzle + self.drive().get_filament_position())
-                    + u.p.toolhead_unload_safety_margin
-                )
+                gripped_distance = max(0., u.toolhead_wrapper.p.toolhead_extruder_to_nozzle + self.drive().get_filament_position())
+                length = gripped_distance + u.p.toolhead_unload_safety_margin
                 self.log_debug(
                     f"Unloading last {length:.1f}mm to exit the extruder"
                     f"{' (synced)' if synced else ''}"
@@ -2452,10 +2450,11 @@ class MmuFilamentMovement:
                                 warned=True
                             )
 
-                    elif self.can_use_encoder() and length > u.p.encoder_move_step_size:
-                        # Encoder based validation test if it has high chance of being useful
-                        # NOTE: This check which used to raise MmuError() but is tripping many folks up because they have poor tip forming
-                        #       logic so just issue warning and continue. This disguises the root cause problem but will make folks happier
+                    elif (
+                        self.can_use_encoder() and length > u.p.encoder_move_step_size
+                        # Unsynced, the margin moves no filament. A covered sensor already accounts for grip above.
+                        and (synced or covered or gripped_distance > self.encoder().movement_min())
+                    ):
                         self.log_debug("Total measured movement: %.1fmm, total delta: %.1fmm" % (measured, delta))
                         msg = None
                         if measured < self.encoder().movement_min():
