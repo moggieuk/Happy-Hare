@@ -27,7 +27,7 @@ class TelemetryStream:
         self.stream_id = uuid.uuid4().hex
         self.clients = {}
         self.delivery = 0
-        self.record_mode = 'off'  # off, on or toolchange (one command, then off); Moonraker persists
+        self.record_mode = 'off'  # off, on or toolchange (one tool's load, print and unload, then off); Moonraker persists
 
     def subscribe(self, key, send, closed, history="start"):
         if key not in self.clients and len(self.clients) >= MAX_SUBSCRIBERS:
@@ -82,7 +82,7 @@ class TelemetryStream:
 
     def _attach(self, capture):
         capture.record_mode = self._mode
-        capture.on_toolchange_end = self._toolchange_ended
+        capture.on_recording_end = self._recording_ended
 
     def _new_capture(self):
         capture = TelemetryCapture(self.mmu, limit=256)
@@ -95,7 +95,7 @@ class TelemetryStream:
                 raise
         self.capture = capture
 
-    def _toolchange_ended(self):
+    def _recording_ended(self):
         if self.record_mode == 'toolchange':
             self.record_mode = 'off'
             self.capture.mark_record_mode('off')  # In the stream, so no consumer works out the end for itself
@@ -113,10 +113,16 @@ class TelemetryStream:
     def _renew_capture(self):
         """The source detached a capture that failed: start a new one and send every consumer a fresh baseline."""
         logging.error('MMU telemetry capture failed; restarting it')
-        self.capture.close()
+        failed = self.capture
+        failed.close()
+        was_off = self.record_mode == 'off'
         self._new_capture()
-        if self.record_mode == 'off':
+        if was_off:
             self.capture.mark_record_mode('off')  # The failed capture may have lost the record that said so
+        elif self.record_mode == 'toolchange' and failed.recording is not None:
+            # A recording of one tool was under way, and what the failed capture knew of it cannot be relied on:
+            # it ends here, as an error, and the mode goes off. One that had not begun stays armed
+            self.capture.end_recording('error')
         self.stream_id = uuid.uuid4().hex
         for client in self.clients.values():
             client.update(after=None, inflight=None)

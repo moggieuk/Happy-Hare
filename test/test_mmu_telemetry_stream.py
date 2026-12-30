@@ -187,15 +187,89 @@ class TestTelemetryStream(unittest.TestCase):
         self.assertEqual([r['event'] for r in batch['records']], ['session', 'record_mode'])
         self.assertEqual(batch['records'][1]['mode'], 'toolchange')
 
-    def test_one_toolchange_mode_ends_with_its_own_command_only(self):
-        self.stream.set_record_mode('toolchange'); self.subscribe()
+    # MODE=toolchange: one tool's load, print and unload
+
+    def filament(self, loaded):
+        from extras.mmu.mmu_constants import FILAMENT_POS_LOADED, FILAMENT_POS_UNLOADED
+        self.hh.mmu.filament_pos = FILAMENT_POS_LOADED if loaded else FILAMENT_POS_UNLOADED
+
+    def command(self, name, *steps, status='completed'):
+        """A load, unload or toolchange command: each step is recorded, a bool first sets what is loaded."""
         telemetry = self.hh.mmu.movement_telemetry
-        telemetry.toolchange_end(command='earlier')            # Armed while that command was running
+        telemetry.toolchange_start(command=name)
+        for step in steps:
+            if isinstance(step, bool):
+                self.filament(step)
+            telemetry.state('cut')
+        telemetry.toolchange_end(command=name, status=status)
+
+    def marks(self):
+        kinds = ('toolchange', 'toolchange_end', 'recording_start', 'recording_end', 'record_mode')
+        return [r['event'] if r['event'] != 'recording_end' else 'recording_end:' + r['reason']
+                for r in self.stream.capture.read()['records'] if r['event'] in kinds]
+
+    def test_one_toolchange_is_a_load_the_print_and_the_unload(self):
+        self.filament(False)
+        self.stream.set_record_mode('toolchange'); self.subscribe()
+        self.hh.mmu.movement_telemetry.toolchange_end(command='earlier')   # Armed while that command was running
+        self.command('MMU_LOAD')                                            # Refused: nothing happened
         self.assertEqual(self.stream.record_mode, 'toolchange')
-        telemetry.toolchange_start(command='MMU_LOAD'); telemetry.toolchange_end(command='MMU_LOAD')
-        self.assertEqual(self.stream.record_mode, 'toolchange')   # Nothing happened (a refused command): still armed
-        telemetry.toolchange_start(command='MMU_LOAD'); telemetry.state('cut'); telemetry.toolchange_end(command='MMU_LOAD')
+        self.assertNotIn('recording_start', self.marks())
+        self.command('MMU_LOAD', None, True)
+        self.assertEqual(self.stream.record_mode, 'toolchange')             # Loaded: the print is part of it
+        self.emit(3)
+        self.command('MMU_UNLOAD', None, False)
         self.assertEqual(self.stream.record_mode, 'off')
+        self.assertEqual(self.marks()[-7:], ['toolchange', 'recording_start', 'toolchange_end', 'toolchange',
+                                             'toolchange_end', 'recording_end:unloaded', 'record_mode'])
+        # It begins before the first thing the load does
+        events = [r['event'] for r in self.stream.capture.read()['records']]
+        self.assertEqual(events[events.index('recording_start') + 1], 'cut')
+
+    def test_a_toolchange_with_a_tool_loaded_begins_where_its_unload_is_done(self):
+        self.filament(True)
+        self.stream.set_record_mode('toolchange'); self.subscribe()
+        self.command('MMU_CHANGE_TOOL', None, False, None, True)
+        events = [r['event'] for r in self.stream.capture.read()['records']]
+        start = events.index('recording_start')
+        # The old tool's unload, and the state that says it is unloaded, come before the recording
+        self.assertEqual(events[start - 3:start + 2], ['cut', 'state_delta', 'cut', 'recording_start', 'cut'])
+        self.assertEqual(self.stream.record_mode, 'toolchange')
+        # It ends where the next toolchange has unloaded it, before that loads another
+        self.command('MMU_CHANGE_TOOL', None, False, None, True)
+        self.assertEqual(self.stream.record_mode, 'off')
+        events = [r['event'] for r in self.stream.capture.read()['records']]
+        end = events.index('recording_end')
+        self.assertEqual(events[end - 3:end], ['cut', 'state_delta', 'cut'])
+        self.assertEqual(events[end + 1:], ['record_mode', 'cut', 'state_delta', 'cut', 'toolchange_end'])
+        self.assertEqual(len([e for e in events if e == 'state_delta']), 4)  # No change is recorded twice
+
+    def test_an_unload_on_its_own_never_begins_one(self):
+        self.filament(True)
+        self.stream.set_record_mode('toolchange'); self.subscribe()
+        self.command('MMU_UNLOAD', None, False, None)
+        self.assertEqual(self.stream.record_mode, 'toolchange')
+        self.assertNotIn('recording_start', self.marks())
+
+    def test_one_toolchange_ends_with_the_print_if_the_filament_stays_loaded(self):
+        from unittest import mock
+        self.filament(False)
+        self.stream.set_record_mode('toolchange'); self.subscribe()
+        with mock.patch.object(self.hh.mmu, 'is_in_print', return_value=True):
+            self.command('MMU_CHANGE_TOOL', None, True)
+            self.emit(2)
+            self.assertEqual(self.stream.record_mode, 'toolchange')
+        self.hh.mmu.movement_telemetry.state_changed()                      # The print state machine says so
+        self.assertEqual(self.stream.record_mode, 'off')
+        self.assertEqual(self.marks()[-2:], ['recording_end:print_end', 'record_mode'])
+
+    def test_one_toolchange_ends_with_a_command_that_fails(self):
+        self.filament(False)
+        self.stream.set_record_mode('toolchange'); self.subscribe()
+        self.command('MMU_LOAD', None, True)
+        self.command('MMU_UNLOAD', None, status='error')
+        self.assertEqual(self.stream.record_mode, 'off')
+        self.assertEqual(self.marks()[-2:], ['recording_end:error', 'record_mode'])
 
     def test_saying_the_same_mode_again_does_not_announce_it_again(self):
         self.subscribe()
@@ -208,17 +282,20 @@ class TestTelemetryStream(unittest.TestCase):
         self.assertTrue(self.stream.set_record_mode('on'))
 
     def test_arming_one_toolchange_ignores_the_command_already_running(self):
+        self.filament(False)
         self.stream.set_record_mode('on'); self.subscribe()
         telemetry = self.hh.mmu.movement_telemetry
         telemetry.toolchange_start(command='MMU_LOAD')          # Started while recording was on
         self.stream.set_record_mode('toolchange')
+        telemetry.state('cut')
         telemetry.toolchange_end(command='MMU_LOAD')
-        self.assertEqual(self.stream.record_mode, 'toolchange')
-        telemetry.toolchange_start(command='MMU_UNLOAD'); telemetry.state('cut'); telemetry.toolchange_end(command='MMU_UNLOAD')
+        self.assertNotIn('recording_start', self.marks())
+        self.command('MMU_LOAD', None, True)
+        self.command('MMU_UNLOAD', None, False)
         self.assertEqual(self.stream.record_mode, 'off')
-        # Consumers are told in the stream, straight after the end record, so none works it out for itself
-        tail = [(r['event'], r.get('mode')) for r in self.stream.capture.read()['records'][-2:]]
-        self.assertEqual(tail, [('toolchange_end', None), ('record_mode', 'off')])
+        # Consumers are told in the stream, straight after the end, so none works it out for itself
+        tail = [(r['event'], r.get('mode')) for r in self.stream.capture.read()['records'][-3:]]
+        self.assertEqual(tail, [('toolchange_end', None), ('recording_end', None), ('record_mode', 'off')])
 
     def test_a_capture_that_cannot_announce_the_mode_is_not_left_attached(self):
         from unittest import mock
@@ -289,3 +366,117 @@ class TestTelemetryStream(unittest.TestCase):
         current = history.read(history='current')
         self.assertEqual(len(current['records']), 1)
         self.assertEqual(current['records'][0]['state']['printer']['mmu']['gate'], 1)
+
+
+class TestOneToolchangeWithRealCommands(unittest.TestCase):
+    """MODE=toolchange against the commands themselves: where a load begins and an unload is done is read
+    from what they really record."""
+    def setUp(self):
+        self.hh = session('boxturtle')
+        self.hh.boot(calibrate=True, selected_gate=0)
+        for gate in range(3):
+            self.hh.place_filament(gate, position=-40.)
+            self.hh.run_gcode('MMU_PRELOAD GATE=%d' % gate)
+        self.hh.heat_extruder(220)
+        self.hh.run_gcode('MMU_TEST_CONFIG purge_macro=""')
+        from extras.mmu.telemetry.stream import TelemetryStream
+        self.stream = TelemetryStream(self.hh.mmu)
+
+    def tearDown(self):
+        self.stream.close()
+        self.hh.close()
+
+    def record(self, *commands):
+        """Arm, run the commands, and return the marks, each with the event after it, and the mode left."""
+        self.stream.set_record_mode('toolchange')
+        self.stream.subscribe('console', lambda batch: None, lambda: False)
+        for command in commands:
+            self.hh.run_gcode(command)
+        records = self.stream.capture.read()['records']
+        kinds = ('toolchange', 'toolchange_end', 'recording_start', 'recording_end')
+        detail = [(r['event'], r.get('command') or r.get('reason') or '',
+                   records[i + 1]['event'] if i + 1 < len(records) else None)
+                  for i, r in enumerate(records) if r['event'] in kinds]
+        mode = self.stream.record_mode
+        self.stream.set_record_mode('off')
+        self.stream.unsubscribe('console')
+        return [mark[:2] for mark in detail], detail, mode
+
+    def test_a_load_with_nothing_loaded_begins_it_and_the_next_toolchange_ends_it_at_its_unload(self):
+        marks, detail, mode = self.record('MMU_CHANGE_TOOL TOOL=0', 'MMU_CHANGE_TOOL TOOL=0', 'MMU_CHANGE_TOOL TOOL=1')
+        self.assertEqual(marks, [
+            ('toolchange', 'MMU_CHANGE_TOOL'), ('recording_start', ''), ('toolchange_end', 'MMU_CHANGE_TOOL'),
+            ('toolchange', 'MMU_CHANGE_TOOL'), ('toolchange_end', 'MMU_CHANGE_TOOL'),  # Already loaded: nothing done
+            ('toolchange', 'MMU_CHANGE_TOOL'), ('recording_end', 'unloaded'), ('toolchange_end', 'MMU_CHANGE_TOOL')])
+        self.assertEqual(detail[0][2], 'recording_start')        # Straight after the command's own start
+        self.assertEqual(mode, 'off')
+
+    def test_armed_with_a_tool_loaded_it_begins_inside_the_toolchange_and_ends_with_the_unload(self):
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
+        marks, detail, mode = self.record('MMU_CHANGE_TOOL TOOL=1', 'MMU_UNLOAD')
+        self.assertEqual(marks, [
+            ('toolchange', 'MMU_CHANGE_TOOL'), ('recording_start', ''), ('toolchange_end', 'MMU_CHANGE_TOOL'),
+            ('toolchange', 'MMU_UNLOAD'), ('toolchange_end', 'MMU_UNLOAD'), ('recording_end', 'unloaded')])
+        self.assertNotEqual(detail[0][2], 'recording_start')     # The old tool is unloaded first
+        self.assertEqual(mode, 'off')
+
+    def test_an_unload_that_fails_ends_it_and_says_so(self):
+        # The command catches its own error and hands it to handle_mmu_error(), so nothing is raised
+        # through the scope that marks the command's end: the recording was left open, and the mode armed
+        self.stream.set_record_mode('toolchange')
+        self.stream.subscribe('console', lambda batch: None, lambda: False)
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
+        self.hh.filament().jam(0, behind=300.)
+        self.hh.run_gcode('MMU_UNLOAD')
+        records = self.stream.capture.read()['records']
+        ends = [r for r in records if r['event'] == 'toolchange_end']
+        self.assertEqual([r['status'] for r in ends], ['completed', 'error'])
+        self.assertEqual([r['reason'] for r in records if r['event'] == 'recording_end'], ['error'])
+        self.assertEqual(self.stream.record_mode, 'off')
+
+    def fail_capture(self):
+        from unittest import mock
+        failed = self.stream.capture
+        with mock.patch.object(failed, 'state_provider', side_effect=RuntimeError('boom')):
+            self.hh.mmu.movement_telemetry.state_changed()
+        self.assertTrue(failed.failed)
+        self.stream.pump()
+        self.assertIsNot(self.stream.capture, failed)
+
+    def recording_marks(self):
+        return [(r['event'], r.get('reason')) for r in self.stream.capture.read()['records']
+                if r['event'] in ('recording_start', 'recording_end')]
+
+    def test_a_capture_that_fails_ends_the_recording_under_way_as_an_error(self):
+        # The replacement took the mode and not the recording: the unload did not end it, and the next
+        # load began a second one. What the failed capture knew of it may be stale, so it is ended there
+        self.stream.set_record_mode('toolchange')
+        self.stream.subscribe('console', lambda batch: None, lambda: False)
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
+        self.fail_capture()
+        records = self.stream.capture.read()['records']
+        tail = [(r['event'], r.get('reason') or r.get('mode')) for r in records
+                if r['event'] in ('recording_end', 'record_mode')][-2:]
+        self.assertEqual(tail, [('recording_end', 'error'), ('record_mode', 'off')])
+        self.assertEqual(self.stream.record_mode, 'off')
+        self.assertIsNone(self.stream.capture.recording)
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1')
+        self.assertEqual(self.recording_marks(), [('recording_end', 'error')])
+
+    def test_a_capture_that_fails_before_a_recording_begins_leaves_it_armed(self):
+        self.stream.set_record_mode('toolchange')
+        self.stream.subscribe('console', lambda batch: None, lambda: False)
+        self.fail_capture()
+        self.assertEqual(self.stream.record_mode, 'toolchange')
+        self.assertEqual(self.recording_marks(), [])
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.recording_marks(), [('recording_start', None), ('recording_end', 'unloaded')])
+        self.assertEqual(self.stream.record_mode, 'off')
+
+    def test_an_unload_alone_leaves_it_armed(self):
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
+        marks, detail, mode = self.record('MMU_UNLOAD')
+        self.assertEqual(marks, [('toolchange', 'MMU_UNLOAD'), ('toolchange_end', 'MMU_UNLOAD')])
+        self.assertEqual(mode, 'toolchange')

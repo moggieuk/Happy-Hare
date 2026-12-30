@@ -199,50 +199,73 @@ class TestTelemetryAdapters(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(self.api.stream.capture)              # Nothing needs the Klipper subscription now
             await self.component.close()
 
-    async def test_one_toolchange_is_recorded_between_its_markers_then_recording_stops(self):
+    def filament(self, loaded):
+        from extras.mmu.mmu_constants import FILAMENT_POS_LOADED, FILAMENT_POS_UNLOADED
+        self.hh.mmu.filament_pos = FILAMENT_POS_LOADED if loaded else FILAMENT_POS_UNLOADED
+
+    async def test_one_toolchange_is_recorded_from_its_load_to_its_unload_then_recording_stops(self):
         from components.mmu_telemetry_store import TelemetryRecorder
         telemetry = self.hh.mmu.movement_telemetry
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'motion.jsonl'
             self.component.recorder = TelemetryRecorder(path, 1000000, 2)
+            self.filament(False)
             self.api.set_record_mode('toolchange')
             await self.remote['mmu_telemetry_wake']()
             telemetry.state('cut')                                  # Before the command: not recorded
-            telemetry.toolchange_start(command='MMU_LOAD')
+            telemetry.toolchange_start(command='MMU_LOAD', label='MMU_LOAD GATE=1')
             telemetry.state('cut', cutter='toolhead')
             self.hh.mmu.gate_selected = 1
+            self.filament(True)
             telemetry.toolchange_end(command='MMU_LOAD', status='completed')
+            await self.settle()
+            self.assertEqual(self.api.stream.record_mode, 'toolchange')   # The printing with it is part of it
+            telemetry.state('cut')
+            telemetry.toolchange_start(command='MMU_UNLOAD')
+            self.filament(False)
+            telemetry.state('cut')
+            telemetry.toolchange_end(command='MMU_UNLOAD', status='completed')
             await self.settle()
             records = self.logged(path)
             self.assertEqual([r['event'] for r in records],
-                             ['session', 'toolchange', 'cut', 'state_delta', 'toolchange_end'])
+                             ['session', 'toolchange', 'cut', 'state_delta', 'toolchange_end', 'cut', 'toolchange',
+                              'state_delta', 'cut', 'toolchange_end', 'recording_end'])
+            self.assertEqual(records[1]['label'], 'MMU_LOAD GATE=1')   # The load is named though it began before the file
+            self.assertEqual([r['sequence'] for r in records[1:]], list(range(records[1]['sequence'], records[1]['sequence'] + 10)))
+            self.assertEqual(records[-1]['reason'], 'unloaded')
             self.assertEqual(self.api.stream.record_mode, 'off')
             self.assertEqual(self.component.mode, 'off')
             self.assertIsNone(self.api.stream.capture)
             await self.component.close()
 
-    async def test_arming_while_a_command_is_running_waits_for_the_next_one(self):
+    async def test_arming_while_a_command_is_running_waits_for_the_next_load(self):
         from components.mmu_telemetry_store import TelemetryRecorder
         telemetry = self.hh.mmu.movement_telemetry
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'motion.jsonl'
             self.component.recorder = TelemetryRecorder(path, 1000000, 2)
+            self.filament(False)
             telemetry.toolchange_start(command='MMU_LOAD')          # Already running when recording is armed
             self.api.set_record_mode('toolchange')
             await self.remote['mmu_telemetry_wake']()
+            telemetry.state('cut')
             telemetry.toolchange_end(command='MMU_LOAD', status='completed')
             await self.settle(recorded=False)
             self.assertEqual((self.api.stream.record_mode, self.component.mode), ('toolchange', 'toolchange'))
+            telemetry.toolchange_start(command='MMU_LOAD')
+            telemetry.toolchange_end(command='MMU_LOAD', status='completed')   # A refused command: nothing recorded
             telemetry.toolchange_start(command='MMU_UNLOAD')
-            telemetry.toolchange_end(command='MMU_UNLOAD', status='completed')   # A refused command: nothing recorded
+            telemetry.state('cut')                                              # An unload is not a load
+            telemetry.toolchange_end(command='MMU_UNLOAD', status='completed')
             await self.settle(recorded=False)
             self.assertFalse(path.exists())
             self.assertEqual((self.api.stream.record_mode, self.component.mode), ('toolchange', 'toolchange'))
-            telemetry.toolchange_start(command='MMU_UNLOAD')
+            telemetry.toolchange_start(command='MMU_LOAD')
             telemetry.state('cut', cutter='toolhead')
-            telemetry.toolchange_end(command='MMU_UNLOAD', status='completed')
+            telemetry.toolchange_end(command='MMU_LOAD', status='completed')   # Nothing loaded by it: that is its end
             await self.settle()
-            self.assertEqual([r['event'] for r in self.logged(path)], ['session', 'toolchange', 'cut', 'toolchange_end'])
+            self.assertEqual([r['event'] for r in self.logged(path)],
+                             ['session', 'toolchange', 'cut', 'toolchange_end', 'recording_end'])
             await self.component.close()
 
     async def test_switching_from_on_to_one_toolchange_closes_the_log_and_rotates(self):
@@ -251,6 +274,7 @@ class TestTelemetryAdapters(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'motion.jsonl'
             self.component.recorder = TelemetryRecorder(path, 1000000, 2)
+            self.filament(False)
             self.api.set_record_mode('on')
             await self.remote['mmu_telemetry_wake']()
             telemetry.state('cut', cutter='toolhead')
@@ -260,10 +284,30 @@ class TestTelemetryAdapters(unittest.IsolatedAsyncioTestCase):
             telemetry.state('cut', cutter='toolhead')
             telemetry.toolchange_end(command='MMU_LOAD', status='completed')
             await self.settle()
-            self.assertEqual([r['event'] for r in self.logged(path)], ['session', 'toolchange', 'cut', 'toolchange_end'])
+            self.assertEqual([r['event'] for r in self.logged(path)],
+                             ['session', 'toolchange', 'cut', 'toolchange_end', 'recording_end'])
             earlier = self.logged(Path(str(path) + '.1'))
             self.assertIn('cut', [r['event'] for r in earlier])
             await self.component.close()
+
+    async def test_the_sync_controllers_records_go_only_to_a_browser_that_asks(self):
+        asks, older = Browser(), Browser()
+        first = await self.component.subscribe(Request(args=dict(sync_feedback=True), connection=asks))
+        await self.component.ack(Request(args=first, connection=asks))
+        first = await self.component.subscribe(Request(connection=older))
+        await self.component.ack(Request(args=first, connection=older))
+        telemetry = self.hh.mmu.movement_telemetry
+        telemetry.sync_feedback('sync_feedback_reset', 1., unit='unit0', gate=0, hard=True, columns=['d_mm'])
+        telemetry.sync_feedback('sync_feedback', 2., unit='unit0', gate=0, v=[1.])
+        telemetry.state('cut')
+        self.api.stream.pump()
+        for _ in range(3): await asyncio.sleep(0)
+        events = lambda browser: [r['event'] for r in browser.messages[-1][1][0]['records']]
+        numbers = lambda browser: [r['sequence'] for r in browser.messages[-1][1][0]['records']]
+        self.assertEqual(events(asks), ['sync_feedback_reset', 'sync_feedback', 'cut'])
+        self.assertEqual(events(older), ['cut'])
+        self.assertEqual(numbers(older), [numbers(asks)[0]])     # Numbered as if the others had not been sent
+        self.assertEqual(self.module.HISTORY_LIMIT, 512)
 
     async def test_a_recording_requested_before_moonraker_restarted_resumes(self):
         from components.mmu_telemetry_store import TelemetryRecorder
@@ -336,7 +380,7 @@ class TestTelemetryAdapters(unittest.IsolatedAsyncioTestCase):
 
     async def test_nothing_subscribes_until_a_browser_or_a_recording_needs_it(self):
         await self.component.ready()
-        self.assertEqual(self.component.history.limit, 128)
+        self.assertEqual(self.component.history.limit, 512)
         self.assertIsNone(self.api.stream.capture)
         browser = Browser()
         await self.component.subscribe(Request(connection=browser))
