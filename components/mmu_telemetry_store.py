@@ -57,7 +57,7 @@ def keep_sync_feedback(header, record):
     if unit is None:
         return  # Nothing says what its numbers are
     rows = unit['rows']
-    marks = {key: record[key] for key in ('autotune', 'rd_note', 'trigger', 'reason') if key in record}
+    marks = {key: record[key] for key in ('autotune', 'rd_note', 'trigger', 'reason', 'source') if key in record}
     if marks:
         unit['marks'].append(dict(marks, row=len(rows)))
     rows.append([record['timestamp'], record['gate']] + list(record['v']))

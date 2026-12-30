@@ -281,3 +281,14 @@ class TestTelemetryWriter(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(recorder.closed)
         self.assertEqual(warnings, ['unable to write log'])
         await writer.close()
+
+class TestEncoderTripInACheckpoint(unittest.TestCase):
+    def test_which_detector_tripped_is_kept_with_the_mark(self):
+        from components import mmu_telemetry_store as store
+        header = {}
+        store.keep_sync_feedback(header, dict(event='sync_feedback_reset', unit='unit0', gate=0, columns=['d_mm']))
+        store.keep_sync_feedback(header, dict(event='sync_feedback', unit='unit0', gate=0, timestamp=1., v=[0.],
+                                              trigger='clog', reason='why', source='encoder'))
+        self.assertEqual(header['sync_feedback_history'][0]['marks'],
+                         [dict(trigger='clog', reason='why', source='encoder', row=0)])
+
