@@ -968,6 +968,7 @@ class MmuEnvironmentManager:
             # Stop rotation (a gear move in flight finishes, then its gear is turned off)
             self._rotate_timer = None
             self._rotate_enabled = False
+            self.spools_to_rotate = []
             self._bg_rotate_gates = []
 
             # Unload a loaded gate fed into the bowden and restore the selection. Queued, as this
@@ -1400,11 +1401,12 @@ class MmuEnvironmentManager:
         or feed the gate being rotated another 'heater_rotate_distance'. A gate fed half the bowden
         length is unloaded again so the next loaded gate can start
         """
-        self._walk_step_queued = False
-        if not (self.is_drying() and self._rotate_loaded):
-            return
-
+        # Keep the step pending while moves yield to the reactor. In particular, a timer
+        # tick during parking must not queue a second step for the same finished gate.
         try:
+            if not (self.is_drying() and self._rotate_loaded):
+                return
+
             if self._walk_gate is not None and not self._walk_owns_filament():
                 self.mmu.log_info("Gate %d was moved by another operation, so drying rotation moves on to the next loaded gate" % self._walk_gate)
                 self._walk_last_gate, self._walk_gate, self._walk_fed = self._walk_gate, None, 0.
@@ -1412,6 +1414,9 @@ class MmuEnvironmentManager:
             # Empty gates turned by their gear (selecting each), only while no loaded gate is in the bowden
             if self.mmu_unit.gear_rotates_spool and self._walk_gate is None:
                 self._rotate_empty_spools()
+                # The cycle can expire during the last gear move, before any gate is out.
+                if not self._rotate_loaded:
+                    return
 
             reason = self._walk_blocked(starting=self._walk_gate is None)
             if reason:
@@ -1439,6 +1444,8 @@ class MmuEnvironmentManager:
             self._walk_gate, self._walk_fed = None, 0.
             self._stop_loaded_rotation("moving gate %s failed" % gate)
             self.mmu.log_error("Drying rotation of gate %s failed: %s\nDrying continues. Check the gate and run MMU_RECOVER if needed" % (gate, str(e)))
+        finally:
+            self._walk_step_queued = False
 
 
     def _walk_start(self, gate):
@@ -1604,6 +1611,11 @@ class MmuEnvironmentManager:
             self._queue_loaded_rotation(finish=True)
 
 
+    def _can_rotate_empty_gate(self, gate):
+        return (self._rotate_enabled and self.mmu.gate_status[gate] == GATE_EMPTY
+                and self._state_get(gate) == DRYING_STATE_ACTIVE)
+
+
     def _rotate_empty_spools(self):
         candidates = self._get_active_gates() if self.has_per_gate_heaters() else self.mmu_unit.gate_range()
         gates = [g for g in candidates if self.mmu.gate_status[g] == GATE_EMPTY]
@@ -1634,9 +1646,7 @@ class MmuEnvironmentManager:
             prev_gate_selected = self.mmu.gate_selected
             for gate in gates:
                 # A previous gear move can yield to the reactor.
-                if self.mmu.gate_status[gate] != GATE_EMPTY:
-                    continue
-                if self.has_per_gate_heaters() and self._state_get(gate) != DRYING_STATE_ACTIVE:
+                if not self._can_rotate_empty_gate(gate):
                     continue
                 self.mmu.select_gate(gate)
                 # heater_rotate_speed 0 = the default gear speed
@@ -1776,8 +1786,12 @@ class MmuEnvironmentManager:
         """
         if gate in self.spools_to_rotate:
             self.spools_to_rotate.remove(gate)
-            if self.spools_to_rotate:
-                self._rotate_spool(self.spools_to_rotate[0])
+            # A preload or per-gate cancellation can complete during the previous burst.
+            while self.spools_to_rotate:
+                if self._can_rotate_empty_gate(self.spools_to_rotate[0]):
+                    self._rotate_spool(self.spools_to_rotate[0])
+                    break
+                self.spools_to_rotate.pop(0)
 
 
     def _get_drying_plan(self, gates):

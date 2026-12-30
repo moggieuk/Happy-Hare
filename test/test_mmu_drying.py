@@ -846,6 +846,34 @@ max_temp: 70
 TIP_AT_GATE = -40.0 # Past the entry switch: where a user's push leaves it
 
 
+class TestDryingESpoolerQueue(unittest.TestCase):
+
+    def setUp(self):
+        self.hh = session(BOXTURTLE_DRYER)
+        self.addCleanup(self.hh.close)
+        self.hh.boot(calibrate=True)
+        self.manager = self.hh.mmu.mmu_unit(0).environment_manager
+        self.hh.run_gcode('MMU_GATE_MAP GATES=0,1,2 AVAILABLE=0 QUIET=1')
+        self.hh.run_gcode('MMU_HEATER DRY=1 TEMP=45 TIMER=60 ROTATE=2')
+        self.hh.settle()
+
+    def test_pending_burst_skips_newly_loaded_gate(self):
+        with mock.patch.object(self.manager, '_rotate_spool') as rotate:
+            self.manager._rotate_spools_in_gates([0, 1, 2])
+            self.hh.place_filament(1, position=TIP_AT_GATE)
+            self.hh.run_gcode('MMU_PRELOAD GATE=1')
+            self.assertGreater(self.hh.mmu.gate_status[1], GATE_EMPTY)
+            self.manager._handle_espooler_burst_done(0)
+            self.assertEqual(rotate.call_args_list, [mock.call(0), mock.call(2)])
+
+    def test_pending_burst_is_discarded_on_stop(self):
+        with mock.patch.object(self.manager, '_rotate_spool') as rotate:
+            self.manager._rotate_spools_in_gates([0, 1])
+            self.hh.run_gcode('MMU_HEATER STOP=1')
+            self.manager._handle_espooler_burst_done(0)
+            rotate.assert_called_once_with(0)
+
+
 class TestDryingRotationOfLoadedGates(unittest.TestCase):
     """ROTATE=2 rotates loaded spools one at a time by feeding each part way into the bowden."""
 
@@ -1223,6 +1251,25 @@ class TestDryingRotationOfLoadedGatesOnAGearTurnedUnit(TestDryingRotationOfLoade
 
     PROFILE = 'qidi'
 
+    def test_expiry_during_empty_spool_move_prevents_a_new_load(self):
+        self._dry()
+        move = self.mmu.move_filament
+
+        def expire(trace_str, dist, **kwargs):
+            result = move(trace_str, dist, **kwargs)
+            if trace_str == "Rotating spool for drying" and dist < 0:
+                now = self.hh.reactor.monotonic()
+                self.manager._drying_end_time = now
+                self.manager._check_mmu_environment(now)
+            return result
+
+        with mock.patch.object(self.mmu, 'move_filament', expire):
+            self._rotate()
+        self.assertFalse(self.manager.is_drying())
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.mmu.filament_pos, 0)
+        self.assertEqual(self.hh.errors, [])
+
     def test_queued_step_does_not_retract_a_newly_preloaded_gate(self):
         def preload():
             self.hh.place_filament(3, position=TIP_AT_GATE)
@@ -1324,6 +1371,19 @@ class TestDryingRotationOfLoadedGatesPerGate(unittest.TestCase):
         self.manager._gate_drying[0]['end_time'] = self.hh.reactor.monotonic() + 1
         self.hh.reactor.advance(30)
         self.hh.settle()
+        self._check_parked_then_next_gate()
+
+    def test_timer_during_parking_does_not_start_next_gate_early(self):
+        self._start_gate_zero()
+        unload = self.mmu.unload_sequence
+
+        def tick(**kwargs):
+            self.manager._check_mmu_environment(self.hh.reactor.monotonic())
+            return unload(**kwargs)
+
+        with mock.patch.object(self.mmu, 'unload_sequence', tick):
+            self.hh.run_gcode('MMU_HEATER STOP=1 GATES=0')
+            self.hh.settle()
         self._check_parked_then_next_gate()
 
     def test_cancelled_gate_is_parked_while_other_gates_keep_drying(self):
