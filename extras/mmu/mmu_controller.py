@@ -4989,6 +4989,11 @@ class MmuController(MmuFilamentMovement):
             if event_type is None:
                 if not self.check_filament_runout():
                     if self.has_encoder():
+                        if sensor == "Encoder":
+                            self.mmu_unit().sync_feedback.telemetry_encoder_trip(
+                                'clog', "Encoder saw no filament movement over %.1f mm of extrusion "
+                                "(triggering parameter: flowguard_encoder_max_motion)"
+                                % self.encoder().get_clog_detection_length())
                         self.encoder().note_clog_detection_length()
                     # Eliminate runout
                     event_type = "clog/tangle"
@@ -5000,6 +5005,9 @@ class MmuController(MmuFilamentMovement):
                     )
                 else:
                     # We definitely have a filament runout
+                    if sensor == "Encoder" and self.has_encoder():
+                        self.mmu_unit().sync_feedback.telemetry_encoder_trip(
+                            'runout', "Encoder saw no filament movement and the gate is empty")
                     type_str = event_type = "runout"
                     self.is_handling_runout = True # Will remain true until complete and continue or resume after error
 

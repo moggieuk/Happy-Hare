@@ -425,3 +425,262 @@ class TestDebugLogDeprecated(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestEncoderInSyncFeedbackTelemetry(unittest.TestCase):
+    """A unit with a buffer and an encoder says the encoder's clog detection in the controller's own updates."""
+
+    def setUp(self):
+        self.hh = session('kms')
+        self.addCleanup(self.hh.close)
+        self.hh.boot(calibrate=True, selected_gate=0)
+        self.assertEqual(self.hh.errors, [])
+        self.mmu = self.hh.mmu
+        self.unit = self.mmu.mmu_unit(0)
+        self.assertTrue(self.unit.has_buffer() and self.unit.has_encoder())
+        self.sf = self.unit.sync_feedback
+        self.sf.p.sync_feedback_enabled = True
+        self.sf.active = True
+        self.encoder = self.unit.encoder
+        self.sf.p.flowguard_encoder_mode = 2  # The profile has the encoder's detection off
+        self.assertTrue(self.encoder.enable_flowguard(self.unit))
+        self.encoder.active = True
+        from extras.mmu.telemetry.capture import TelemetryCapture
+        from extras.mmu.unit.mmu_sync_feedback import TELEMETRY_COLUMNS, TELEMETRY_ENCODER_COLUMNS
+        self.columns = list(TELEMETRY_COLUMNS) + list(TELEMETRY_ENCODER_COLUMNS)
+        self.capture = TelemetryCapture(self.mmu)
+        self.addCleanup(self.capture.close)
+        self.sf._reset_controller(self.mmu.reactor.monotonic(), hard_reset=True)
+
+    def value(self, numbers, name):
+        return numbers[self.columns.index(name)]
+
+    def test_the_reset_names_the_encoders_columns_and_says_what_the_encoder_is(self):
+        said = next(r for r in reversed(self.capture.records) if r['event'] == 'sync_feedback_reset')
+        self.assertEqual(said['columns'], self.columns)
+        self.assertEqual(said['encoder'], dict(name=self.encoder.name, desired_headroom=self.encoder.desired_headroom,
+                                               detection_mode=self.sf.p.flowguard_encoder_mode))
+
+    def test_an_update_carries_the_encoders_numbers_and_is_still_one_record(self):
+        self.encoder.min_headroom = 3.25
+        self.encoder.extrusion_flowrate = 0.9
+        before = self.capture.sequence
+        self.sf._do_update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        self.assertEqual(self.capture.sequence, before + 1)
+        numbers = self.capture.records[-1]['v']
+        self.assertEqual(len(numbers), len(self.columns))
+        self.assertEqual(self.value(numbers, 'enc_min_headroom'), 3.25)
+        self.assertEqual(self.value(numbers, 'enc_flow_rate'), 0.9)
+        self.assertEqual(self.value(numbers, 'enc_detection_length'), round(self.encoder.detection_length, 4))
+        self.assertEqual(self.value(numbers, 'enc_active'), 1)
+        self.assertEqual(self.sf.telemetry_history()['columns'], self.columns)
+
+    def test_the_encoders_own_timer_adds_nothing_to_the_stream(self):
+        before = self.capture.sequence
+        for _ in range(8):
+            self.encoder._extruder_pos_update_event(self.mmu.reactor.monotonic())
+        self.assertEqual(self.capture.sequence, before)
+
+    def test_an_encoder_armed_by_another_unit_says_nothing_of_this_one(self):
+        self.encoder.active_mmu_unit = None
+        self.sf._do_update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        numbers = self.capture.records[-1]['v']
+        self.assertIsNone(self.value(numbers, 'enc_headroom'))
+        self.assertEqual(self.value(numbers, 'enc_active'), 0)
+
+    def test_the_encoders_trip_is_an_update_of_its_own_that_says_it_was_the_encoder(self):
+        self.sf._do_update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        rows = len(self.sf.telemetry_history()['rows'])
+        self.sf.telemetry_encoder_trip('clog', 'why')
+        record = self.capture.records[-1]
+        self.assertEqual(record['event'], 'sync_feedback')
+        self.assertEqual((record['trigger'], record['reason'], record['source']), ('clog', 'why', 'encoder'))
+        self.assertEqual(self.value(record['v'], 'd_mm'), 0)
+        history = self.sf.telemetry_history()
+        self.assertEqual(len(history['rows']), rows + 1)
+        self.assertEqual(history['marks'][-1], dict(trigger='clog', reason='why', source='encoder', row=rows))
+
+    def test_a_runout_the_encoder_raised_that_is_a_clog_is_marked_as_the_encoders(self):
+        from extras.mmu.mmu_utils import MmuError
+        self.sf._do_update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        with patch.object(self.mmu, 'check_filament_runout', return_value=False), \
+                patch.object(self.mmu, '_save_toolhead_position_and_park'), \
+                patch.object(self.mmu, 'tool_selected', 0), patch.object(self.mmu, 'filament_pos', 10):
+            with self.assertRaises(MmuError):
+                self.mmu._runout(sensor="Encoder")
+        record = next(r for r in reversed(self.capture.records) if r.get('trigger'))
+        self.assertEqual((record['trigger'], record['source']), ('clog', 'encoder'))
+        self.assertIn('flowguard_encoder_max_motion', record['reason'])
+
+
+class TestEncoderAlonePrints(unittest.TestCase):
+    """A unit with an encoder and no buffer, through prints as the print state machine starts and ends them."""
+
+    def setUp(self):
+        self.hh = session('ercf_mmu_cutter')
+        self.addCleanup(self.hh.close)
+        self.hh.boot(calibrate=True, selected_gate=0)
+        self.mmu = self.hh.mmu
+        self.unit = self.mmu.mmu_unit(0)
+        self.sf = self.unit.sync_feedback
+        self.encoder = self.unit.encoder
+        self.hh.run_gcode('MMU_TEST_CONFIG flowguard_encoder_mode=2')  # The profile has it off
+        from extras.mmu.telemetry.capture import TelemetryCapture
+        from extras.mmu.unit.mmu_sync_feedback import TELEMETRY_ENCODER_COLUMNS
+        self.columns = ['d_mm'] + list(TELEMETRY_ENCODER_COLUMNS)
+        self.capture = TelemetryCapture(self.mmu)
+        self.addCleanup(self.capture.close)
+
+    def flow(self):
+        return [r for r in self.capture.records if r['event'].startswith('sync_feedback')]
+
+    def print_once(self):
+        self.hh.run_gcode('MMU_PRINT_START')
+        self.mmu.set_print_state('printing')
+        self.hh.run_gcode('MMU_PRINT_END')
+
+    def test_each_print_begins_a_run_of_its_own_on_the_same_gate(self):
+        self.print_once()
+        self.print_once()
+        resets = [r for r in self.flow() if r['event'] == 'sync_feedback_reset']
+        self.assertEqual([(r['gate'], r['hard']) for r in resets], [(0, True), (0, True)])
+
+    def test_a_prints_first_update_says_the_detection_is_active(self):
+        self.hh.run_gcode('MMU_PRINT_START')
+        self.mmu.set_print_state('printing')
+        self.assertTrue(self.encoder.active)
+        reset, first = self.flow()[:2]
+        self.assertEqual(reset['event'], 'sync_feedback_reset')
+        self.assertEqual(first['v'][self.columns.index('enc_active')], 1)
+
+    def test_turning_the_detection_off_in_a_print_ends_its_updates(self):
+        self.hh.run_gcode('MMU_PRINT_START')
+        self.mmu.set_print_state('printing')
+        monitor = self.unit.extruder_monitor()
+        self.assertIn(self.sf._handle_encoder_movement, monitor._callbacks)
+        self.hh.run_gcode('MMU_TEST_CONFIG flowguard_encoder_mode=0')
+        self.assertNotIn(self.sf._handle_encoder_movement, monitor._callbacks)
+        self.assertEqual(self.flow()[-1]['v'][self.columns.index('enc_active')], 0)
+        before = len(self.flow())
+        self.sf._handle_encoder_movement(self.mmu.reactor.monotonic(), 5.)
+        self.sf.deactivate_flowguard(self.mmu.reactor.monotonic())
+        self.assertEqual(len(self.flow()), before)
+
+
+class TestEncoderPerGateTelemetry(unittest.TestCase):
+    """With an encoder per gate, another gate's updates are another wheel's: a run of their own."""
+
+    def test_selecting_another_gate_in_a_print_begins_a_run_for_its_encoder(self):
+        hh = session('qidi_plus4_encoder_per_gate')
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True, selected_gate=0)
+        mmu = hh.mmu
+        unit = mmu.mmu_unit(0)
+        self.assertTrue(len(unit.encoders) > 1 and not unit.has_buffer())
+        hh.run_gcode('MMU_TEST_CONFIG flowguard_encoder_mode=2')
+        from extras.mmu.telemetry.capture import TelemetryCapture
+        capture = TelemetryCapture(mmu)
+        self.addCleanup(capture.close)
+        hh.run_gcode('MMU_PRINT_START')
+        mmu.set_print_state('printing')
+        first = unit.encoder.name
+        hh.run_gcode('MMU_SELECT GATE=3')
+        self.assertNotEqual(unit.encoder.name, first)
+        resets = [r for r in capture.records if r['event'] == 'sync_feedback_reset']
+        self.assertEqual([(r['gate'], r['hard'], r['encoder']['name']) for r in resets],
+                         [(0, True, first), (3, True, unit.encoder.name)])
+        self.assertIn(unit.sync_feedback._handle_encoder_movement, unit.extruder_monitor()._callbacks)
+
+
+class TestEncoderAloneTelemetry(unittest.TestCase):
+    """A unit with an encoder and no buffer makes the updates itself, at the rate a sync controller would."""
+
+    def setUp(self):
+        self.hh = session('ercf_mmu_cutter')
+        self.addCleanup(self.hh.close)
+        self.hh.boot(calibrate=True, selected_gate=0)
+        self.assertEqual(self.hh.errors, [])
+        self.mmu = self.hh.mmu
+        self.unit = self.mmu.mmu_unit(0)
+        self.assertTrue(self.unit.has_encoder() and not self.unit.has_buffer())
+        self.sf = self.unit.sync_feedback
+        self.sf.p.flowguard_encoder_mode = 2  # The profile has the encoder's detection off
+        self.encoder = self.unit.encoder
+        self.encoder.active = True
+        self.monitor = self.unit.extruder_monitor()
+        from extras.mmu.telemetry.capture import TelemetryCapture
+        from extras.mmu.unit.mmu_sync_feedback import TELEMETRY_ENCODER_COLUMNS
+        self.columns = ['d_mm'] + list(TELEMETRY_ENCODER_COLUMNS)
+        self.capture = TelemetryCapture(self.mmu)
+        self.addCleanup(self.capture.close)
+
+    def now(self):
+        return self.mmu.reactor.monotonic()
+
+    def flow(self):
+        return [r for r in self.capture.records if r['event'].startswith('sync_feedback')]
+
+    def value(self, numbers, name):
+        return numbers[self.columns.index(name)]
+
+    def test_arming_says_what_the_updates_are_and_how_the_encoder_starts(self):
+        self.sf.activate_flowguard(self.now())
+        reset, first = self.flow()
+        self.assertEqual(reset['event'], 'sync_feedback_reset')
+        self.assertEqual(reset['columns'], self.columns)
+        self.assertTrue(reset['hard'])
+        self.assertEqual((reset['gate'], reset['unit']), (0, self.unit.name))
+        self.assertEqual(reset['encoder']['name'], self.encoder.name)
+        self.assertNotIn('rd_start', reset)
+        self.assertEqual(len(first['v']), len(self.columns))
+        self.assertEqual(self.value(first['v'], 'd_mm'), 0)
+        self.assertEqual(self.value(first['v'], 'enc_active'), 1)
+        self.assertEqual(self.value(first['v'], 'enc_detection_length'), round(self.encoder.detection_length, 4))
+
+    def test_an_update_is_made_on_the_extruders_movement_event_and_never_by_the_encoders_timer(self):
+        self.sf.activate_flowguard(self.now())
+        self.assertEqual(self.monitor._callbacks[self.sf._handle_encoder_movement]['threshold'],
+                         self.sf.p.sync_feedback_extrude_threshold)
+        before = self.capture.sequence
+        for _ in range(8):
+            self.encoder._extruder_pos_update_event(self.now())
+        self.assertEqual(self.capture.sequence, before)
+        self.sf._handle_encoder_movement(self.now(), 5.5)
+        self.assertEqual(self.capture.sequence, before + 1)
+        self.assertEqual(self.value(self.capture.records[-1]['v'], 'd_mm'), 5.5)
+        history = self.sf.telemetry_history()
+        self.assertEqual(history['columns'], self.columns)
+        self.assertEqual(len(history['rows']), 2)
+
+    def test_disarming_makes_a_last_update_that_says_so_and_then_no_more(self):
+        self.sf.activate_flowguard(self.now())
+        self.sf.deactivate_flowguard(self.now())
+        last = self.flow()[-1]
+        self.assertEqual(self.value(last['v'], 'enc_active'), 0)
+        self.assertNotIn(self.sf._handle_encoder_movement, self.monitor._callbacks)
+        before = self.capture.sequence
+        self.sf._handle_encoder_movement(self.now(), 5.5)
+        self.assertEqual(self.capture.sequence, before)
+
+    def test_arming_again_on_the_same_gate_carries_the_run_on_and_another_gate_begins_one(self):
+        self.sf.activate_flowguard(self.now())
+        self.sf.deactivate_flowguard(self.now())
+        self.sf.activate_flowguard(self.now())
+        self.assertEqual([r['hard'] for r in self.flow() if r['event'] == 'sync_feedback_reset'], [True, False])
+        self.sf.deactivate_flowguard(self.now())
+        with patch.object(self.mmu, 'gate_selected', 1):
+            self.sf.activate_flowguard(self.now())
+        self.assertTrue(self.flow()[-2]['hard'])
+
+    def test_its_trip_is_an_update_with_its_own_columns(self):
+        self.sf.activate_flowguard(self.now())
+        self.sf.telemetry_encoder_trip('clog', 'why')
+        record = self.capture.records[-1]
+        self.assertEqual((record['trigger'], record['source']), ('clog', 'encoder'))
+        self.assertEqual(len(record['v']), len(self.columns))
+
+    def test_nothing_is_recorded_with_the_encoders_detection_off(self):
+        self.sf.p.flowguard_encoder_mode = 0
+        self.sf.activate_flowguard(self.now())
+        self.assertEqual(self.flow(), [])
+        self.assertIsNone(self.sf.telemetry_history())

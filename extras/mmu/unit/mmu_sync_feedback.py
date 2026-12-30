@@ -37,6 +37,8 @@ from .mmu_sync_controller import SyncControllerConfig, SyncController
 # updates are kept in memory for a consumer that asks later (about half an hour of printing)
 TELEMETRY_COLUMNS = ('d_mm', 'sensor', 'sensor_ui', 'rd_current', 'rd_tuned', 'rd_target', 'rd_ref', 'x_est', 'c_est',
                      'level', 'max_clog', 'max_tangle', 'relief_headroom', 'active', 'flow_rate', 'rd_correction')
+# What a unit with an encoder adds to each update: its clog detection, which costs no update of its own
+TELEMETRY_ENCODER_COLUMNS = ('enc_headroom', 'enc_min_headroom', 'enc_detection_length', 'enc_flow_rate', 'enc_active')
 TELEMETRY_HISTORY = 3600
 
 def _number(value):
@@ -77,6 +79,9 @@ class MmuSyncFeedback:
         self._telemetry_reset = None
         self._telemetry_reset_pending = False
         self._telemetry_flowguard_active = False
+        self._telemetry_encoder_watching = False # Recording the encoder of a unit that has no buffer
+        self._telemetry_encoder_gate = None      # The gate it was last recorded for: another begins a run
+        self._telemetry_encoder_waiting = False  # Armed before the print is printing: recorded from when it is
         self.flowguard_trip = None    # What paused the print, {'trigger', 'reason'}, held for status until it resumes
 
         # Coalescing state for deferred gear rd updates: keep only the latest
@@ -125,8 +130,9 @@ class MmuSyncFeedback:
             self.printer.register_event_handler("mmu:synced", self._handle_mmu_synced)
             self.printer.register_event_handler("mmu:unsynced", self._handle_mmu_unsynced)
             self.printer.register_event_handler("mmu:sync_feedback", self._handle_sync_feedback)
-            self.printer.register_event_handler("mmu:printing", self._handle_printing)
             self.printer.register_event_handler("mmu:gate_selected", self._handle_gate_selected)
+        # After the encoder's own handler (registered when it was made), which is what makes it active
+        self.printer.register_event_handler("mmu:printing", self._handle_printing)
 
 
     def handle_mmu_initialized(self):
@@ -151,7 +157,9 @@ class MmuSyncFeedback:
         again, or a new one has begun, so what tripped is no longer reported
         """
         self.flowguard_trip = None
-        if not self.mmu_unit.has_buffer(): return
+        if not self.mmu_unit.has_buffer():
+            self._telemetry_encoder_printing()
+            return
 
         if self.active and self.ctrl is not None:
             self._rd_start = self.mmu_unit.calibrator.get_gear_rd()
@@ -226,6 +234,7 @@ class MmuSyncFeedback:
             if u.encoder.enable_flowguard(u):
                 self.flowguard_active = True
                 msg = msg or "FlowGuard monitoring with encoder activated"
+                self._telemetry_encoder_armed()
 
         if msg:
             self.mmu.log_info(msg)
@@ -250,10 +259,13 @@ class MmuSyncFeedback:
                 self.flowguard_active = False
             elif u.encoder.is_flowguard_enabled():
                 if not u.encoder.disable_flowguard():
+                    self._telemetry_encoder_disarmed()
                     self._telemetry_flowguard()
                     return # Must be in off mode
                 self.flowguard_active = False
                 msg = msg or "FlowGuard monitoring with encoder deactivated"
+            # Whatever disarmed it: a change of flowguard_encoder_mode to off does so with no call here
+            self._telemetry_encoder_disarmed()
 
         if msg:
             self.mmu.log_info(msg)
@@ -818,9 +830,11 @@ class MmuSyncFeedback:
         cfg = self.ctrl.cfg
         self._telemetry_reset = dict(
             unit=self.mmu_unit.name, gate=self.mmu.gate_selected, tool=self.mmu.tool_selected, hard=bool(hard_reset),
-            columns=list(TELEMETRY_COLUMNS), rd_start=_number(rd_start), sensor_type=cfg.sensor_type,
+            columns=self._telemetry_columns(), rd_start=_number(rd_start), sensor_type=cfg.sensor_type,
             twolevel_active=bool(self.ctrl.twolevel_active), buffer_range_mm=_number(cfg.buffer_range_mm),
             buffer_max_range_mm=_number(cfg.buffer_max_range_mm), flowguard_max_relief=_number(cfg.flowguard_relief_mm))
+        if self.mmu_unit.has_encoder():
+            self._telemetry_reset['encoder'] = self._telemetry_encoder_header()
         self._telemetry_reset_pending = True
         telemetry = self.mmu.movement_telemetry
         if telemetry.listeners:
@@ -838,7 +852,7 @@ class MmuSyncFeedback:
             output.get('rd_tuned'), output.get('rd_target'), output.get('rd_ref'), output.get('x_est'),
             output.get('c_est'), flowguard.get('level'), flowguard.get('max_clog'), flowguard.get('max_tangle'),
             flowguard.get('relief_headroom'), watching,
-            self.flow_rate, self.rd_correction)]
+            self.flow_rate, self.rd_correction)] + self._telemetry_encoder()
         marks = None
         if autotune.get('rd') is not None:
             marks = dict(autotune=dict(rd=_number(autotune['rd']), note=str(autotune.get('note') or ''),
@@ -854,6 +868,152 @@ class MmuSyncFeedback:
         telemetry = self.mmu.movement_telemetry
         if telemetry.listeners:
             telemetry.sync_feedback('sync_feedback', now, unit=self.mmu_unit.name, gate=gate, v=numbers, **(marks or {}))
+
+
+    def _telemetry_columns(self):
+        """What an update's numbers are, in order: the controller's, then the encoder's where the unit has
+        one. A unit with an encoder and no buffer has no controller: its updates are the extruder's
+        movement and the encoder's numbers."""
+        u = self.mmu_unit
+        own = list(TELEMETRY_COLUMNS) if u.has_buffer() or not u.has_encoder() else ['d_mm']
+        return own + (list(TELEMETRY_ENCODER_COLUMNS) if u.has_encoder() else [])
+
+
+    def _telemetry_encoder_header(self):
+        encoder = self.mmu_unit.encoder
+        return dict(name=encoder.name, desired_headroom=_number(encoder.desired_headroom),
+                    detection_mode=int(self.p.flowguard_encoder_mode))
+
+
+    # A unit with an encoder and no buffer has no controller whose updates could carry the encoder's
+    # clog detection, so it makes updates of its own: on the same extruder movement event the
+    # controller is updated on, and so no more often, and only while its detection is armed
+
+    def telemetry_print_started(self):
+        """A print began: its first arming begins a run, whichever gate the last print ended on."""
+        self._telemetry_encoder_gate = None
+
+
+    def telemetry_encoder_changed(self):
+        """The encoder's detection was armed or disarmed where this unit was not asked to (a change of
+        flowguard_encoder_mode goes to the encoder): the recording follows it."""
+        u = self.mmu_unit
+        if u.has_buffer() or not u.has_encoder():
+            return
+        if u.encoder.active_mmu_unit is u and u.encoder.is_flowguard_enabled():
+            if not (self._telemetry_encoder_watching or self._telemetry_encoder_waiting):
+                self._telemetry_encoder_armed()
+        else:
+            self._telemetry_encoder_disarmed()
+
+
+    def _telemetry_encoder_armed(self):
+        """The encoder's detection was armed for the selected gate: a reset says what the updates
+        are, `hard` where the gate is another than it last watched, and one update says how it starts.
+        A print arms it before it is printing, and the encoder detects nothing until then, so that
+        waits for the print: its first update then says the detection is active, as it is."""
+        u = self.mmu_unit
+        if u.has_buffer() or not u.has_encoder():
+            return
+        if self._telemetry_encoder_watching:
+            if self.mmu.gate_selected == self._telemetry_encoder_gate:
+                return
+            # Another gate with detection still armed (an encoder per gate): what follows is another
+            # wheel's, so the run ends here, with no last update, which would be read from the new one
+            self._telemetry_encoder_disarmed(update=False)
+        if not u.encoder.active:
+            self._telemetry_encoder_waiting = True
+            return
+        self._telemetry_encoder_waiting = False
+        gate = self.mmu.gate_selected
+        self._telemetry_reset = dict(
+            unit=u.name, gate=gate, tool=self.mmu.tool_selected, hard=gate != self._telemetry_encoder_gate,
+            columns=self._telemetry_columns(), encoder=self._telemetry_encoder_header())
+        self._telemetry_encoder_gate = gate
+        self._telemetry_reset_pending = True
+        telemetry = self.mmu.movement_telemetry
+        if telemetry.listeners:
+            telemetry.sync_feedback('sync_feedback_reset', self.mmu.reactor.monotonic(), **self._telemetry_reset)
+        self._telemetry_encoder_update(0.)
+        self._telemetry_encoder_watching = True
+        u.extruder_monitor().register_callback(self._handle_encoder_movement, self.p.sync_feedback_extrude_threshold)
+
+
+    def _telemetry_encoder_disarmed(self, update=True):
+        """The encoder's detection was disarmed: no more updates, after one that says so with the
+        movement since the last."""
+        self._telemetry_encoder_waiting = False
+        if not self._telemetry_encoder_watching:
+            return
+        self._telemetry_encoder_watching = False
+        monitor = self.mmu_unit.extruder_monitor()
+        try:
+            moved = monitor.get_and_reset_accumulated(self._handle_encoder_movement)
+        except KeyError:
+            moved = 0.
+        monitor.remove_callback(self._handle_encoder_movement)
+        if update:
+            self._telemetry_encoder_update(moved)
+
+
+    def _telemetry_encoder_printing(self):
+        """The print is printing: what was armed before it is recorded from now."""
+        u = self.mmu_unit
+        if self._telemetry_encoder_waiting and u.has_encoder():
+            if u.encoder.active_mmu_unit is u and u.encoder.is_flowguard_enabled():
+                self._telemetry_encoder_armed()
+            else:
+                self._telemetry_encoder_waiting = False
+
+
+    def _handle_encoder_movement(self, eventtime, move):
+        if self._telemetry_encoder_watching:
+            self._telemetry_encoder_update(move)
+
+
+    def _telemetry_encoder_update(self, move, marks=None):
+        numbers = [_number(move)] + self._telemetry_encoder()
+        now = self.mmu.reactor.monotonic()
+        gate = self.mmu.gate_selected
+        self._telemetry_history.append((now, gate, numbers, marks, self._telemetry_reset, self._telemetry_reset_pending))
+        self._telemetry_reset_pending = False
+        telemetry = self.mmu.movement_telemetry
+        if telemetry.listeners:
+            telemetry.sync_feedback('sync_feedback', now, unit=self.mmu_unit.name, gate=gate, v=numbers, **(marks or {}))
+
+
+    def _telemetry_encoder(self):
+        """The encoder's clog detection now, for a unit that has one: read here, when the controller
+        updates, and never from the encoder's own timer, so it adds no update to the stream. An encoder
+        that is another unit's for now (a shared one) says nothing of this unit."""
+        u = self.mmu_unit
+        if not u.has_encoder():
+            return []
+        encoder = u.encoder
+        if encoder.active_mmu_unit is not u:
+            return [None, None, None, None, 0]
+        return [_number(value) for value in encoder.get_telemetry()]
+
+
+    def telemetry_encoder_trip(self, trigger, reason):
+        """The encoder's clog detection fired, and what it was judged to be: marked on an update of its
+        own, since the controller makes none for it. The controller's numbers are those of its last
+        update, with no movement."""
+        if not self.mmu_unit.has_encoder() or not self._telemetry_history:
+            return
+        marks = dict(trigger=str(trigger), reason=str(reason), source='encoder')
+        if not self.mmu_unit.has_buffer():
+            return self._telemetry_encoder_update(0., marks)
+        numbers = list(self._telemetry_history[-1][2])
+        numbers[TELEMETRY_COLUMNS.index('d_mm')] = 0.
+        numbers[len(TELEMETRY_COLUMNS):] = self._telemetry_encoder()
+        now = self.mmu.reactor.monotonic()
+        gate = self.mmu.gate_selected
+        self._telemetry_history.append((now, gate, numbers, marks, self._telemetry_reset, self._telemetry_reset_pending))
+        self._telemetry_reset_pending = False
+        telemetry = self.mmu.movement_telemetry
+        if telemetry.listeners:
+            telemetry.sync_feedback('sync_feedback', now, unit=self.mmu_unit.name, gate=gate, v=numbers, **marks)
 
 
     def _telemetry_flowguard(self):
@@ -887,7 +1047,7 @@ class MmuSyncFeedback:
             rows.append([timestamp, gate] + numbers)
         if not rows and not resets:
             return None
-        return dict(unit=self.mmu_unit.name, columns=list(TELEMETRY_COLUMNS), rows=rows, resets=resets, marks=marks)
+        return dict(unit=self.mmu_unit.name, columns=self._telemetry_columns(), rows=rows, resets=resets, marks=marks)
 
 
     def _init_controller(self):

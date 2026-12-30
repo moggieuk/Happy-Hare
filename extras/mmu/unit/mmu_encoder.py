@@ -271,6 +271,17 @@ class MmuEncoder:
         return self._flowguard_enabled
 
 
+    def get_telemetry(self):
+        """
+        Clog detection as an update of the motion telemetry carries it (see mmu_sync_feedback.py):
+        the extrusion left before a clog is declared, the least that has been, the detection length
+        in force, the flow measured as a fraction of what was asked for, and whether it is armed.
+        """
+        headroom = min(max(0., self.filament_runout_pos - self.last_extruder_pos), self.detection_length)
+        return (headroom, self.min_headroom, self.detection_length, min(self.extrusion_flowrate, 1.),
+                bool(self._flowguard_enabled and self.active))
+
+
     def get_flowguard_generation(self):
         return self._flowguard_generation
 

@@ -309,11 +309,30 @@ each is also a record:
   `sensor_type`, `twolevel_active`, `buffer_range_mm`, `buffer_max_range_mm` and `flowguard_max_relief`.
 - `flowguard`: FlowGuard was turned on or off between updates (`unit`, `gate`, `active`).
 
+A unit that also has an encoder says the encoder's clog detection in the same updates, as five more numbers after
+those above: `enc_headroom` (mm of extrusion left before a clog is declared), `enc_min_headroom` (the least that
+has been since the detection length was last set), `enc_detection_length` (mm), `enc_flow_rate` (the filament
+measured as a fraction of what was asked for) and `enc_active` (1 while its detection is armed). They are read when
+the controller updates, never from the encoder's own timer, so the stream has no more updates for it. The reset
+then also says `encoder`: its `name`, `desired_headroom` and `detection_mode`. Where the encoder's detection fires,
+one update of its own marks it: `trigger` (`clog`, or `runout` where the gate was found empty), `reason` and
+`source: encoder`, with the controller's numbers as they last were and no movement. A trip with no `source` is the
+sync controller's.
+
+A unit with an encoder and no buffer has no sync controller, and makes these updates itself: `sync_feedback` with
+`d_mm` and the five numbers above as its only columns, on the extruder movement event the controller would be
+updated on (`sync_feedback_extrude_threshold`), so no more often than a unit with a buffer and not at all while
+the extruder is still. They are made only while the encoder's detection is armed. Arming it sends a
+`sync_feedback_reset` (`hard` where the gate is another than it last watched, or the print is a new one) and one
+update; disarming it, which turning `flowguard_encoder_mode` off also does, sends a last update, which says so
+(`enc_active` 0). A print arms it before it is printing, and the encoder detects nothing until then, so the reset
+and the first update are sent when the print is printing.
+
 These are not state: none is preceded by a `state_delta`, and a consumer replaying the stream may ignore them. What
 was kept before a baseline is in the baseline itself, as the session record's `sync_feedback_history`: for each
 unit that has any, `unit`, `columns`, `rows` (each `[timestamp, gate, ...v]`, oldest first), `resets` (the fields
 of a reset and the `row` it came before; the first row's is always there, so its run is described) and `marks`
-(`row` and the `autotune`, `rd_note`, `trigger` and `reason` of the rows that had them). The updates still waiting
+(`row` and the `autotune`, `rd_note`, `trigger`, `reason` and `source` of the rows that had them). The updates still waiting
 to be sent as records are left out of it, so a consumer is told each update once.
 
 This replaces the `sync_<gate>.jsonl` files that `sync_feedback_debug_log: 1` had the printer write on every
