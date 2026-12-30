@@ -113,8 +113,13 @@ class TelemetryStream:
     def _renew_capture(self):
         """The source detached a capture that failed: start a new one and send every consumer a fresh baseline."""
         logging.error('MMU telemetry capture failed; restarting it')
-        self.capture.close()
+        failed = self.capture
+        failed.close()
         self._new_capture()
+        if self.record_mode == 'toolchange':
+            # A recording of one tool that was under way goes on: the mode alone would leave its unload
+            # unmarked, and the next load would begin another
+            self.capture.command, self.capture.recording = failed.command, failed.recording
         if self.record_mode == 'off':
             self.capture.mark_record_mode('off')  # The failed capture may have lost the record that said so
         self.stream_id = uuid.uuid4().hex
