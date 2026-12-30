@@ -140,6 +140,12 @@ class MmuPrintStateMachine:
         self.print_state = print_state
         self.mmu.movement_telemetry.state_changed() # A recording of one toolchange ends with the print
 
+        # What FlowGuard tripped on is reported for as long as the print it paused is paused. Once
+        # that print is over it is forgotten, or a later pause for something else would report it
+        if print_state not in ('printing', 'pause_locked', 'paused'):
+            for unit in self.mmu.mmu_machine.units:
+                unit.sync_feedback.flowguard_trip = None
+
         # Useful events for activation/deactivation (e.g. filament monitoring)
         eventtime = self.mmu.reactor.monotonic()
         if print_state == 'printing':
