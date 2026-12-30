@@ -116,6 +116,27 @@ class TestTelemetryStore(unittest.TestCase):
                 self.assertEqual(piece[1]['sequence'], piece[0]['sequence'] + 1)
             self.assertEqual(updates, list(range(12)))
 
+    def test_a_checkpoint_larger_than_the_size_limit_does_not_rotate_the_log_at_every_record(self):
+        # The checkpoint holds what the sync controller did, which can be more than a small max_log_size:
+        # counted against the limit, every record after it began a new file and pushed an older one out
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'motion.jsonl'
+            recorder = TelemetryRecorder(path, 2000, 3, 'on')
+            reset = event(1, 'sync_feedback_reset', unit='unit0', gate=1, hard=True, columns=['d_mm'])
+            ticks = [event(2 + i, 'sync_feedback', unit='unit0', gate=1, v=[i]) for i in range(400)]
+            recorder.write([HEADER, reset] + ticks)
+            recorder.close()
+            pieces = [[json.loads(line) for line in piece.read_text().splitlines()]
+                      for piece in Path(directory).iterdir()]
+            self.assertEqual(len(pieces), 4)                          # The file and its three backups
+            for piece in pieces:
+                self.assertEqual(piece[0]['event'], 'session')
+            self.assertTrue(any(len(json.dumps(piece[0])) > 2000 for piece in pieces))
+            # Every file but the one still being written holds its checkpoint and then a limit's worth of records
+            closed = sorted(pieces, key=lambda piece: piece[0]['sequence'])[:-1]
+            for piece in closed:
+                self.assertGreaterEqual(sum(len(json.dumps(r, separators=(',', ':'))) + 1 for r in piece[1:]), 2000)
+
     def test_off_mode_writes_nothing_but_tracks_state(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'motion.jsonl'

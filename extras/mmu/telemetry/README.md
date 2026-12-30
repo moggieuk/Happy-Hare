@@ -68,7 +68,7 @@ Web app:   replay -> animated steps (live)   |   load a saved JSONL (offline)
 **Recording.** The recorder follows the in-band `record_mode` records.
 - `on` writes a rolling `logs/mmu-telemetry.jsonl` with up to five backups (`.1` to `.5`).
 - Each `toolchange` recording is its own file, opened at Klipper's `recording_start` record with the checkpoint in force there. The start record of the command that is loading takes that record's place in the file, so a replay names the toolchange. Klipper follows its `recording_end` with `record_mode` `off`, which closes the file. It takes one of the five slots.
-- A file that passes `max_log_size` is rotated in either mode, so a long print with one tool is split. Each piece opens with a checkpoint and replays on its own.
+- A file that passes `max_log_size` is rotated in either mode, so a long print with one tool is split. Each piece opens with a checkpoint and replays on its own. The checkpoint is not counted against the size, so a piece holds its checkpoint and then up to `max_log_size` of records: a checkpoint carries what the sync controller did (up to about 0.5 MB), which may be more than a small limit.
 - A recording's first checkpoint in `toolchange` mode leaves out what the sync controller did with earlier tools.
 - Switching from `on` to `toolchange` closes the continuous file.
 - All disk work runs on a worker thread. A write failure stops recording with a warning, and recording can start again afterwards.

@@ -167,6 +167,7 @@ class MmuController(MmuFilamentMovement):
         self.is_handling_runout = False # True whilst handling a runout
         self.unload_cut_fragment = 0.   # Tip cut fragment while the gcode unload sequence runs
         self.flowguard_trip_reason = None # Detail of the FlowGuard trip that raised the pending clog/tangle
+        self.mmu_errors_handled = 0       # Counts handle_mmu_error() calls: a command that handles its own error raises nothing
 
         self.unit_selected = None       # Must not stay None, set when initial gate is set or in _load_persisted_state()
         self.tool_selected = self.gate_selected = TOOL_GATE_UNKNOWN
@@ -843,12 +844,16 @@ class MmuController(MmuFilamentMovement):
         telemetry.toolchange_start(command=command, label=gcmd.get_commandline(), tool=self.tool_selected,
                                    gate=self.gate_selected, unit=self.mmu_unit().name)
         status = 'completed'
+        handled = self.mmu_errors_handled
         try:
             yield
         except BaseException:
             status = 'error'
             raise
         finally:
+            # A command catches its own MmuError and hands it to handle_mmu_error(): it failed all the same
+            if self.mmu_errors_handled != handled:
+                status = 'error'
             telemetry.toolchange_end(command=command, tool=self.tool_selected, gate=self.gate_selected,
                                      filament_pos=self.filament_pos, status=status)
 
@@ -2959,6 +2964,7 @@ class MmuController(MmuFilamentMovement):
         hint = getattr(reason, 'hint', None)
         context = getattr(reason, 'context', None)
         reason = str(reason)
+        self.mmu_errors_handled += 1
         self.psm.fix_started_state() # Get out of 'started' state before transition to mmu pause
 
         run_pause_macro = run_error_macro = recover_pos = send_event = False

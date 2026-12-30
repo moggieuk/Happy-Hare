@@ -420,6 +420,20 @@ class TestOneToolchangeWithRealCommands(unittest.TestCase):
         self.assertNotEqual(detail[0][2], 'recording_start')     # The old tool is unloaded first
         self.assertEqual(mode, 'off')
 
+    def test_an_unload_that_fails_ends_it_and_says_so(self):
+        # The command catches its own error and hands it to handle_mmu_error(), so nothing is raised
+        # through the scope that marks the command's end: the recording was left open, and the mode armed
+        self.stream.set_record_mode('toolchange')
+        self.stream.subscribe('console', lambda batch: None, lambda: False)
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
+        self.hh.filament().jam(0, behind=300.)
+        self.hh.run_gcode('MMU_UNLOAD')
+        records = self.stream.capture.read()['records']
+        ends = [r for r in records if r['event'] == 'toolchange_end']
+        self.assertEqual([r['status'] for r in ends], ['completed', 'error'])
+        self.assertEqual([r['reason'] for r in records if r['event'] == 'recording_end'], ['error'])
+        self.assertEqual(self.stream.record_mode, 'off')
+
     def test_an_unload_alone_leaves_it_armed(self):
         self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
         marks, detail, mode = self.record('MMU_UNLOAD')

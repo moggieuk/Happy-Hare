@@ -155,7 +155,7 @@ class TelemetryRecorder:
         self.max_bytes, self.backups = max_bytes, backups
         self.header = None
         self.file = None
-        self.size = 0
+        self.size = 0  # Bytes of records written since the file's checkpoint, which is not counted
         self.active_moves = set()
         self.command = None  # The start record of the load, unload or toolchange command under way
         self.mode = mode  # on, toolchange (one tool's load, print and unload, then off) or off; Klipper decides
@@ -181,6 +181,12 @@ class TelemetryRecorder:
         self.file.write(line)
         self.size += len(line.encode('utf-8'))
 
+    def _checkpoint(self, record):
+        """Write a baseline. It is not counted against max_bytes: it holds what the sync controller did, which
+        can be more than a small limit, and every record after it would then begin another file."""
+        self._line(record)
+        self.size = 0
+
     def set_mode(self, mode):
         if mode == self.mode:
             return  # Saying it again must not close and rotate the log
@@ -188,7 +194,7 @@ class TelemetryRecorder:
         self.mode = mode
         if mode == 'on' and self.header is not None:
             self._rotate()
-            self._line(self.header)
+            self._checkpoint(self.header)
 
     def write(self, records):
         for record in records:
@@ -200,11 +206,11 @@ class TelemetryRecorder:
                 self.active_moves.clear()
                 if self.mode == 'on':
                     self._rotate()
-                    self._line(record)
+                    self._checkpoint(record)
                 elif self.mode == 'toolchange':
                     self.command = None
                     if self.file is not None:
-                        self._line(record)  # A new baseline inside a segment: the Happy Hare Console restarts its replay here
+                        self._checkpoint(record)  # A new baseline inside a segment: the Happy Hare Console restarts its replay here
                 continue
             if self.header is None:
                 raise ValueError('Recording requires an initial checkpoint')
@@ -224,7 +230,7 @@ class TelemetryRecorder:
     def _write_on(self, record):
         if self.size >= self.max_bytes and not self.active_moves:
             self._rotate()
-            self._line(self.header)
+            self._checkpoint(self.header)
         self._line(record)
         if record['event'] in ('movement_start', 'selector_movement_start'):
             self.active_moves.add(record['move_id'])
@@ -242,7 +248,7 @@ class TelemetryRecorder:
             # What the sync controller did with earlier tools is not part of this one
             self.header.pop('sync_feedback_history', None)
             self._rotate()
-            self._line(self.header)
+            self._checkpoint(self.header)
             if self.command is not None:
                 # The command that is loading began before the file did. Its start record stands where
                 # this one does, so that the Happy Hare Console names the toolchange and can go to it
