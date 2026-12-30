@@ -233,6 +233,20 @@ class TestSyncFeedbackTelemetry(unittest.TestCase):
         self.assertEqual(self.kinds(capture), ['sync_feedback_reset', 'sync_feedback'])
         self.assertTrue(capture.records[-2]['hard'])
 
+    def test_the_gear_unsynced_with_the_feature_switched_off_is_no_longer_active(self):
+        # Switched off while synced, then unsynced: switched on again with RESET=1 there is still
+        # nothing to reset, and the next sync is the start that is recorded
+        capture = self.capture()
+        self.hh.run_gcode('MMU_SYNC_FEEDBACK ENABLE=0')
+        self.sf._handle_mmu_unsynced()
+        self.assertFalse(self.sf.active)
+        self.hh.run_gcode('MMU_SYNC_FEEDBACK ENABLE=1 RESET=1')
+        self.assertEqual(self.hh.errors, [])
+        self.assertEqual(self.kinds(capture), [])
+        self.sf._handle_mmu_synced()
+        self.assertEqual(self.kinds(capture)[:1], ['sync_feedback_reset'])
+        self.assertTrue(capture.records[-len(self.kinds(capture))]['hard'])
+
     def test_the_update_that_trips_is_recorded_before_the_pause_it_causes(self):
         # Handling a trip pauses the print, which may not return until it is resumed (the
         # simulator showed the tripping update missing from the stream)

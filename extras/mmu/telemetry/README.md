@@ -281,7 +281,7 @@ A print is marked where it begins and ends:
 - `print_start`: the print state machine has gone to `started` or `printing` with no print under way. `filename` is
   the file Klipper's `print_stats` names, and empty where none is (a print streamed by a host has no file).
 - `print_end`: that print is over. `print_state` is what it went to: `complete`, `cancelled`, `error`, or the state
-  that otherwise followed.
+  that otherwise followed (`ready` where `MMU_RESET` cut the print short).
 
 A pause is part of the print it paused, and a pause outside a print begins and ends nothing. The replay state also
 holds `printer.mmu.print_state` and `printer.mmu.print_file`, so a recording that begins part-way through a print

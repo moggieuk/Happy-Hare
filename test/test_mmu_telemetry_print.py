@@ -52,6 +52,15 @@ class TestTelemetryPrint(unittest.TestCase):
         self.state('cancelled')
         self.assertEqual(self.events()[-1]['print_state'], 'cancelled')
 
+    def test_a_print_cut_short_by_a_reset_is_ended(self):
+        self.state('printing')
+        self.hh.run_gcode('MMU_RESET CONFIRM=1')
+        self.assertEqual([event['event'] for event in self.events()], ['print_start', 'print_end'])
+        self.assertEqual(self.events()[-1]['print_state'], 'ready')
+        # And a reset outside a print ends nothing
+        self.hh.run_gcode('MMU_RESET CONFIRM=1')
+        self.assertEqual(len(self.events()), 2)
+
     def test_a_pause_outside_a_print_starts_and_ends_nothing(self):
         self.state('ready')
         self.state('pause_locked')

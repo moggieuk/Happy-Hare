@@ -525,7 +525,9 @@ class MmuSyncFeedback:
         # feature was switched off while it was boosted, or it stays high for the rest of the print
         self._invalidate_tangle_prevention("unsynced")
 
-        if not (self.mmu.is_enabled and self.p.sync_feedback_enabled and self.active): return
+        # The feature may have been switched off while the gear was synced: the gear unsyncing still
+        # ends what was active, or a later reset would be taken for one of a synced gear
+        if not (self.mmu.is_enabled and self.active): return
         if eventtime is None: eventtime = self.mmu.reactor.monotonic()
 
         msg = "MmuSyncFeedback: Unsynced MMU from extruder%s" % (" (sync feedback deactivated)" if self.p.sync_feedback_enabled else "")
@@ -533,8 +535,6 @@ class MmuSyncFeedback:
             self.mmu.log_debug(msg)
         else:
             self.mmu.log_info(msg)
-
-        if not self.active: return
 
         self.save_autotuned_rd()
 

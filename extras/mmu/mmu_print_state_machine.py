@@ -33,6 +33,7 @@ class MmuPrintStateMachine:
 
 
     def reinit(self):
+        ended = getattr(self, 'print_under_way', False) # A print cut short by MMU_RESET
         self.last_print_stats = None
         self.print_under_way = False # A print has started and not ended: what the telemetry is told of
         self.paused_extruder_temp = None
@@ -41,6 +42,9 @@ class MmuPrintStateMachine:
         self.pause_hint = None
         self.print_state = "ready"
         self.resume_to_state = "ready"
+        if ended:
+            # Its start is in the telemetry, so its end is too
+            self.mmu.movement_telemetry.print_changed('print_end', print_state=self.print_state)
 
 
     def register_event_handlers(self):
