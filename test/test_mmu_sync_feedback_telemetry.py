@@ -567,6 +567,31 @@ class TestEncoderAlonePrints(unittest.TestCase):
         self.assertEqual(len(self.flow()), before)
 
 
+class TestEncoderPerGateTelemetry(unittest.TestCase):
+    """With an encoder per gate, another gate's updates are another wheel's: a run of their own."""
+
+    def test_selecting_another_gate_in_a_print_begins_a_run_for_its_encoder(self):
+        hh = session('qidi_plus4_encoder_per_gate')
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True, selected_gate=0)
+        mmu = hh.mmu
+        unit = mmu.mmu_unit(0)
+        self.assertTrue(len(unit.encoders) > 1 and not unit.has_buffer())
+        hh.run_gcode('MMU_TEST_CONFIG flowguard_encoder_mode=2')
+        from extras.mmu.telemetry.capture import TelemetryCapture
+        capture = TelemetryCapture(mmu)
+        self.addCleanup(capture.close)
+        hh.run_gcode('MMU_PRINT_START')
+        mmu.set_print_state('printing')
+        first = unit.encoder.name
+        hh.run_gcode('MMU_SELECT GATE=3')
+        self.assertNotEqual(unit.encoder.name, first)
+        resets = [r for r in capture.records if r['event'] == 'sync_feedback_reset']
+        self.assertEqual([(r['gate'], r['hard'], r['encoder']['name']) for r in resets],
+                         [(0, True, first), (3, True, unit.encoder.name)])
+        self.assertIn(unit.sync_feedback._handle_encoder_movement, unit.extruder_monitor()._callbacks)
+
+
 class TestEncoderAloneTelemetry(unittest.TestCase):
     """A unit with an encoder and no buffer makes the updates itself, at the rate a sync controller would."""
 

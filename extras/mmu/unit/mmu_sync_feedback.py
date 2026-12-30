@@ -913,8 +913,14 @@ class MmuSyncFeedback:
         A print arms it before it is printing, and the encoder detects nothing until then, so that
         waits for the print: its first update then says the detection is active, as it is."""
         u = self.mmu_unit
-        if u.has_buffer() or not u.has_encoder() or self._telemetry_encoder_watching:
+        if u.has_buffer() or not u.has_encoder():
             return
+        if self._telemetry_encoder_watching:
+            if self.mmu.gate_selected == self._telemetry_encoder_gate:
+                return
+            # Another gate with detection still armed (an encoder per gate): what follows is another
+            # wheel's, so the run ends here, with no last update, which would be read from the new one
+            self._telemetry_encoder_disarmed(update=False)
         if not u.encoder.active:
             self._telemetry_encoder_waiting = True
             return
@@ -933,7 +939,7 @@ class MmuSyncFeedback:
         u.extruder_monitor().register_callback(self._handle_encoder_movement, self.p.sync_feedback_extrude_threshold)
 
 
-    def _telemetry_encoder_disarmed(self):
+    def _telemetry_encoder_disarmed(self, update=True):
         """The encoder's detection was disarmed: no more updates, after one that says so with the
         movement since the last."""
         self._telemetry_encoder_waiting = False
@@ -946,7 +952,8 @@ class MmuSyncFeedback:
         except KeyError:
             moved = 0.
         monitor.remove_callback(self._handle_encoder_movement)
-        self._telemetry_encoder_update(moved)
+        if update:
+            self._telemetry_encoder_update(moved)
 
 
     def _telemetry_encoder_printing(self):
