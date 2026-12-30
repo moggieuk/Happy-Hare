@@ -583,6 +583,12 @@ that exist and its slicer metadata comes from the gate map, exactly `num_gates` 
 is an end-to-end test that should run clean on any profile. When it doesn't, the profile or
 the harness has a problem worth looking at.
 
+A job's printing costs virtual time only, whatever `/realtime` says: minutes of printing are
+over in an instant. So that a front end can show what holds only while printing (FlowGuard
+watching, the flow rate), each stretch of printing, twenty or more moves on end, is shown for
+**four seconds of real time** where somebody is watching. A script or a pipe waits for nothing,
+as with every other move, and neither does `/realtime 0`.
+
 **`/print job test`** generates a job for the loaded machine instead of reading one, to
 exercise sync feedback and FlowGuard (and the Happy Hare Console's FlowGuard graph) on any MMU
 type. It has the same start and end sequence as the built-in job, and is shaped by options:
@@ -1031,7 +1037,7 @@ The test files, grouped by what they're about:
 | **Presentation** | | |
 | `test_mmu_leds.py` | 34 | LED effects, flashes, the pending overlay |
 | `test_mmu_console.py` | 211 | the interactive console of §1a — rendering, command dispatch |
-| `test_mmu_print_job.py` | 28 | `/print job` end to end, molding the built-in job, and the fake G-code it needs: parsing, extrusion modes, the extruder heater |
+| `test_mmu_print_job.py` | 29 | `/print job` end to end, molding the built-in job, and the fake G-code it needs: parsing, extrusion modes, the extruder heater |
 | `test_mmu_webui_bridge.py` | 16 | the Moonraker-compatible web API the console serves: handshake, status, gcode, the pause dialog reaching a UI, and refusing cross-site pages, oversized bodies and unmasked frames |
 | `test_mmu_simulator_telemetry.py` | 7 | the simulator's telemetry capture, real macros and the bridge |
 | `test_mmu_console_support.py` | 13 | the Happy Hare Console's hosting by the simulator: parameter editor, serving the Console's checkout, profile restart and upload |

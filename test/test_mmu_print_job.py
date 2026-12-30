@@ -10,6 +10,7 @@ import logging
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 from test.hh import install, session
@@ -268,6 +269,26 @@ class TestPrintJob(unittest.TestCase):
         self.assertEqual(hh.mmu.psm.print_state, 'complete')
         self.assertEqual(hh.mmu.num_toolchanges, 2)         # the initial load, then T1
         self.assertEqual(console.fil.feed, {})
+
+    def test_a_stretch_of_printing_is_shown_for_real_time_where_somebody_is_watching(self):
+        # A job's printing passed in an instant, so a front end never saw FlowGuard watching
+        console = self.console()
+        moves = ['G1 X%d E1 F1800' % i for i in range(30)]
+        lines = ['M83', 'G1 E-0.8 F2100', 'T1', 'G1 E0.8'] + moves[:10] + ['/feed GEAR=1.02', '; note'] + moves[10:]
+        wall = console._job_print_wall(lines + ['MMU_END', 'G1 E-2', 'G1 Z10'])
+        # The 30 moves and the G1 E0.8 before them are one stretch; the retracts either side are not
+        self.assertEqual(sorted(wall), [3] + list(range(4, 14)) + list(range(16, 36)))
+        self.assertAlmostEqual(sum(wall.values()), console.JOB_PRINT_WALL)
+
+        slept = []
+        with patch.object(console_mod.time, 'sleep', slept.append):
+            self.meta(console, '/print job test TOOLCHANGES=1 LENGTH=150 SEED=3')
+        self.assertEqual(sum(slept), 0)                    # nobody watching: nothing is waited for
+        console.hh.printer.harness_pace_wall = 1.
+        with patch.object(console_mod.time, 'sleep', slept.append):
+            out = self.meta(console, '/print job test TOOLCHANGES=1 LENGTH=150 SEED=3')
+        self.assertIn('Print job test_job.gcode complete', out)
+        self.assertAlmostEqual(sum(slept), 2 * console.JOB_PRINT_WALL, delta=0.2)   # two loads' printing
 
     def test_the_test_job_ends_in_a_fault_that_flowguard_pauses(self):
         for end, reason in (('tangle', 'Tension stuck'), ('clog', 'Compression stuck')):
