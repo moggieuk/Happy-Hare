@@ -631,7 +631,7 @@ gate's gear feed 97% of a synced move (a spool that drags), `GEAR=1.03` over-fee
 tangle and `EXTRUDER=0` a clogged nozzle; `/feed` shows what is set and `/feed off` ends it.
 The difference goes into the buffer, or into the few mm of slack an unbuffered bowden has, and
 an encoder sees what the gear really fed. A gate with a feed set also obeys its gear's
-rotation distance — the one in force when it was set is taken as true — so the correction sync
+rotation distance — the gate's calibrated one is taken as true — so the correction sync
 feedback makes really does bring the buffer back. Without one, a synced move feeds exactly
 what is commanded at both ends and the buffer never moves in print.
 

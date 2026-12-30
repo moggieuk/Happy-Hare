@@ -303,13 +303,15 @@ class FilamentPath:
         nozzle (extruder 0). The difference goes into the buffer, or into the slack of an
         unbuffered bowden, and what passes an encoder is what the gear really fed.
 
-        From then on the gear's rotation distance counts too: the rotation distance in force
-        now is taken as the true one, and a stepper set to a longer one turns, and feeds, less.
-        That is what closes the loop with sync feedback. Clear with clear_feed().
+        From then on the gear's rotation distance counts too: the gate's calibrated one is
+        taken as the true one, and a stepper set to a longer one turns, and feeds, less. That
+        is what closes the loop with sync feedback. Not the one in force now, which sync
+        feedback has usually stepped away already (a two-level buffer always has), and which
+        would leave no correction to make. Clear with clear_feed().
         """
         feed = self.feed.get(gate)
         if feed is None:
-            feed = self.feed[gate] = Feed(self._gear_rd(gate)[1])
+            feed = self.feed[gate] = Feed(self._gear_rd(gate)[0])
         if gear is not None:
             feed.gear = float(gear)
         if extruder is not None:
