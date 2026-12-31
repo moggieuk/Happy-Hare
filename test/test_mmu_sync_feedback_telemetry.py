@@ -390,6 +390,16 @@ class TestSyncFeedbackTelemetry(unittest.TestCase):
             self.assertFalse(status['trigger'] or status['reason'], ending)
             self.assertIsNone(self.sf.flowguard_trip, ending)
 
+    def test_a_buffers_trip_says_in_status_that_it_was_the_buffers(self):
+        self.assertEqual(self.flowguard()['source'], '')
+        self.mmu.psm.set_print_state('printing', call_macro=False)
+        self.trip()
+        self.assertEqual(self.flowguard()['source'], 'buffer')
+        self.mmu.psm.set_print_state('pause_locked', call_macro=False)
+        self.tick()                     # Held once the controller has forgotten it
+        status = self.flowguard()
+        self.assertEqual((status['trigger'], status['source']), ('clog', 'buffer'))
+
     def test_a_trigger_that_flowguard_is_not_handling_is_not_a_trip(self):
         capture = self.capture()
         self.reset()
@@ -517,6 +527,53 @@ class TestEncoderInSyncFeedbackTelemetry(unittest.TestCase):
         self.assertEqual(len(history['rows']), rows + 1)
         self.assertEqual(history['marks'][-1], dict(trigger='clog', reason='why', source='encoder', row=rows))
 
+    def test_the_encoders_clog_is_held_in_status_as_the_encoders_and_a_runout_is_not(self):
+        flowguard = lambda: self.sf.get_status()['flowguard']
+        self.mmu.psm.set_print_state('printing', call_macro=False)
+        self.sf.telemetry_encoder_trip('runout', 'gate empty')
+        status = flowguard()
+        self.assertEqual((status['trigger'], status['source']), ('', ''))
+        self.sf.telemetry_encoder_trip('clog', 'why')
+        for state in ('printing', 'pause_locked', 'paused'):
+            self.mmu.psm.print_state = state
+            status = flowguard()
+            self.assertEqual((status['trigger'], status['reason'], status['source']), ('clog', 'why', 'encoder'), state)
+        # Resumed, or over: it is forgotten
+        self.sf._handle_printing()
+        self.assertEqual((flowguard()['trigger'], flowguard()['source']), ('', ''))
+        self.sf.telemetry_encoder_trip('clog', 'why')
+        self.mmu.psm.set_print_state('cancelled', call_macro=False)
+        self.assertEqual((flowguard()['trigger'], flowguard()['source']), ('', ''))
+
+    def test_a_trigger_the_controller_makes_during_the_pause_does_not_replace_what_paused_the_print(self):
+        # FlowGuard is off while paused, so a trigger the controller then reports is suppressed: it
+        # paused nothing, and status went on to say it in place of the encoder's clog
+        self.mmu.psm.set_print_state('printing', call_macro=False)
+        self.sf.telemetry_encoder_trip('clog', 'why')
+        self.mmu.psm.set_print_state('pause_locked', call_macro=False)
+        self.sf.deactivate_flowguard(self.mmu.reactor.monotonic())
+        self.sf.flowguard_status = dict(self.sf.flowguard_status, trigger='tangle', reason='stuck')
+        status = self.sf.get_status()['flowguard']
+        self.assertEqual((status['trigger'], status['reason'], status['source']), ('clog', 'why', 'encoder'))
+        self.assertEqual(self.sf.flowguard_trip, dict(trigger='clog', reason='why', source='encoder'))
+        # Resumed, the controller's own is reported again
+        self.sf._handle_printing()
+        status = self.sf.get_status()['flowguard']
+        self.assertEqual((status['trigger'], status['source']), ('tangle', 'buffer'))
+
+    def test_the_encoders_trip_says_what_was_watching_when_it_tripped(self):
+        # The runout handler turns FlowGuard off before it marks the trip: the trip's own update still says
+        # each detector as it was, as an update the controller trips on does
+        self.sf._do_update(self.mmu.reactor.monotonic(), 2.0, 0.1)
+        before = self.capture.records[-1]['v']
+        self.assertEqual(self.value(before, 'enc_active'), 1)
+        self.sf.deactivate_flowguard(self.mmu.reactor.monotonic())
+        self.sf.telemetry_encoder_trip('clog', 'why')
+        numbers = self.capture.records[-1]['v']
+        self.assertEqual(self.capture.records[-1]['trigger'], 'clog')
+        self.assertEqual(self.value(numbers, 'enc_active'), 1)
+        self.assertEqual(self.value(numbers, 'active'), self.value(before, 'active'))
+
     def test_a_runout_the_encoder_raised_that_is_a_clog_is_marked_as_the_encoders(self):
         from extras.mmu.mmu_utils import MmuError
         self.sf._do_update(self.mmu.reactor.monotonic(), 2.0, 0.1)
@@ -631,6 +688,18 @@ class TestEncoderAloneTelemetry(unittest.TestCase):
         self.capture = TelemetryCapture(self.mmu)
         self.addCleanup(self.capture.close)
 
+    def test_an_encoder_alone_says_its_clog_in_status_too(self):
+        flowguard = lambda: self.sf.get_status()['flowguard']
+        self.assertEqual((flowguard()['trigger'], flowguard()['reason'], flowguard()['source']), ('', '', ''))
+        self.mmu.psm.set_print_state('printing', call_macro=False)
+        self.sf.telemetry_encoder_trip('clog', 'why')   # Held though nothing of it is in the history yet
+        self.mmu.psm.set_print_state('pause_locked', call_macro=False)
+        status = flowguard()
+        self.assertEqual((status['trigger'], status['reason'], status['source']), ('clog', 'why', 'encoder'))
+        self.assertNotIn('level', status)
+        self.mmu.psm.set_print_state('complete', call_macro=False)
+        self.assertEqual(flowguard()['trigger'], '')
+
     def now(self):
         return self.mmu.reactor.monotonic()
 
@@ -695,6 +764,48 @@ class TestEncoderAloneTelemetry(unittest.TestCase):
         record = self.capture.records[-1]
         self.assertEqual((record['trigger'], record['source']), ('clog', 'encoder'))
         self.assertEqual(len(record['v']), len(self.columns))
+
+    def test_a_clog_is_marked_before_the_update_that_says_the_encoder_was_turned_off(self):
+        # The runout handler turns the encoder's detection off before it knows what the runout is. The
+        # trip is still said first, while the encoder is said to be watching, and never as a reactivation
+        from extras.mmu.mmu_utils import MmuError
+        self.mmu.filament_monitoring_enabled = True
+        self.sf.activate_flowguard(self.now())
+        self.sf._handle_encoder_movement(self.now(), 4.)
+        before = len(self.flow())
+        with patch.object(self.mmu, 'check_filament_runout', return_value=False), \
+                patch.object(self.mmu, '_save_toolhead_position_and_park'), \
+                patch.object(self.mmu, 'tool_selected', 0), patch.object(self.mmu, 'filament_pos', 10):
+            with self.assertRaises(MmuError):
+                self.mmu._runout(sensor="Encoder")
+        after = [r for r in self.flow()[before:] if r['event'] == 'sync_feedback']
+        self.assertEqual([(r.get('trigger'), self.value(r['v'], 'enc_active')) for r in after[:2]],
+                         [('clog', 1), (None, 0)])
+        # A consumer that joins later is given the same order, and the movement the trip carries is the
+        # disarming update's own
+        history = self.sf.telemetry_history()
+        column = lambda name: [row[2 + self.columns.index(name)] for row in history['rows'][:4]]
+        self.assertEqual(column('enc_active'), [1, 1, 1, 0])
+        self.assertEqual(column('d_mm')[2:], [self.value(after[0]['v'], 'd_mm'), 0])
+        self.assertEqual(history['marks'][0]['row'], 2)
+
+    def test_a_runout_that_is_given_up_on_still_says_the_encoder_was_turned_off_before_it_is_on_again(self):
+        # The handler leaves early, with no trip marked, and the encoder is armed again on the way out: the
+        # update held for the trip is still the encoder as it was disarmed, not as it is by then
+        from extras.mmu.mmu_utils import MmuError
+        for given_up in (dict(tool_selected=-1), dict(tool_selected=0, filament_pos=0)):
+            self.mmu.filament_monitoring_enabled = True
+            self.sf.activate_flowguard(self.now())
+            before = len(self.flow())
+            with patch.object(self.mmu, '_save_toolhead_position_and_park'), \
+                    patch.multiple(self.mmu, **given_up):
+                with self.assertRaises(MmuError):
+                    self.mmu._runout(sensor="Encoder")
+            after = [r for r in self.flow()[before:] if r['event'] == 'sync_feedback']
+            self.assertEqual([(r.get('trigger'), self.value(r['v'], 'enc_active')) for r in after],
+                             [(None, 0), (None, 1)], given_up)
+            self.assertIsNone(self.sf._telemetry_encoder_held)
+            self.sf.deactivate_flowguard(self.now())
 
     def test_nothing_is_recorded_with_the_encoders_detection_off(self):
         self.sf.p.flowguard_encoder_mode = 0
