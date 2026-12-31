@@ -443,10 +443,11 @@ class MmuSyncFeedback:
                 'enabled': bool(self.p.flowguard_enabled),
             })
             # The controller forgets a trip at its next update. A front end goes on showing what
-            # paused the print for as long as it is paused. 'source' says which detector tripped,
-            # 'buffer' or 'encoder', and is empty while nothing has
+            # paused the print for as long as it is paused, and that comes first: a trigger the
+            # controller reports during the pause paused nothing. 'source' says which detector
+            # tripped, 'buffer' or 'encoder', and is empty while nothing has
             flowguard_status['source'] = 'buffer' if flowguard_status.get('trigger') else ''
-            if self.flowguard_trip and not flowguard_status.get('trigger') and self._trip_held():
+            if self.flowguard_trip and self._trip_held():
                 flowguard_status.update(self.flowguard_trip)
             if self.mmu_unit.has_encoder():
                 flowguard_status['encoder_mode'] = self.p.flowguard_encoder_mode

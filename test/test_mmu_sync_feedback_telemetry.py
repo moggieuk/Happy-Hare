@@ -545,6 +545,22 @@ class TestEncoderInSyncFeedbackTelemetry(unittest.TestCase):
         self.mmu.psm.set_print_state('cancelled', call_macro=False)
         self.assertEqual((flowguard()['trigger'], flowguard()['source']), ('', ''))
 
+    def test_a_trigger_the_controller_makes_during_the_pause_does_not_replace_what_paused_the_print(self):
+        # FlowGuard is off while paused, so a trigger the controller then reports is suppressed: it
+        # paused nothing, and status went on to say it in place of the encoder's clog
+        self.mmu.psm.set_print_state('printing', call_macro=False)
+        self.sf.telemetry_encoder_trip('clog', 'why')
+        self.mmu.psm.set_print_state('pause_locked', call_macro=False)
+        self.sf.deactivate_flowguard(self.mmu.reactor.monotonic())
+        self.sf.flowguard_status = dict(self.sf.flowguard_status, trigger='tangle', reason='stuck')
+        status = self.sf.get_status()['flowguard']
+        self.assertEqual((status['trigger'], status['reason'], status['source']), ('clog', 'why', 'encoder'))
+        self.assertEqual(self.sf.flowguard_trip, dict(trigger='clog', reason='why', source='encoder'))
+        # Resumed, the controller's own is reported again
+        self.sf._handle_printing()
+        status = self.sf.get_status()['flowguard']
+        self.assertEqual((status['trigger'], status['source']), ('tangle', 'buffer'))
+
     def test_the_encoders_trip_says_what_was_watching_when_it_tripped(self):
         # The runout handler turns FlowGuard off before it marks the trip: the trip's own update still says
         # each detector as it was, as an update the controller trips on does
