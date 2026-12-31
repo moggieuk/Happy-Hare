@@ -733,15 +733,23 @@ class TestEncoderAloneTelemetry(unittest.TestCase):
         self.assertEqual(column('d_mm')[2:], [self.value(after[0]['v'], 'd_mm'), 0])
         self.assertEqual(history['marks'][0]['row'], 2)
 
-    def test_a_runout_that_is_not_the_encoders_still_says_the_encoder_was_turned_off(self):
-        self.mmu.filament_monitoring_enabled = True
-        self.sf.activate_flowguard(self.now())
-        with self.mmu.wrap_suspend_filament_monitoring():
-            last = self.flow()[-1]
-            self.assertEqual(self.value(last['v'], 'enc_active'), 0)
-        with self.sf.telemetry_encoder_trip_scope(True):
-            pass
-        self.assertEqual(self.sf._telemetry_encoder_held, None)
+    def test_a_runout_that_is_given_up_on_still_says_the_encoder_was_turned_off_before_it_is_on_again(self):
+        # The handler leaves early, with no trip marked, and the encoder is armed again on the way out: the
+        # update held for the trip is still the encoder as it was disarmed, not as it is by then
+        from extras.mmu.mmu_utils import MmuError
+        for given_up in (dict(tool_selected=-1), dict(tool_selected=0, filament_pos=0)):
+            self.mmu.filament_monitoring_enabled = True
+            self.sf.activate_flowguard(self.now())
+            before = len(self.flow())
+            with patch.object(self.mmu, '_save_toolhead_position_and_park'), \
+                    patch.multiple(self.mmu, **given_up):
+                with self.assertRaises(MmuError):
+                    self.mmu._runout(sensor="Encoder")
+            after = [r for r in self.flow()[before:] if r['event'] == 'sync_feedback']
+            self.assertEqual([(r.get('trigger'), self.value(r['v'], 'enc_active')) for r in after],
+                             [(None, 0), (None, 1)], given_up)
+            self.assertIsNone(self.sf._telemetry_encoder_held)
+            self.sf.deactivate_flowguard(self.now())
 
     def test_nothing_is_recorded_with_the_encoders_detection_off(self):
         self.sf.p.flowguard_encoder_mode = 0

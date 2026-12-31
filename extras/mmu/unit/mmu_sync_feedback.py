@@ -83,7 +83,7 @@ class MmuSyncFeedback:
         self._telemetry_encoder_gate = None      # The gate it was last recorded for: another begins a run
         self._telemetry_encoder_waiting = False  # Armed before the print is printing: recorded from when it is
         self._telemetry_encoder_hold = False     # A runout the encoder raised is being judged: see the scope
-        self._telemetry_encoder_held = None      # The movement of the disarming update that is held for it
+        self._telemetry_encoder_held = None      # The disarming update that is held for it: (movement, encoder's numbers)
         self.flowguard_trip = None    # What paused the print, {'trigger', 'reason'}, held for status until it resumes
 
         # Coalescing state for deferred gear rd updates: keep only the latest
@@ -957,7 +957,8 @@ class MmuSyncFeedback:
             moved = 0.
         monitor.remove_callback(self._handle_encoder_movement)
         if update and self._telemetry_encoder_hold:
-            self._telemetry_encoder_held = moved
+            # With the encoder's numbers as they are now: it may be armed again before this is made
+            self._telemetry_encoder_held = (moved, self._telemetry_encoder())
         elif update:
             self._telemetry_encoder_update(moved)
 
@@ -978,9 +979,9 @@ class MmuSyncFeedback:
     def _telemetry_encoder_release(self):
         """The disarming update that was held, if there is one, is made now."""
         self._telemetry_encoder_hold = False
-        moved, self._telemetry_encoder_held = self._telemetry_encoder_held, None
-        if moved is not None:
-            self._telemetry_encoder_update(moved)
+        held, self._telemetry_encoder_held = self._telemetry_encoder_held, None
+        if held is not None:
+            self._telemetry_encoder_update(held[0], None, held[1])
 
 
     def _telemetry_encoder_printing(self):
@@ -1038,9 +1039,9 @@ class MmuSyncFeedback:
             encoder[-1] = 1
         if not self.mmu_unit.has_buffer():
             held, self._telemetry_encoder_held = self._telemetry_encoder_held, None
-            self._telemetry_encoder_update(held or 0., marks, encoder)
-            if held is not None:
-                self._telemetry_encoder_update(0.)
+            self._telemetry_encoder_update(held[0] if held else 0., marks, encoder)
+            if held:
+                self._telemetry_encoder_update(0., None, held[1])
             return
         numbers = list(self._telemetry_history[-1][2])
         numbers[TELEMETRY_COLUMNS.index('d_mm')] = 0.
