@@ -443,7 +443,9 @@ class MmuSyncFeedback:
                 'enabled': bool(self.p.flowguard_enabled),
             })
             # The controller forgets a trip at its next update. A front end goes on showing what
-            # paused the print for as long as it is paused
+            # paused the print for as long as it is paused. 'source' says which detector tripped,
+            # 'buffer' or 'encoder', and is empty while nothing has
+            flowguard_status['source'] = 'buffer' if flowguard_status.get('trigger') else ''
             if self.flowguard_trip and not flowguard_status.get('trigger') and self._trip_held():
                 flowguard_status.update(self.flowguard_trip)
             if self.mmu_unit.has_encoder():
@@ -468,13 +470,18 @@ class MmuSyncFeedback:
 
         # Encoder flowguard only
         elif self.mmu_unit.has_encoder():
-            status.update({
-                'flowguard': {
-                    'active': self.flowguard_active,
-                    'enabled': self.p.flowguard_enabled,
-                    'encoder_mode': self.p.flowguard_encoder_mode,
-                }
-            })
+            flowguard_status = {
+                'active': self.flowguard_active,
+                'enabled': self.p.flowguard_enabled,
+                'encoder_mode': self.p.flowguard_encoder_mode,
+                'trigger': '',
+                'reason': '',
+                'source': '',
+            }
+            # The encoder's clog, held as a buffer's trip is
+            if self.flowguard_trip and self._trip_held():
+                flowguard_status.update(self.flowguard_trip)
+            status.update({'flowguard': flowguard_status})
 
         return status
 
@@ -745,7 +752,7 @@ class MmuSyncFeedback:
 
                 if sensor is not None and sensor.runout_helper.sensor_enabled:
                     self.mmu.flowguard_trip_reason = f_reason
-                    self.flowguard_trip = {'trigger': f_trigger, 'reason': f_reason}
+                    self.flowguard_trip = {'trigger': f_trigger, 'reason': f_reason, 'source': 'buffer'}
                     sensor.runout_helper.note_clog_tangle(f_trigger)
                 elif sensor is not None:
                     self.mmu.log_debug(
@@ -1030,8 +1037,14 @@ class MmuSyncFeedback:
         update the controller trips on: the handler that calls this has turned FlowGuard off by then,
         and the encoder, which was watching or it could not have fired, would say that it is not. An
         encoder with no buffer makes an update of its own when it is disarmed: the handler holds that
-        (`telemetry_encoder_trip_scope`), the trip carries its movement, and it follows the trip."""
-        if not self.mmu_unit.has_encoder() or not self._telemetry_history:
+        (`telemetry_encoder_trip_scope`), the trip carries its movement, and it follows the trip.
+        A clog is also held for status, as a buffer's trip is, with the detector it was. A runout is
+        not: it is no trip of FlowGuard's, and the print may carry on from another gate."""
+        if not self.mmu_unit.has_encoder():
+            return
+        if trigger == 'clog':
+            self.flowguard_trip = {'trigger': str(trigger), 'reason': str(reason), 'source': 'encoder'}
+        if not self._telemetry_history:
             return
         marks = dict(trigger=str(trigger), reason=str(reason), source='encoder')
         encoder = self._telemetry_encoder()
