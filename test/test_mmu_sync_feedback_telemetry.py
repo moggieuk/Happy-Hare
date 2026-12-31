@@ -709,13 +709,39 @@ class TestEncoderAloneTelemetry(unittest.TestCase):
         self.assertEqual((record['trigger'], record['source']), ('clog', 'encoder'))
         self.assertEqual(len(record['v']), len(self.columns))
 
-    def test_its_trip_says_the_encoder_was_watching_though_it_has_been_turned_off(self):
+    def test_a_clog_is_marked_before_the_update_that_says_the_encoder_was_turned_off(self):
+        # The runout handler turns the encoder's detection off before it knows what the runout is. The
+        # trip is still said first, while the encoder is said to be watching, and never as a reactivation
+        from extras.mmu.mmu_utils import MmuError
+        self.mmu.filament_monitoring_enabled = True
         self.sf.activate_flowguard(self.now())
-        self.sf.deactivate_flowguard(self.now())
-        self.sf.telemetry_encoder_trip('clog', 'why')
-        record = self.capture.records[-1]
-        self.assertEqual(record['trigger'], 'clog')
-        self.assertEqual(record['v'][self.columns.index('enc_active')], 1)
+        self.sf._handle_encoder_movement(self.now(), 4.)
+        before = len(self.flow())
+        with patch.object(self.mmu, 'check_filament_runout', return_value=False), \
+                patch.object(self.mmu, '_save_toolhead_position_and_park'), \
+                patch.object(self.mmu, 'tool_selected', 0), patch.object(self.mmu, 'filament_pos', 10):
+            with self.assertRaises(MmuError):
+                self.mmu._runout(sensor="Encoder")
+        after = [r for r in self.flow()[before:] if r['event'] == 'sync_feedback']
+        self.assertEqual([(r.get('trigger'), self.value(r['v'], 'enc_active')) for r in after[:2]],
+                         [('clog', 1), (None, 0)])
+        # A consumer that joins later is given the same order, and the movement the trip carries is the
+        # disarming update's own
+        history = self.sf.telemetry_history()
+        column = lambda name: [row[2 + self.columns.index(name)] for row in history['rows'][:4]]
+        self.assertEqual(column('enc_active'), [1, 1, 1, 0])
+        self.assertEqual(column('d_mm')[2:], [self.value(after[0]['v'], 'd_mm'), 0])
+        self.assertEqual(history['marks'][0]['row'], 2)
+
+    def test_a_runout_that_is_not_the_encoders_still_says_the_encoder_was_turned_off(self):
+        self.mmu.filament_monitoring_enabled = True
+        self.sf.activate_flowguard(self.now())
+        with self.mmu.wrap_suspend_filament_monitoring():
+            last = self.flow()[-1]
+            self.assertEqual(self.value(last['v'], 'enc_active'), 0)
+        with self.sf.telemetry_encoder_trip_scope(True):
+            pass
+        self.assertEqual(self.sf._telemetry_encoder_held, None)
 
     def test_nothing_is_recorded_with_the_encoders_detection_off(self):
         self.sf.p.flowguard_encoder_mode = 0

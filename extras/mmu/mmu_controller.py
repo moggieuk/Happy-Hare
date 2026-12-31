@@ -4969,7 +4969,9 @@ class MmuController(MmuFilamentMovement):
         # handle, so a second sensor reporting it later can be recognized as a duplicate
         self.runout_last_handled_time = self.reactor.monotonic()
 
-        with self.wrap_suspend_filament_monitoring(): # Don't want runout accidentally triggering during handling
+        # The encoder's own trip is marked in telemetry before the update that says it was disarmed
+        trip_scope = self.mmu_unit().sync_feedback.telemetry_encoder_trip_scope(sensor == "Encoder")
+        with trip_scope, self.wrap_suspend_filament_monitoring(): # Don't want runout accidentally triggering during handling
             self.is_handling_runout = (event_type == "runout") # Best starting assumption
             self._save_toolhead_position_and_park('runout') # includes "clog" and "tangle"
 

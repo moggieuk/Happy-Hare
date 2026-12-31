@@ -319,7 +319,8 @@ then also says `encoder`: its `name`, `desired_headroom` and `detection_mode`. W
 one update of its own marks it: `trigger` (`clog`, or `runout` where the gate was found empty), `reason` and
 `source: encoder`, with the controller's numbers as they last were and no movement. Each detector is said there as it
 was when the encoder tripped (`enc_active` 1, `active` as the last update had it), though FlowGuard has been turned
-off by the time the update is made. A trip with no `source` is the
+off by the time the update is made. Where the encoder has no buffer beside it, the update that says it was disarmed
+(`enc_active` 0) follows the trip and never comes before it. A trip with no `source` is the
 sync controller's.
 
 A unit with an encoder and no buffer has no sync controller, and makes these updates itself: `sync_feedback` with
