@@ -668,12 +668,40 @@ class MmuSensorManager:
 
     def check_for_runout(self):
         """
-        Return True if any sensor in the filament path reports runout.
-        Returns None if no sensors are available.
+        Return True if any sensor in the filament path reports runout, False if the sensors
+        rule a runout out, and None if they cannot say (which includes having none).
+
+        Without an encoder any sensor that sees filament rules a runout out. With one, only
+        a sensor between the spool and the encoder does: the encoder stops once the end of
+        the filament has passed it, and what is beyond it (the bowden, the extruder and the
+        toolhead) is then still full, so a sensor there sees filament in a runout as well.
         """
-        sensors = self.get_sensors_before(FILAMENT_POS_LOADED, self.mmu.gate_selected)
+        gate = self.mmu.gate_selected
+        sensors = self.get_sensors_before(FILAMENT_POS_LOADED, gate)
         if all(state is None for state in sensors.values()): return None
-        return any(state is False for state in sensors.values())
+        if any(state is False for state in sensors.values()): return True
+        if gate < 0 or not self.mmu.has_encoder(): return False
+        if any(sensors.get(name) for name in self._sensors_before_encoder(gate)): return False
+        return None
+
+
+    def _sensors_before_encoder(self, gate):
+        """
+        The sensors of a gate's path known to sit between the spool and the encoder. The
+        entry sensor always does. The gate's exit sensor and the shared exit do when they
+        are placed by gate_endstop_to_encoder: positive when the encoder is after the gate
+        homing endstop, and the gate's own exit sensor is before the shared one. A sensor
+        whose place is not known (the distance is 0, or measured from something else) is
+        left out, and so is anything from the shared exit on when the encoder is before it.
+        """
+        p = self.mmu.mmu_unit(gate).p
+        names = [SENSOR_ENTRY_PREFIX]
+        if p.gate_endstop_to_encoder > 0:
+            if p.gate_homing_endstop in (SENSOR_EXIT_PREFIX, SENSOR_SHARED_EXIT):
+                names.append(SENSOR_EXIT_PREFIX)
+            if p.gate_homing_endstop == SENSOR_SHARED_EXIT:
+                names.append(SENSOR_SHARED_EXIT)
+        return names
 
 
     def confirm_loaded(self):

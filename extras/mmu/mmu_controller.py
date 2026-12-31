@@ -4989,17 +4989,31 @@ class MmuController(MmuFilamentMovement):
 
             # Check for clog/tangle by looking for filament at the gate (or in the encoder)
             if event_type is None:
-                if not self.check_filament_runout():
+                runout = self.check_filament_runout()
+                if not runout:
+                    # With an encoder and no sensor that can say, the gear was buzzed and could not move
+                    # the encoder: the spool may have run out, or the filament is there and stuck. That
+                    # is not enough to call the gate empty and change spools on, so it is left to the user
+                    unsure = runout is None and self.has_encoder()
                     if self.has_encoder():
                         if sensor == "Encoder":
-                            self.mmu_unit().sync_feedback.telemetry_encoder_trip(
-                                'clog', "Encoder saw no filament movement over %.1f mm of extrusion "
-                                "(triggering parameter: flowguard_encoder_max_motion)"
-                                % self.encoder().get_clog_detection_length())
-                        self.encoder().note_clog_detection_length()
+                            reason = ("Encoder saw no filament movement over %.1f mm of extrusion "
+                                      "(triggering parameter: flowguard_encoder_max_motion)"
+                                      % self.encoder().get_clog_detection_length())
+                            if unsure:
+                                reason += ". The gear could not move the filament either: the spool may have run out"
+                            self.mmu_unit().sync_feedback.telemetry_encoder_trip('clog', reason)
+                        if not unsure:
+                            self.encoder().note_clog_detection_length()
                     # Eliminate runout
                     event_type = "clog/tangle"
                     self.is_handling_runout = False
+                    if unsure:
+                        raise MmuError(
+                            "A runout or clog/tangle has been detected on %s and requires manual intervention" % where,
+                            hint="Check whether the spool for %s has run out, the nozzle and extruder for a clog "
+                                 "and the spool for a tangle, %s" % (self.gate_name(), HINT_RELOAD)
+                        )
                     raise MmuError(
                         "A clog/tangle has been detected on %s and requires manual intervention" % where,
                         hint="Check the nozzle and extruder for a clog and the spool for %s for a tangle, %s"
