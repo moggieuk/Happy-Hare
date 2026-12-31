@@ -796,9 +796,8 @@ class EncoderTripTestCase(unittest.TestCase):
       1. a sensor on the path that sees no filament: a runout
       2. a sensor between the spool and the encoder that sees filament: not a runout
       3. the gear is buzzed and the encoder moves: filament is there, so not a runout
-      4. the gear is buzzed and the encoder stays still: not known. The spool may have run
-         out, or the gear cannot move filament that is there, so the print is paused and
-         the gate is left as it was: nothing but a sensor that sees no filament changes spools
+      4. the gear is buzzed and the encoder stays still: a runout. It is what a still
+         encoder nearly always is, though filament the gear cannot move looks the same
 
     A sensor past the encoder that sees filament says nothing: the encoder stops once the end
     of the filament has passed it, and the bowden beyond is then still full.
@@ -829,7 +828,7 @@ class EncoderTripTestCase(unittest.TestCase):
     def trip(self, fault=None):
         """Trip with the spool exhausted (the end of the filament just past the encoder),
         the filament jammed where it is so that the gear slips, or neither: a clog the gear
-        can still move the filament against. Returns 'runout', 'clog' or 'unsure'."""
+        can still move the filament against. Returns 'runout' or 'clog'."""
         if fault == 'exhausted':
             self.fil.exhaust(0, at=self.fil.layout['mmu_encoder'] + 20.0)
         elif fault == 'jammed':
@@ -838,16 +837,13 @@ class EncoderTripTestCase(unittest.TestCase):
         before = len(self.hh.errors)
         self.hh.run_gcode('MMU_TEST_RUNOUT')
         said = ' '.join(self.hh.errors[before:]).lower()
-        verdicts = {'a runout has been detected': 'runout',
-                    'a clog/tangle has been detected': 'clog',
-                    'a runout or clog/tangle has been detected': 'unsure'}
-        found = [verdict for text, verdict in verdicts.items() if text in said]
-        self.assertEqual(len(found), 1, said)
+        runout = 'a runout has been detected' in said
+        self.assertNotEqual(runout, 'a clog/tangle has been detected' in said, said)
         # Only a runout marks the gate empty and changes spools
-        self.assertEqual(self.mmu.gate_status[0], GATE_EMPTY if found[0] == 'runout' else GATE_AVAILABLE)
-        if found[0] != 'runout':
+        self.assertEqual(self.mmu.gate_status[0], GATE_EMPTY if runout else GATE_AVAILABLE)
+        if not runout:
             self.assertEqual(self.mmu.gate_selected, 0)
-        return found[0]
+        return 'runout' if runout else 'clog'
 
 
 class TestEncoderAfterTheSharedExit(EncoderTripTestCase):
@@ -886,16 +882,16 @@ class TestEncoderBeforeTheSharedExitWithNoEntrySensor(EncoderTripTestCase):
     PROFILE = 'qidi_plus4_encoder_per_gate'
     OFF = ('mmu_entry_0',)
 
-    def test_an_exhausted_spool_is_not_called_a_clog_though_sensors_past_the_encoder_see_filament(self):
+    def test_an_exhausted_spool_is_a_runout_though_sensors_past_the_encoder_see_filament(self):
         self.assertTrue(self.hh.sensor('mmu_shared_exit').present)
-        self.assertEqual(self.trip('exhausted'), 'unsure')
+        self.assertEqual(self.trip('exhausted'), 'runout')
 
     def test_a_clog_is_a_clog_because_the_gear_moves_the_encoder(self):
         self.assertEqual(self.trip(), 'clog')
 
-    def test_a_hard_jam_does_not_change_spools(self):
+    def test_a_hard_jam_cannot_be_told_from_a_runout(self):
         """The gear slips, the encoder stays still and no sensor says otherwise."""
-        self.assertEqual(self.trip('jammed'), 'unsure')
+        self.assertEqual(self.trip('jammed'), 'runout')
 
 
 class TestEncoderWithSensorsOnlyPastIt(EncoderTripTestCase):
@@ -903,8 +899,10 @@ class TestEncoderWithSensorsOnlyPastIt(EncoderTripTestCase):
     PROFILE = 'ercf_mmu_cutter'
     OFF = ('mmu_entry_0',)
 
-    def test_an_exhausted_spool_is_not_called_a_clog_and_does_not_change_spools(self):
-        self.assertEqual(self.trip('exhausted'), 'unsure')
+    def test_an_exhausted_spool_is_a_runout_and_swaps(self):
+        self.assertEqual(self.trip('exhausted'), 'runout')
+        self.assertEqual(self.mmu.gate_selected, 1)
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
 
     def test_a_clog_is_a_clog_because_the_gear_moves_the_encoder(self):
         self.assertEqual(self.trip(), 'clog')
@@ -915,23 +913,16 @@ class TestEncoderAlone(EncoderTripTestCase):
     PROFILE = 'ercf_mmu_cutter'
     OFF = ('mmu_entry_0', 'extruder', 'toolhead')
 
-    def test_an_exhausted_spool_is_not_called_a_clog_and_does_not_change_spools(self):
-        self.assertEqual(self.trip('exhausted'), 'unsure')
+    def test_an_exhausted_spool_is_a_runout_and_swaps(self):
+        self.assertEqual(self.trip('exhausted'), 'runout')
+        self.assertEqual(self.mmu.gate_selected, 1)
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
 
     def test_a_clog_is_a_clog_because_the_gear_moves_the_encoder(self):
         self.assertEqual(self.trip(), 'clog')
 
-    def test_a_hard_jam_does_not_change_spools(self):
-        self.assertEqual(self.trip('jammed'), 'unsure')
-
-    def test_what_is_not_known_is_held_in_status_as_the_encoders_clog_that_may_be_a_runout(self):
-        self.fil.exhaust(0, at=self.fil.layout['mmu_encoder'] + 20.0)
-        self.hh.settle()
-        with self.assertRaisesRegex(Exception, 'A runout or clog/tangle has been detected'):
-            self.mmu._runout(sensor='Encoder')
-        trip = self.mmu.mmu_unit().sync_feedback.flowguard_trip
-        self.assertEqual((trip['trigger'], trip['source']), ('clog', 'encoder'))
-        self.assertIn('may have run out', trip['reason'])
+    def test_a_hard_jam_cannot_be_told_from_a_runout(self):
+        self.assertEqual(self.trip('jammed'), 'runout')
 
 
 if __name__ == '__main__':

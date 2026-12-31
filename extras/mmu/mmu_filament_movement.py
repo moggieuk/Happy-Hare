@@ -4207,12 +4207,13 @@ class MmuFilamentMovement:
         Check whether filament runout has been detected.
 
         The sensors are asked first. Where they cannot say and there is an encoder, the gear is
-        buzzed: an encoder that moves has filament in it, which is not a runout. One that stays
-        still settles nothing. The end of the filament may have passed it, or the gear may not be
-        able to move filament that is there (a jam, stripped filament), so that is not known.
+        buzzed: an encoder that moves has filament in it, which is not a runout, and one that
+        stays still is taken to be one, the end of the filament having passed it. That is what
+        it nearly always is, though the same is seen where the gear cannot move filament that is
+        there (stripped filament, a gear that does not grip) or the encoder does not read.
 
         Returns:
-            bool or None: True when runout is detected, False when filament is present, or None when it is not known.
+            bool or None: True when runout is detected, False when filament is present, or None when no test is possible.
         """
         self.log_debug("Checking for runout...")
         runout = self.sensor_manager.check_for_runout()
@@ -4220,9 +4221,9 @@ class MmuFilamentMovement:
             self.selector().filament_drive() # Prevent accidental encoder movement by griping early
             detected = self.buzz_gear_motor()
             self.log_debug("Filament %s in encoder after buzzing gear motor" % ("detected" if detected else "not detected"))
-            runout = False if detected else None
+            runout = not detected
         if runout is None:
-            self.log_debug("No sensor can say whether this is a runout")
+            self.log_debug("No sensors that can say!")
         return runout
 
 
