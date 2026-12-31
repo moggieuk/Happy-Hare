@@ -29,6 +29,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from test.hh import profiles, session
 from test.hh.filament import TIP_PARKED
@@ -786,6 +787,28 @@ class TestAutoGroupsGateCheck(AutoGroupsTestCase):
         self.set_gate(1, 'PETG', 'ff0000')
         self.hh.run_gcode('MMU_CHECK_GATE TOOLS=0')
         self.assertEqual(self.gate_maps.ttg_map[0], 3, 'T0 should have been substituted to gate 3 (PLA ff0000)')
+
+
+class TestRunoutJudgedByTheEncoder(unittest.TestCase):
+    """With no sensor on the filament's path to ask, the gear is buzzed and the encoder says whether filament
+    is there: an encoder that does not move is a runout, and one that moves is not."""
+
+    def setUp(self):
+        self.hh = session('ercf_mmu_cutter')
+        self.addCleanup(self.hh.close)
+        self.hh.boot(calibrate=True, selected_gate=0)
+        self.mmu = self.hh.mmu
+
+    def check(self, encoder_moved):
+        with patch.object(self.mmu.sensor_manager, 'check_for_runout', return_value=None), \
+                patch.object(self.mmu, 'buzz_gear_motor', return_value=encoder_moved):
+            return self.mmu.check_filament_runout()
+
+    def test_an_encoder_that_does_not_move_is_a_runout(self):
+        self.assertTrue(self.check(encoder_moved=False))
+
+    def test_an_encoder_that_moves_is_not_a_runout(self):
+        self.assertFalse(self.check(encoder_moved=True))
 
 
 if __name__ == '__main__':

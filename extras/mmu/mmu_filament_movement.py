@@ -4213,7 +4213,7 @@ class MmuFilamentMovement:
         runout = self.sensor_manager.check_for_runout()
         if runout is None and self.has_encoder():
             self.selector().filament_drive() # Prevent accidental encoder movement by griping early
-            detected = not self.buzz_gear_motor()
+            detected = self.buzz_gear_motor()
             self.log_debug("Filament %s in encoder after buzzing gear motor" % ("detected" if detected else "not detected"))
             runout = not detected
         if runout is None:
