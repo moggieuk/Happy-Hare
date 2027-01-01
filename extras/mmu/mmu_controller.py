@@ -5009,7 +5009,7 @@ class MmuController(MmuFilamentMovement):
                     # We definitely have a filament runout
                     if sensor == "Encoder" and self.has_encoder():
                         self.mmu_unit().sync_feedback.telemetry_encoder_trip(
-                            'runout', "Encoder saw no filament movement and the gate is empty")
+                            'runout', "Encoder saw no filament movement and the gate is presumed empty")
                     type_str = event_type = "runout"
                     self.is_handling_runout = True # Will remain true until complete and continue or resume after error
 
