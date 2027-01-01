@@ -385,6 +385,7 @@ if !MULTI_UNIT_ENTRY_POINT
   comment "_"
   source "Kconfig.endstops"         # Important endstops and load/unload distances
   source "Kconfig.preload_eject"    # Gate preloading/ejection
+  source "Kconfig.endless_spool"    # Which sensors may start an EndlessSpool swap
   comment "_"
   if !MULTI_UNIT
     source "Kconfig.options"        # Main software options

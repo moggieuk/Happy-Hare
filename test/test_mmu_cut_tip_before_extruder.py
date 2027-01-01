@@ -260,8 +260,11 @@ class TestCutBeforeEntrySensor(BeforeExtruderCutCase):
 
     def test_extruder_only_cut_on_runout_pauses_though_the_sensor_is_clear(self):
         # The clear sensor proves the cut, not that the fragment cleared the gears
+        # Only a runout seen at the MMU entry still cuts: any other forms the built-in tip instead
         self.mmu.is_handling_runout = True
+        self.mmu.runout_sensor = 'mmu_entry'
         self.addCleanup(setattr, self.mmu, 'is_handling_runout', False)
+        self.addCleanup(setattr, self.mmu, 'runout_sensor', None)
         self.hh.run_gcode('MMU_UNLOAD EXTRUDER_ONLY=1')
         self.assertTrue(any("cut fragment may be left in the extruder gears" in e for e in self.hh.errors), self.hh.errors)
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_END_BOWDEN)
@@ -344,8 +347,11 @@ class TestCutVerifiedByEncoder(BeforeExtruderCutCase):
         self.assertIn('G1 E1.0 F180.0', [line.split('#')[0].strip() for line in executed])
 
     def test_extruder_only_cut_on_runout_pauses_for_the_fragment(self):
+        # Only a runout seen at the MMU entry still cuts: any other forms the built-in tip instead
         self.mmu.is_handling_runout = True
+        self.mmu.runout_sensor = 'mmu_entry'
         self.addCleanup(setattr, self.mmu, 'is_handling_runout', False)
+        self.addCleanup(setattr, self.mmu, 'runout_sensor', None)
         self.hh.run_gcode('MMU_UNLOAD EXTRUDER_ONLY=1')
         self.assertTrue(any("cut fragment may be left in the extruder gears" in e for e in self.hh.errors), self.hh.errors)
         self.assertNotIn('Fast unloading move through bowden', self.traces())

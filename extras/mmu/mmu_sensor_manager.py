@@ -704,6 +704,20 @@ class MmuSensorManager:
         return names
 
 
+    def sensors_contradicting_runout(self, sensor, gate):
+        """
+        Return the names of sensors nearer the spool than the named one (mmu_exit, mmu_shared_exit,
+        extruder or toolhead) that still detect filament. The filament end cannot have reached a sensor
+        while one before it is still triggered, so any name returned means the runout is not to be believed.
+        Sensors nearer the nozzle say nothing, since filament there is normal.
+        """
+        path = list(self._get_sensors(-1, gate, lambda p, pc: True).items()) # In filament path order, entry sensor included
+        names = [name for name, _ in path]
+        if sensor not in names:
+            return []
+        return [name for name, state in path[:names.index(sensor)] if state is True]
+
+
     def confirm_loaded(self):
         """
         Raise an error if any sensor in the filament path fails to detect filament.

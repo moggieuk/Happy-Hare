@@ -300,6 +300,15 @@ class MmuUnitParameters(TunableParametersBase):
 
     # An encoder per gate sits on its gate's own path, so before the point where the gates merge
 
+    def _validate_endless_spool_runout_sensors(self, value):
+        for sensor in value:
+            if sensor in (SENSOR_EXTRUDER_ENTRY, SENSOR_TOOLHEAD):
+                raise ValueError(
+                    "can't include '%s': a runout seen there has the filament end at the toolhead, "
+                    "which EndlessSpool can't recover from" % sensor)
+            if sensor not in ENDLESS_SPOOL_RUNOUT_SENSORS:
+                raise ValueError("unknown sensor '%s'. Options are: %s" % (sensor, ", ".join(ENDLESS_SPOOL_RUNOUT_SENSORS)))
+
     def _validate_gate_endstop_to_encoder(self, value, endstop=None):
         if (value >= 0 and (endstop or self.gate_homing_endstop) == SENSOR_SHARED_EXIT
                 and len(getattr(self._mmu_unit, 'encoders', ())) > 1):
@@ -442,6 +451,9 @@ class MmuUnitParameters(TunableParametersBase):
         ParamSpec('tangle_prevention_enabled',        'int',       1, section="SYNC FEEDBACK BUFFER", limits=dict(minval=0, maxval=1),       guard=_guard_has_buffer, fmt="%d"),
         ParamSpec('tangle_prevention_threshold',      'float',   0.3, section="SYNC FEEDBACK BUFFER", limits=dict(minval=0.2, maxval=0.9),   guard=_guard_has_buffer, fmt="%.2f"),
         ParamSpec('tangle_prevention_release',        'float',   0.2, section="SYNC FEEDBACK BUFFER", limits=dict(minval=0.15, maxval=0.8),  guard=_guard_has_buffer, fmt="%.2f"),
+
+        # EndlessSpool - which of this unit's sensors may start a swap when they see a runout
+        ParamSpec('endless_spool_runout_sensors',     'list',  ENDLESS_SPOOL_RUNOUT_SENSORS, section="ENDLESS SPOOL", validator=_validate_endless_spool_runout_sensors),
 
         # FlowGuard
         ParamSpec('flowguard_enabled',                'int',       1, section="FLOWGUARD", limits=dict(minval=0, maxval=1), on_change=_on_flowguard_enabled, fmt="%d"),

@@ -161,8 +161,9 @@ menu "Tip Forming / Cutting"
     config CHOICE_FORM_TIP_MACRO_SLICER
       bool "None [[DIM]]/ slicer only[[/DIM]]"
       help
-        Happy Hare never forms or cuts a tip. The slicer forms the tip
-        during a print and nothing is done outside a print.
+        No macro is run. The slicer forms the tip during a print. Outside
+        a print Happy Hare forms a simple built-in tip with a short
+        retract, so the filament isn't pulled straight from the nozzle.
 
     config CHOICE_FORM_TIP_MACRO_OTHER
       bool "Other / manually entered macro"
