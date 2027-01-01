@@ -788,5 +788,142 @@ class TestAutoGroupsGateCheck(AutoGroupsTestCase):
         self.assertEqual(self.gate_maps.ttg_map[0], 3, 'T0 should have been substituted to gate 3 (PLA ff0000)')
 
 
+class EncoderTripTestCase(unittest.TestCase):
+    """
+    What is made of an encoder's trip, which does not say whether the spool ran out or the
+    filament stopped. It is judged in this order:
+
+      1. a sensor on the path that sees no filament: a runout
+      2. a sensor between the spool and the encoder that sees filament: not a runout
+      3. the gear is buzzed and the encoder moves: filament is there, so not a runout
+      4. the gear is buzzed and the encoder stays still: a runout. It is what a still
+         encoder nearly always is, though filament the gear cannot move looks the same
+
+    A sensor past the encoder that sees filament says nothing: the encoder stops once the end
+    of the filament has passed it, and the bowden beyond is then still full.
+
+    Each test loads T0 in the simulator, gives the filament its fault and trips, with gate 1
+    in the same EndlessSpool group to swap to.
+    """
+    PROFILE = None
+    OFF = ()                    # sensors disabled once the tool is loaded
+
+    def setUp(self):
+        self.hh = session(self.PROFILE)
+        self.addCleanup(self.hh.close)
+        self.hh.boot(calibrate=True)
+        self.fil = self.hh.filament()
+        self.mmu = self.hh.mmu
+        for gate in (0, 1):
+            self.hh.place_filament(gate, position=TIP_AT_GATE)
+            self.hh.run_gcode('MMU_PRELOAD GATE=%d' % gate)
+        self.hh.heat_extruder(220)
+        self.hh.run_gcode('MMU_ENDLESS_SPOOL GROUPS=%s ENABLE=1'
+                          % ','.join(['1'] * self.mmu.num_gates))
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
+        for name in self.OFF:
+            self.hh.run_gcode('SET_FILAMENT_SENSOR SENSOR=%s ENABLE=0' % name)
+
+    def trip(self, fault=None):
+        """Trip with the spool exhausted (the end of the filament just past the encoder),
+        the filament jammed where it is so that the gear slips, or neither: a clog the gear
+        can still move the filament against. Returns 'runout' or 'clog'."""
+        if fault == 'exhausted':
+            self.fil.exhaust(0, at=self.fil.layout['mmu_encoder'] + 20.0)
+        elif fault == 'jammed':
+            self.fil.jam(0, ahead=self.fil.tip[0], behind=self.fil.tip[0])
+        self.hh.settle()
+        before = len(self.hh.errors)
+        self.hh.run_gcode('MMU_TEST_RUNOUT')
+        said = ' '.join(self.hh.errors[before:]).lower()
+        runout = 'a runout has been detected' in said
+        self.assertNotEqual(runout, 'a clog/tangle has been detected' in said, said)
+        # Only a runout marks the gate empty and changes spools
+        self.assertEqual(self.mmu.gate_status[0], GATE_EMPTY if runout else GATE_AVAILABLE)
+        if not runout:
+            self.assertEqual(self.mmu.gate_selected, 0)
+        return 'runout' if runout else 'clog'
+
+
+class TestEncoderAfterTheSharedExit(EncoderTripTestCase):
+    """Tradrack with a Binky: the shared exit is the gate endstop and the encoder is after it,
+    so the shared exit is between the spool and the encoder and can say either way."""
+    PROFILE = 'tradrack_encoder'
+
+    def test_an_exhausted_spool_is_a_runout_and_swaps(self):
+        self.assertEqual(self.trip('exhausted'), 'runout')
+        self.assertEqual(self.mmu.gate_selected, 1)
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
+
+    def test_a_hard_jam_is_a_clog_because_the_shared_exit_sees_filament(self):
+        self.assertEqual(self.trip('jammed'), 'clog')
+        self.assertEqual(self.mmu.gate_selected, 0)
+
+    def test_a_clog_is_a_clog(self):
+        self.assertEqual(self.trip(), 'clog')
+
+
+class TestEncoderBeforeTheSharedExit(EncoderTripTestCase):
+    """An encoder on each gate, before the gates merge: the gate's entry sensor is the only
+    one between the spool and the encoder."""
+    PROFILE = 'qidi_plus4_encoder_per_gate'
+
+    def test_an_exhausted_spool_is_a_runout(self):
+        self.assertEqual(self.trip('exhausted'), 'runout')
+
+    def test_a_hard_jam_is_a_clog_because_the_entry_sensor_sees_filament(self):
+        self.assertEqual(self.trip('jammed'), 'clog')
+
+
+class TestEncoderBeforeTheSharedExitWithNoEntrySensor(EncoderTripTestCase):
+    """The same machine with nothing between the spool and the encoder: the shared exit and the
+    extruder's sensor are past it, still see filament, and settle nothing."""
+    PROFILE = 'qidi_plus4_encoder_per_gate'
+    OFF = ('mmu_entry_0',)
+
+    def test_an_exhausted_spool_is_a_runout_though_sensors_past_the_encoder_see_filament(self):
+        self.assertTrue(self.hh.sensor('mmu_shared_exit').present)
+        self.assertEqual(self.trip('exhausted'), 'runout')
+
+    def test_a_clog_is_a_clog_because_the_gear_moves_the_encoder(self):
+        self.assertEqual(self.trip(), 'clog')
+
+    def test_a_hard_jam_cannot_be_told_from_a_runout(self):
+        """The gear slips, the encoder stays still and no sensor says otherwise."""
+        self.assertEqual(self.trip('jammed'), 'runout')
+
+
+class TestEncoderWithSensorsOnlyPastIt(EncoderTripTestCase):
+    """An ERCF with extruder and toolhead sensors and no gate sensor."""
+    PROFILE = 'ercf_mmu_cutter'
+    OFF = ('mmu_entry_0',)
+
+    def test_an_exhausted_spool_is_a_runout_and_swaps(self):
+        self.assertEqual(self.trip('exhausted'), 'runout')
+        self.assertEqual(self.mmu.gate_selected, 1)
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
+
+    def test_a_clog_is_a_clog_because_the_gear_moves_the_encoder(self):
+        self.assertEqual(self.trip(), 'clog')
+
+
+class TestEncoderAlone(EncoderTripTestCase):
+    """An ERCF with no sensor to ask: the gear is buzzed and the encoder decides."""
+    PROFILE = 'ercf_mmu_cutter'
+    OFF = ('mmu_entry_0', 'extruder', 'toolhead')
+
+    def test_an_exhausted_spool_is_a_runout_and_swaps(self):
+        self.assertEqual(self.trip('exhausted'), 'runout')
+        self.assertEqual(self.mmu.gate_selected, 1)
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
+
+    def test_a_clog_is_a_clog_because_the_gear_moves_the_encoder(self):
+        self.assertEqual(self.trip(), 'clog')
+
+    def test_a_hard_jam_cannot_be_told_from_a_runout(self):
+        self.assertEqual(self.trip('jammed'), 'runout')
+
+
 if __name__ == '__main__':
     unittest.main()
