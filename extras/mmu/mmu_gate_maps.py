@@ -317,17 +317,44 @@ class MmuGateMaps:
         self.auto_group_endless_spool()
 
 
-    # Use post-mmu exit sensors to correct the selected gate.
-    # Returns the unique detected gate index, or None if zero/multiple detected.
     def validate_gate_selected(self):
-        gate = None
-        for g in range(self.num_gates):
-            if self.mmu.sensor_manager.check_all_sensors_before(FILAMENT_POS_START_BOWDEN, g, loading=True) is True:
-                if gate is None:
-                    gate = g
-                else:
+        """Only correct the saved selection when one private exit identifies the feeding lane."""
+        if self.mmu.gate_selected == TOOL_GATE_BYPASS:
+            return None
+
+        sm = self.mmu.sensor_manager
+        paths = [sm.get_sensors_before(FILAMENT_POS_START_BOWDEN, g) for g in range(self.num_gates)]
+        candidates = [g for g, path in enumerate(paths) if path.get(SENSOR_EXIT_PREFIX) is True]
+        if len(candidates) != 1:
+            return None
+
+        gate = candidates[0]
+        path = paths[gate]
+        if not all(path.values()):
+            return None
+
+        unit = self.mmu.mmu_unit(gate)
+        shared = SENSOR_SHARED_EXIT in path
+        if shared:
+            # Another lane with an unreadable exit could own the shared switch.
+            for other in range(unit.first_gate, unit.first_gate + unit.num_gates):
+                if paths[other].get(SENSOR_EXIT_PREFIX) is None:
                     return None
-        return gate
+
+        p = unit.p
+        preload = p.gate_preload_endstop or p.gate_homing_endstop
+        if (self._park_clears_exit(p.gate_homing_endstop, p.gate_parking_distance, shared)
+                and self._park_clears_exit(preload, p.gate_preload_parking_distance, shared)):
+            return gate
+        return None
+
+
+    @staticmethod
+    def _park_clears_exit(endstop, distance, shared):
+        """A forward park can cover a private exit while leaving the shared path clear."""
+        if endstop == SENSOR_EXIT_PREFIX:
+            return shared or distance < 0
+        return shared and endstop == SENSOR_SHARED_EXIT and distance < 0
 
 
     # Remap a tool/gate relationship and gate filament availability

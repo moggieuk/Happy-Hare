@@ -180,6 +180,18 @@ class BypassUnitTestCase(unittest.TestCase):
             self.assertIs(sm.get_sensor_obj(name), sensor)
             self.assertEqual(sm.get_qualified_endstop_name(name), '%s:%s' % (unit.toolhead_wrapper.name, name))
 
+    def test_queries_read_the_requested_toolhead_without_selecting_it(self):
+        hh = self.boot(owner=1)
+        hh.mmu.select_gate(0)
+        sm = hh.mmu.sensor_manager
+        sm.gate_sensors[0]['extruder'].runout_helper.filament_present = False
+        sm.gate_sensors[9]['extruder'].runout_helper.filament_present = True
+        for gate in (9, -2):
+            self.assertIs(sm.get_sensors_after(4, gate)['extruder'], True)
+            self.assertIs(sm.get_all_sensors_for_gate(gate)['extruder'], True)
+        self.assertIs(sm.check_sensor('extruder'), False)
+        self.assertEqual(hh.mmu.gate_selected, 0)
+
     def test_standalone_bypass_returns_to_first_units_extruder_and_sensors(self):
         hh = self.boot()
         hh.mmu.select_gate(9)
