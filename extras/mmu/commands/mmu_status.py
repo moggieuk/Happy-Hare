@@ -343,10 +343,7 @@ class MmuStatusCommand(BaseCommand):
                         f"{{5}}{mmu.p.extruder_form_tip_current}%{{6}}"
                     )
                 else:
-                    lines.append(
-                        "\n- Tip is always formed by Happy Hare with its built-in tip forming "
-                        f"(no 'form_tip_macro'), retracting {mmu.builtin_tip_retract():.1f}mm"
-                    )
+                    lines.append("\n- No tip forming is performed!")
             else:
                 if mmu.p.form_tip_macro:
                     lines.append(
@@ -357,16 +354,12 @@ class MmuStatusCommand(BaseCommand):
                         f"{{5}}{mmu.p.extruder_form_tip_current}%{{6}}"
                     )
                 else:
-                    lines.append(
-                        "\n- Tip is formed by slicer when printing. Otherwise by Happy Hare with its built-in "
-                        f"tip forming (no 'form_tip_macro'), retracting {mmu.builtin_tip_retract():.1f}mm"
-                    )
+                    lines.append("\n- Tip is formed by slicer only when printing")
 
-            if mmu.p.form_tip_macro:
-                lines.append(
-                    "\n- A runout that leaves the filament end past the MMU gear uses the built-in tip forming "
-                    f"instead (retracting {mmu.builtin_tip_retract():.1f}mm) so that the extruder can push the filament back"
-                )
+            lines.append(
+                "\n- A runout that leaves the filament end past the MMU gear uses the built-in tip forming "
+                f"(retracting {mmu.builtin_tip_retract():.1f}mm) so that the extruder can push the filament back"
+            )
             allowed = mmu_unit.p.endless_spool_runout_sensors
             lines.append(
                 "\n- EndlessSpool is attempted after a runout seen by: %s" % (", ".join(allowed) if allowed else "no sensor")

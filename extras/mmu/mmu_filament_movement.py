@@ -3007,10 +3007,12 @@ class MmuFilamentMovement:
             cut_fragment = 0.
             do_form_tip = form_tip if form_tip is not None else FORM_TIP_STANDALONE # Default to standalone
 
-            # The built-in tip stands in where no macro is configured, and for any macro when a runout has left
-            # the filament end past the MMU gear: the extruder must then push it back, so it must not be shortened
+            # The built-in tip stands in for any macro, or for none, when a runout has left the filament end
+            # past the MMU gear: the extruder must then push it back, so it must not be shortened
             gear_lost = self.runout_gear_lost_filament()
-            builtin_tip = gear_lost or not self._macro_name(self.p.form_tip_macro)
+            if do_form_tip == FORM_TIP_STANDALONE and not gear_lost and not self._macro_name(self.p.form_tip_macro):
+                self.log_debug("Tip forming skipped because no 'form_tip_macro' is configured")
+                do_form_tip = FORM_TIP_NONE
 
             if do_form_tip == FORM_TIP_SLICER:
                 # Slicer was responsible for the tip, but the user must set the slicer_tip_park_pos
@@ -3030,9 +3032,9 @@ class MmuFilamentMovement:
                             "Warning: Runout left the filament end past the MMU gear. Using the built-in tip forming "
                             "in place of '%s' because the extruder must push the filament back to the MMU"
                             % self._macro_name(self.p.form_tip_macro))
-                    if builtin_tip:
-                        # Extruder only when the gear has lost the filament, to give it the best chance to reach the gear
-                        detected, cut_fragment = self.form_tip_standalone(extruder_only=(extruder_only or gear_lost), builtin=True)
+                    if gear_lost:
+                        # Extruder only, to give the filament the best chance to reach the gear
+                        detected, cut_fragment = self.form_tip_standalone(extruder_only=True, builtin=True)
                     else:
                         detected, cut_fragment = self.form_tip_standalone(extruder_only=extruder_only)
                     park_pos = -self.drive().get_filament_position()
@@ -3256,7 +3258,7 @@ class MmuFilamentMovement:
             initial_encoder_position = self.get_encoder_distance()
             pushback = self.cut_pushback_length(live=True) if cutting and self.cut_tip_vars() is not None else None
             with self.wrap_extruder_progress(self.formed_tip_from_gears()):
-                park_pos, remaining, reported = self._do_form_tip(builtin=builtin, synced=sync)
+                park_pos, remaining, reported = self._do_form_tip(builtin=builtin)
             measured = self.get_encoder_distance(dwell=None) - initial_encoder_position
 
             # Encoder based validation test
@@ -3423,33 +3425,31 @@ class MmuFilamentMovement:
         return max(0., retract - self.park_retracted_length())
 
 
-    def _form_builtin_tip(self, synced):
+    def _form_builtin_tip(self):
         """
-        Form a simple tip with extruder movement alone, for when no macro is configured or the configured
-        one must not be used. Speeds and distances come from the toolhead geometry and the extruder speeds
+        Form a simple tip with extruder movement alone, for a runout that has left the filament end past the
+        MMU gear. Speeds and distances come from the toolhead geometry and the extruder speeds
         """
         retract = self.builtin_tip_retract()
         slow = self.p.extruder_unload_speed
         fast = 2. * slow
-        motor = "synced" if synced else "extruder"
         self.log_info("Forming tip (built-in, retracting %.1fmm)..." % retract)
         if retract <= 0.:
             return
-        self.move_filament("Built-in tip: retract", -retract, speed=fast, motor=motor, wait=True)
+        self.move_filament("Built-in tip: retract", -retract, speed=fast, motor="extruder", wait=True)
         self.movequeue_dwell(self.BUILTIN_TIP_COOLING_DWELL)
-        self.move_filament("Built-in tip: dip", retract / 2., speed=slow, motor=motor, wait=True)
+        self.move_filament("Built-in tip: dip", retract / 2., speed=slow, motor="extruder", wait=True)
         self.movequeue_dwell(self.BUILTIN_TIP_COOLING_DWELL)
-        self.move_filament("Built-in tip: final retract", -retract / 2., speed=fast, motor=motor, wait=True)
+        self.move_filament("Built-in tip: final retract", -retract / 2., speed=fast, motor="extruder", wait=True)
 
 
-    def _do_form_tip(self, test=False, builtin=False, synced=False):
+    def _do_form_tip(self, test=False, builtin=False):
         """
         Run the configured tip-forming macro and derive park position information from it.
 
         Args:
             test: Whether the result is logged to the console for tuning.
             builtin: Form the built-in tip in place of running the macro.
-            synced: Whether the gear is synced to the extruder, for the built-in tip's moves.
 
         Returns:
             tuple[float, float, bool]: Park position, remaining filament estimate,
@@ -3472,7 +3472,7 @@ class MmuFilamentMovement:
                 cut_vars = None
                 gcode_macro = None
                 if builtin:
-                    self._form_builtin_tip(synced)
+                    self._form_builtin_tip()
                 else:
                     macro_name = self._macro_name(self.p.form_tip_macro)
                     gcode_macro = self.printer.lookup_object(f"gcode_macro {macro_name}", None)

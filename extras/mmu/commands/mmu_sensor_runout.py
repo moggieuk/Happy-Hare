@@ -55,19 +55,21 @@ class MmuSensorRunoutCommand(BaseCommand):
             category=CATEGORY_INTERNAL
         )
 
-    def _believed(self, sensor, raw_sensor):
+    def _check_not_contradicted(self, sensor, raw_sensor):
         """
-        False, with a warning, if a sensor nearer the spool still detects filament: the end can't then have
-        reached this sensor, and a break inside the MMU is implausible, so the sensor is taken to be faulty
+        Raise, to pause, if a sensor nearer the spool still detects filament: the filament end can't then
+        have reached this sensor, so either the filament has broken between them or one of them is faulty.
+        Which it is can't be told, and carrying on would print without filament if the runout is real
         """
         mmu = self.mmu
         contradicting = mmu.sensor_manager.sensors_contradicting_runout(sensor, mmu.gate_selected)
         if contradicting:
-            mmu.log_warning(
-                "Warning: Ignoring runout reported by %s because filament is still detected by: %s. Check the sensor"
-                % (raw_sensor, ", ".join(contradicting)))
-            return False
-        return True
+            raise MmuError(
+                "Filament runout reported by %s on %s (%s) but filament is still detected by: %s\n"
+                "Either the filament has broken or a sensor is faulty. Manual intervention is required"
+                % (raw_sensor, mmu.selected_tool_string(), mmu.gate_name(), ", ".join(contradicting)),
+                hint="Check for broken filament before the %s sensor and check the sensors, %s" % (sensor, HINT_RELOAD)
+            )
 
 
     def _run(self, gcmd):
@@ -141,27 +143,21 @@ class MmuSensorRunoutCommand(BaseCommand):
                             process_runout = True
 
                     elif sensor == SENSOR_SHARED_EXIT and gate is None:
-                        process_runout = self._believed(SENSOR_SHARED_EXIT, raw_sensor)
+                        self._check_not_contradicted(SENSOR_SHARED_EXIT, raw_sensor)
+                        process_runout = True
 
                     elif sensor.startswith(SENSOR_EXIT_PREFIX) and gate == mmu.gate_selected:
-                        process_runout = self._believed(SENSOR_EXIT_PREFIX, raw_sensor)
+                        self._check_not_contradicted(SENSOR_EXIT_PREFIX, raw_sensor)
+                        process_runout = True
 
                     # The filament end is at the toolhead, which nothing can recover from
                     elif sensor.startswith((SENSOR_EXTRUDER_ENTRY, SENSOR_TOOLHEAD)):
                         is_toolhead = sensor.startswith(SENSOR_TOOLHEAD)
-                        where = "in the toolhead" if is_toolhead else "at the extruder entry"
-                        contradicting = mmu.sensor_manager.sensors_contradicting_runout(
-                            SENSOR_TOOLHEAD if is_toolhead else SENSOR_EXTRUDER_ENTRY, mmu.gate_selected)
-                        if contradicting:
-                            raise MmuError(
-                                "Filament runout reported %s on %s (%s) but filament is still detected by: %s\n"
-                                "Either the filament has broken or the '%s' sensor is faulty. Manual intervention is required"
-                                % (where, mmu.selected_tool_string(), mmu.gate_name(), ", ".join(contradicting), sensor),
-                                hint="Check for broken filament between the MMU and the toolhead and check the sensor, " + HINT_RELOAD
-                            )
+                        self._check_not_contradicted(SENSOR_TOOLHEAD if is_toolhead else SENSOR_EXTRUDER_ENTRY, raw_sensor)
                         raise MmuError(
                             "Filament runout occurred %s on %s (%s). Manual intervention is required"
-                            % (where, mmu.selected_tool_string(), mmu.gate_name()),
+                            % ("in the toolhead" if is_toolhead else "at the extruder entry",
+                               mmu.selected_tool_string(), mmu.gate_name()),
                             hint="Find where the filament ended or broke before the extruder, clear it, " + HINT_RELOAD
                         )
 

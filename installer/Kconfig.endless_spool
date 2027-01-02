@@ -18,7 +18,7 @@ depends on MMU_HAS_SENSOR_ENTRY || MMU_HAS_SENSOR_EXIT || MMU_HAS_SENSOR_SHARED_
 
   config BOOL_ENDLESS_SPOOL_RUNOUT_ENTRY
     bool "MMU entry sensor?" if MMU_HAS_SENSOR_ENTRY
-    default y
+    default y if MMU_HAS_SENSOR_ENTRY
     help
       The filament end is still before the MMU gear, so the unload is a
       normal one, with your usual tip forming or cutting.
@@ -26,7 +26,7 @@ depends on MMU_HAS_SENSOR_ENTRY || MMU_HAS_SENSOR_EXIT || MMU_HAS_SENSOR_SHARED_
 
   config BOOL_ENDLESS_SPOOL_RUNOUT_EXIT
     bool "MMU exit sensor?" if MMU_HAS_SENSOR_EXIT
-    default y
+    default y if MMU_HAS_SENSOR_EXIT
     help
       The filament end has left the MMU gear, so the extruder has to push
       it back. A simple built-in tip is formed and nothing is cut.
@@ -34,7 +34,7 @@ depends on MMU_HAS_SENSOR_ENTRY || MMU_HAS_SENSOR_EXIT || MMU_HAS_SENSOR_SHARED_
 
   config BOOL_ENDLESS_SPOOL_RUNOUT_SHARED_EXIT
     bool "MMU shared exit sensor?" if MMU_HAS_SENSOR_SHARED_EXIT
-    default y
+    default y if MMU_HAS_SENSOR_SHARED_EXIT
     help
       The filament end has left the MMU gear, so the extruder has to push
       it back. A simple built-in tip is formed and nothing is cut.
@@ -42,7 +42,7 @@ depends on MMU_HAS_SENSOR_ENTRY || MMU_HAS_SENSOR_EXIT || MMU_HAS_SENSOR_SHARED_
 
   config BOOL_ENDLESS_SPOOL_RUNOUT_ENCODER
     bool "Encoder?" if MMU_HAS_ENCODER
-    default y
+    default y if MMU_HAS_ENCODER
     help
       The filament end has left the MMU gear, so the extruder has to push
       it back. A simple built-in tip is formed and nothing is cut.

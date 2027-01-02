@@ -166,6 +166,7 @@ class MmuController(MmuFilamentMovement):
             self.runout_last_handled_time = self.reactor.monotonic()
         self.is_handling_runout = False # True whilst handling a runout
         self.runout_sensor = None       # Kind of sensor that raised the runout being handled (see runout_sensor_kind())
+        self.runout_past_gear = True    # Whether that runout has left the filament end past the MMU gear
         self.unload_cut_fragment = 0.   # Tip cut fragment while the gcode unload sequence runs
         self.flowguard_trip_reason = None # Detail of the FlowGuard trip that raised the pending clog/tangle
         self.mmu_errors_handled = 0       # Counts handle_mmu_error() calls: a command that handles its own error raises nothing
@@ -686,9 +687,10 @@ class MmuController(MmuFilamentMovement):
     def runout_gear_lost_filament(self):
         """
         True while handling a runout that left the filament end past the MMU gear, so that only the
-        extruder can move it. Only a runout seen by the MMU entry sensor has the end still before the gear
+        extruder can move it. Only a runout seen by the MMU entry sensor can have the end still before the
+        gear, and then only while every sensor after the gear still detects filament (see _runout())
         """
-        return self.is_handling_runout and self.runout_sensor != SENSOR_ENTRY_PREFIX
+        return self.is_handling_runout and self.runout_past_gear
 
 
     def cutter_before_extruder(self):
@@ -4995,6 +4997,13 @@ class MmuController(MmuFilamentMovement):
         with trip_scope, self.wrap_suspend_filament_monitoring(): # Don't want runout accidentally triggering during handling
             self.is_handling_runout = (event_type == "runout") # Best starting assumption
             self.runout_sensor = self.runout_sensor_kind(sensor)
+
+            # The event says where the end was when the sensor tripped. It is handled later, so the sensors
+            # after an entry sensor are read now: one that is clear means the end has since passed the gear
+            passed = []
+            if self.runout_sensor == SENSOR_ENTRY_PREFIX:
+                passed = self.sensor_manager.sensors_clear_after(SENSOR_ENTRY_PREFIX, self.gate_selected)
+            self.runout_past_gear = self.runout_sensor != SENSOR_ENTRY_PREFIX or bool(passed)
             self._save_toolhead_position_and_park('runout') # includes "clog" and "tangle"
 
             type_str = event_type or "runout/clog/tangle"
@@ -5008,6 +5017,15 @@ class MmuController(MmuFilamentMovement):
                 raise MmuError("Filament %s occurred but filament is marked as not loaded(?)\nManual intervention is required" % type_str)
 
             self.log_debug("Issue on tool T%d" % self.tool_selected)
+
+            if any(name in (SENSOR_EXTRUDER_ENTRY, SENSOR_TOOLHEAD) for name in passed):
+                raise MmuError(
+                    "Filament runout detected on %s by %s, and the filament end has already passed: %s\n"
+                    "It is too far from the MMU to be recovered. Manual intervention is required" % (where, sensor, ", ".join(passed)),
+                    hint="Find where the filament ended or broke before the extruder, clear it, " + HINT_RELOAD
+                )
+            if passed:
+                self.log_info("Runout was detected by %s but the filament end has since passed: %s" % (sensor, ", ".join(passed)))
 
             # Check for clog/tangle by looking for filament at the gate (or in the encoder)
             if event_type is None:

@@ -11,12 +11,15 @@
 #                                         any macro, with a warning when it overrides one.
 #   extruder, toolhead                  - at the toolhead. Nothing can recover it: a pause.
 #
-# The built-in tip also stands in wherever no 'form_tip_macro' is configured. Its retract comes
-# from the toolhead geometry so that the end always stays in the extruder gears.
+# The event says where the end was when the sensor tripped, and it is handled later: an entry
+# runout whose end has since cleared a sensor after the gear is handled as past the gear.
 #
-# A sensor runout is only believed if no sensor nearer the spool still sees filament. An MMU
-# sensor contradicted that way is ignored as faulty; the extruder and toolhead sensors pause,
-# because filament that snapped in the bowden looks the same.
+# The built-in tip's retract comes from the toolhead geometry so that the end always stays in the
+# extruder gears. An unload that is not such a runout never uses it: with no 'form_tip_macro' no
+# tip is formed, as before.
+#
+# A sensor runout contradicted by a sensor nearer the spool that still sees filament always
+# pauses: the filament has broken or a sensor is faulty, and which can't be told.
 #
 # Each unit lists the sensors that may start an EndlessSpool swap
 # ('endless_spool_runout_sensors'), ticked per sensor in that unit's menuconfig.
@@ -149,6 +152,26 @@ class TestCutterBeforeExtruder(RunoutCase):
         self.assertNotIn(BUILTIN, self.said())
         self.assert_swapped()
 
+    def test_entry_runout_handled_after_the_end_passed_the_gear_does_not_cut(self):
+        """The event is the entry sensor's, but by the time it is handled the shared exit is clear"""
+        self.before_the_gear()
+        when = self.hh.reactor.monotonic()
+        self.past_the_gear()
+        self.assertFalse(self.hh.sensor('unit0:mmu_shared_exit').sensor.runout_helper.filament_present)
+        self.hh.run_gcode('__MMU_SENSOR_RUNOUT EVENTTIME=%.6f SENSOR=mmu_entry_0 GATE=0' % when)
+        self.assertEqual(self.ran(), [])
+        self.assertIn(BUILTIN, self.said())
+        self.assertIn("the filament end has since passed: mmu_shared_exit", self.said())
+        self.assert_swapped()
+
+    def test_entry_runout_handled_after_the_end_reached_the_extruder_pauses(self):
+        self.before_the_gear()
+        when = self.hh.reactor.monotonic()
+        self.exhaust(self.fil.layout['extruder_entry'] + 5.0)
+        self.hh.run_gcode('__MMU_SENSOR_RUNOUT EVENTTIME=%.6f SENSOR=mmu_entry_0 GATE=0' % when)
+        self.assertEqual(self.ran(), [])
+        self.assert_paused_on_gate_0("the filament end has already passed", "extruder")
+
     def test_a_sensor_the_unit_excludes_pauses(self):
         self.mmu.mmu_unit().p.endless_spool_runout_sensors = ['mmu_entry', 'encoder']
         self.past_the_gear()
@@ -162,13 +185,13 @@ class TestCutterBeforeExtruder(RunoutCase):
         self.hh.run_gcode('MMU_TEST_RUNOUT')
         self.assert_swapped()
 
-    def test_shared_exit_runout_is_ignored_while_the_entry_sensor_sees_filament(self):
+    def test_shared_exit_runout_pauses_while_the_entry_sensor_sees_filament(self):
         self.set_sensor('unit0:mmu_shared_exit', False)
         self.sensor_runout('unit0:mmu_shared_exit')
-        self.assertIn("Ignoring runout reported by unit0:mmu_shared_exit", self.said())
-        self.assertIn("mmu_entry", self.said())
-        self.assertEqual(self.issues(), [])
-        self.assertEqual(self.mmu.gate_selected, 0)
+        self.assert_paused_on_gate_0("Filament runout reported by unit0:mmu_shared_exit",
+                                     "filament is still detected by: mmu_entry",
+                                     "the filament has broken or a sensor is faulty")
+        self.assertEqual(self.ran(), [])
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
 
     def test_extruder_runout_pauses(self):
@@ -179,7 +202,8 @@ class TestCutterBeforeExtruder(RunoutCase):
     def test_extruder_runout_with_filament_still_at_the_mmu_is_a_break_or_a_fault(self):
         self.set_sensor('default:extruder', False)
         self.sensor_runout('default:extruder')
-        self.assert_paused_on_gate_0("filament is still detected by", "the filament has broken or the 'extruder' sensor is faulty")
+        self.assert_paused_on_gate_0("Filament runout reported by default:extruder", "filament is still detected by",
+                                     "the filament has broken or a sensor is faulty")
 
     def test_an_unload_that_is_not_a_runout_still_cuts(self):
         self.hh.run_gcode('MMU_UNLOAD')
@@ -191,7 +215,7 @@ class TestCutterBeforeExtruder(RunoutCase):
         self.hh.run_gcode('MMU_STATUS SHOWCONFIG=1')
         said = self.said()
         self.assertIn("A runout that leaves the filament end past the MMU gear uses the built-in tip forming", said)
-        self.assertIn("EndlessSpool is attempted after a runout seen by: " + ALL_SENSORS, said)
+        self.assertIn("EndlessSpool is attempted after a runout seen by: mmu_entry, mmu_shared_exit, encoder", said)
 
 
 class TestTipForming(RunoutCase):
@@ -215,13 +239,24 @@ class TestNoTipMacro(RunoutCase):
     """ERCF with a cutter at the MMU: no 'form_tip_macro', entry, extruder and toolhead sensors, encoder"""
     PROFILE = 'ercf_mmu_cutter'
 
-    def test_a_standalone_unload_forms_the_built_in_tip(self):
+    def test_an_unload_that_is_not_a_runout_forms_no_tip(self):
+        """'None / slicer only' is kept: no built-in tip, and so no post form tip hook either"""
         self.assertEqual(self.mmu.p.form_tip_macro, '')
         self.hh.run_gcode('MMU_UNLOAD')
-        self.assertIn(BUILTIN, self.said())
-        self.assertNotIn("Using the built-in tip forming in place of", self.said())
+        self.assertNotIn(BUILTIN, self.said())
+        self.assertNotIn('_MMU_POST_FORM_TIP', [line.split()[0] for line in self.hh.gcode.executed[self.executed_before:] if line.split()])
         self.assertEqual(self.issues(), [])
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_UNLOADED)
+
+    def test_a_built_in_tip_with_nothing_to_retract_is_not_a_jam(self):
+        """A very short toolhead already retracted leaves no travel: no move is made and none is expected"""
+        self.mmu.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle = 12.0
+        self.mmu._set_park_retracted_length(6.0)
+        self.assertEqual(self.mmu.builtin_tip_retract(), 0.)
+        self.past_the_gear()
+        self.hh.run_gcode('MMU_TEST_RUNOUT')
+        self.assertIn("Forming tip (built-in, retracting 0.0mm)", self.said())
+        self.assertNotIn("No encoder movement", '\n'.join(self.issues()))
 
     def test_forced_runout_swaps_without_an_override_warning(self):
         self.past_the_gear()
@@ -238,11 +273,76 @@ class TestNoTipMacro(RunoutCase):
     def test_toolhead_runout_with_filament_still_upstream_is_a_break_or_a_fault(self):
         self.set_sensor('default:toolhead', False)
         self.sensor_runout('default:toolhead')
-        self.assert_paused_on_gate_0("filament is still detected by", "the filament has broken or the 'toolhead' sensor is faulty")
+        self.assert_paused_on_gate_0("Filament runout reported by default:toolhead", "filament is still detected by",
+                                     "the filament has broken or a sensor is faulty")
 
-    def test_showconfig_says_the_built_in_tip_is_used(self):
+    def test_showconfig_says_no_tip_is_formed_but_for_a_runout_past_the_gear(self):
         self.hh.run_gcode('MMU_STATUS SHOWCONFIG=1')
-        self.assertIn("built-in tip forming (no 'form_tip_macro')", self.said())
+        self.assertIn("Tip is formed by slicer only when printing", self.said())
+        self.assertIn("A runout that leaves the filament end past the MMU gear uses the built-in tip forming", self.said())
+
+
+class RealSwitchCase(unittest.TestCase):
+    """Runouts raised by the switches themselves during a print, not by injecting the event"""
+    PROFILE = None
+
+    def setUp(self):
+        self.hh = session(self.PROFILE)
+        self.addCleanup(self.hh.close)
+        self.hh.boot(calibrate=True)
+        self.mmu = self.hh.mmu
+        self.hh.place_filament(0, position=TIP_AT_GATE)
+        self.hh.run_gcode('MMU_PRELOAD GATE=0')
+        self.hh.heat_extruder(220)
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=0')
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
+        self.hh.printer.lookup_object('print_stats').set_state('printing')
+        self.hh.run_gcode('MMU_PRINT_START')
+        self.hh.settle(1.0)
+        self.errors_before = len(self.hh.errors)
+
+    def issues(self):
+        return [e for e in self.hh.errors[self.errors_before:] if 'MMU issue' in e]
+
+    def clear(self, name):
+        self.hh.sensor(name).clear()
+        self.hh.settle(1.0)
+
+
+class TestToolheadSwitch(RealSwitchCase):
+    PROFILE = 'ercf_mmu_cutter'
+
+    def test_the_toolhead_switch_clearing_in_a_print_pauses(self):
+        self.clear('default:toolhead')
+        issues = self.issues()
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn("Filament runout reported by default:toolhead", issues[0])
+
+    def test_a_deliberate_unload_in_a_print_does_not_pause(self):
+        """The toolhead switch clears during the unload, while monitoring is suspended"""
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.hh.settle(1.0)
+        self.assertEqual(self.issues(), [])
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_UNLOADED)
+
+
+class TestStuckEntrySwitch(RealSwitchCase):
+    """Box Turtle: the entry switch stays asserted while both exits clear. The runout is not to be lost"""
+    PROFILE = 'boxturtle'
+
+    def test_the_first_exit_to_clear_pauses_with_endless_spool_off(self):
+        self.mmu.endless_spool_enabled = False
+        self.clear('mmu_exit_0')
+        issues = self.issues()
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn("Filament runout reported by mmu_exit_0", issues[0])
+        self.assertIn("filament is still detected by: mmu_entry", issues[0])
+
+    def test_the_first_exit_to_clear_pauses_with_endless_spool_on(self):
+        self.mmu.endless_spool_enabled = True
+        self.clear('mmu_exit_0')
+        self.assertEqual(len(self.issues()), 1, self.issues())
+        self.assertEqual(self.mmu.gate_selected, 0)
 
 
 class TestBuiltinTipRetract(unittest.TestCase):
@@ -288,14 +388,18 @@ class TestRunoutSensorList(unittest.TestCase):
         self.hh.boot()
         self.params = self.hh.mmu.mmu_unit().p
 
-    def test_default_is_every_capable_sensor(self):
-        self.assertEqual(self.params.endless_spool_runout_sensors, ['mmu_entry', 'mmu_exit', 'mmu_shared_exit', 'encoder'])
+    def test_the_units_list_is_the_sensors_it_has(self):
+        self.assertEqual(self.params.endless_spool_runout_sensors, ['mmu_entry', 'mmu_exit', 'mmu_shared_exit'])
+
+    def test_a_config_without_the_option_lists_every_capable_sensor(self):
+        spec = next(s for s in type(self.params)._SPECS if s.name == 'endless_spool_runout_sensors')
+        self.assertEqual(spec.default, ['mmu_entry', 'mmu_exit', 'mmu_shared_exit', 'encoder'])
 
     def test_toolhead_and_extruder_sensors_are_refused(self):
         for sensor in ('toolhead', 'extruder'):
             with self.assertRaisesRegex(Exception, "can't include '%s'" % sensor):
                 self.hh.run_gcode('MMU_TEST_CONFIG ENDLESS_SPOOL_RUNOUT_SENSORS=mmu_entry,%s' % sensor)
-            self.assertEqual(self.params.endless_spool_runout_sensors, ['mmu_entry', 'mmu_exit', 'mmu_shared_exit', 'encoder'])
+            self.assertEqual(self.params.endless_spool_runout_sensors, ['mmu_entry', 'mmu_exit', 'mmu_shared_exit'])
 
     def test_unknown_sensor_is_refused(self):
         with self.assertRaisesRegex(Exception, "unknown sensor 'mmu_gate'"):
@@ -343,13 +447,24 @@ class TestRunoutSensorsMenuconfig(unittest.TestCase):
                     return line.split(':', 1)[1].strip()
         return None
 
-    def test_every_sensor_is_ticked_by_default(self):
-        for name in ('boxturtle', 'qidi_plus4', 'tradrack_encoder', 'ercf_mmu_cutter'):
-            self.assertEqual(self.rendered(profiles.get(name)), ALL_SENSORS, name)
+    def test_every_sensor_the_unit_has_is_ticked_by_default(self):
+        for name, expected in (('boxturtle', 'mmu_entry, mmu_exit, mmu_shared_exit'),
+                               ('qidi_plus4', 'mmu_entry, mmu_shared_exit, encoder'),
+                               ('tradrack_encoder', 'mmu_shared_exit, encoder'),
+                               ('ercf_mmu_cutter', 'mmu_entry, encoder')):
+            self.assertEqual(self.rendered(profiles.get(name)), expected, name)
 
     def test_a_cleared_tick_leaves_the_sensor_out(self):
         profile = profiles.get('boxturtle').derive('boxturtle_no_exit_runout', syms={'BOOL_ENDLESS_SPOOL_RUNOUT_EXIT': False})
-        self.assertEqual(self.rendered(profile), 'mmu_entry, mmu_shared_exit, encoder')
+        self.assertEqual(self.rendered(profile), 'mmu_entry, mmu_shared_exit')
+
+    def test_clearing_only_the_ticks_shown_leaves_the_list_empty(self):
+        """The ticks for sensors the unit lacks are hidden, and must not then be written as set"""
+        profile = profiles.get('tradrack_encoder').derive('tradrack_encoder_no_runout_swap', syms={
+            'BOOL_ENDLESS_SPOOL_RUNOUT_SHARED_EXIT': False,
+            'BOOL_ENDLESS_SPOOL_RUNOUT_ENCODER': False,
+        })
+        self.assertEqual(self.rendered(profile), '')
 
     def test_every_tick_cleared_leaves_the_list_empty(self):
         profile = profiles.get('boxturtle').derive('boxturtle_no_runout_swap', syms={
