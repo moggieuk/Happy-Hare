@@ -466,7 +466,7 @@ class BypassSequenceTestCase(unittest.TestCase):
             self.hh.run_gcode('MMU_UNLOAD')
         self.assertEqual(self.hh.errors, [])
         tip.assert_called_once()
-        form.assert_called_once_with(extruder_only=True)
+        form.assert_called_once_with(extruder_only=True, builtin=False)
         self.assertEqual(self.mmu.filament_pos, 0)
         self.assert_extruder_only()
 

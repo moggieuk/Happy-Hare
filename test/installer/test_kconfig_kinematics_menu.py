@@ -25,7 +25,8 @@ ENTRY_POINT_ENV = dict(cfg._SINGLE_UNIT_ENV, F_MULTI_UNIT='y', F_MULTI_UNIT_ENTR
                        UNIT_NAME='u0,u1', MCU_NAME='u0,u1')
 
 KINEMATICS = ['Gear stepper', 'Selector stepper', 'Selector servo', 'Speeds']
-OTHER = ['PARAM_EXTRUDER_NAME', 'Filament sensors', 'MMU/Extruder sync', 'Calibration/Autotuning']
+OTHER = ['PARAM_EXTRUDER_NAME', 'Filament sensors', 'MMU/Extruder sync', 'EndlessSpool runout sensors',
+         'Calibration/Autotuning']
 
 
 def _kconfig(env, label, profile='tradrack'):

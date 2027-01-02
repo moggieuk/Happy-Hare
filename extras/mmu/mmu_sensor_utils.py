@@ -216,8 +216,8 @@ class MmuRunoutHelper:
         remove_gcode = self.gcodes.get("remove")
         runout_gcode = self.gcodes.get("runout")
 
-        if is_filament_present and insert_gcode: # Insert detected
-            if not is_printing or (is_printing and self.insert_remove_in_print):
+        if is_filament_present: # Insert detected. Never a removal or runout, whichever events the sensor has
+            if insert_gcode and (not is_printing or self.insert_remove_in_print):
                 #logging.info("MMU: filament sensor %s: insert event detected, Eventtime %.2f" % (self.name, eventtime))
                 self.min_event_systime = self.reactor.NEVER # Prevent more callbacks until this one is complete
                 self.reactor.register_callback(lambda reh: self._insert_event_handler(eventtime))

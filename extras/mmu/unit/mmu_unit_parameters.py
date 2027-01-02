@@ -298,8 +298,16 @@ class MmuUnitParameters(TunableParametersBase):
                 "is '%s' (got %.1f with endstop '%s')"
                 % (SENSOR_EXIT_PREFIX, value, self.gate_homing_endstop))
 
-    # An encoder per gate sits on its gate's own path, so before the point where the gates merge
+    def _validate_endless_spool_runout_sensors(self, value):
+        for sensor in value:
+            if sensor in (SENSOR_EXTRUDER_ENTRY, SENSOR_TOOLHEAD):
+                raise ValueError(
+                    "can't include '%s': a runout seen there has the filament end at the toolhead, "
+                    "which EndlessSpool can't recover from" % sensor)
+            if sensor not in ENDLESS_SPOOL_RUNOUT_SENSORS:
+                raise ValueError("unknown sensor '%s'. Options are: %s" % (sensor, ", ".join(ENDLESS_SPOOL_RUNOUT_SENSORS)))
 
+    # An encoder per gate sits on its gate's own path, so before the point where the gates merge
     def _validate_gate_endstop_to_encoder(self, value, endstop=None):
         if (value >= 0 and (endstop or self.gate_homing_endstop) == SENSOR_SHARED_EXIT
                 and len(getattr(self._mmu_unit, 'encoders', ())) > 1):
@@ -487,6 +495,7 @@ class MmuUnitParameters(TunableParametersBase):
         # Optional
         ParamSpec('startup_home_selector',            'int',       0, section="OPTIONAL", limits=dict(minval=0, maxval=1)),
         ParamSpec('encoder_move_validation',          'int',       1, section="OPTIONAL", limits=dict(minval=0, maxval=1)),
+        ParamSpec('endless_spool_runout_sensors',     'list',  ENDLESS_SPOOL_RUNOUT_SENSORS, section="OPTIONAL", validator=_validate_endless_spool_runout_sensors),
     )
 
 

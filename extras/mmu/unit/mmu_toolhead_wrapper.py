@@ -104,6 +104,7 @@ class MmuToolheadWrapper():
             None,
             switch_pin,
             event_delay=event_delay,
+            events=('runout',),
             register=register
         )
         if sensor is not None:

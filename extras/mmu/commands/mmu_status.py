@@ -357,6 +357,15 @@ class MmuStatusCommand(BaseCommand):
                 else:
                     lines.append("\n- Tip is formed by slicer only when printing")
 
+            lines.append(
+                "\n- A runout that leaves the filament end past the MMU gear uses the built-in tip forming "
+                f"(retracting {mmu.builtin_tip_retract():.1f}mm) so that the extruder can push the filament back"
+            )
+            allowed = mmu_unit.p.endless_spool_runout_sensors
+            lines.append(
+                "\n- EndlessSpool is attempted after a runout seen by: %s" % (", ".join(allowed) if allowed else "no sensor")
+            )
+
             before_extruder_cut = mmu.cutter_before_extruder()
             if before_extruder_cut:
                 cut_vars = mmu.cut_tip_vars()
