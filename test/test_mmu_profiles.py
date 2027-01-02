@@ -1264,6 +1264,43 @@ class TestMachinePerGateI2cBus(unittest.TestCase):
                 self.assertEqual(kc.syms[withheld].visibility, 0)
 
 
+class TestUnitDiagnostics(unittest.TestCase):
+
+    def test_bad_unit_option_names_the_unit(self):
+        from test.hh import install, profiles
+        install()
+        import configfile
+
+        for base, option, value in ((profiles.TRADRACK, 'selector_servo', 'missing_servo'),
+                                    (profiles.MMX, 'selector_servo', 'missing_servo'),
+                                    (profiles.BOXTURTLE, 'fans', 'one_fan')):
+            with self.subTest(profile=base.name, option=option):
+                two = profiles.clone_across_units('two_units', base, ('left', 'right'))
+                hh = session(two, config_edit=lambda fc: fc.set('mmu_unit right', option, value))
+                self.addCleanup(hh.close)
+                with self.assertRaises(configfile.error) as error:
+                    hh.build()
+                self.assertIn("Unit 'right':", str(error.exception))
+                self.assertIn('fans' if option == 'fans' else '[mmu_servo missing_servo]', str(error.exception))
+
+    def test_shared_extruder_and_unit_leds(self):
+        from test.hh import profiles
+        two = profiles.clone_across_units('two_boxes', profiles.BOXTURTLE, ('left', 'right'))
+        hh = session(two, config_edit=lambda fc: fc.remove_section('tmc2209 extruder'))
+        self.addCleanup(hh.close)
+        with self.assertLogs(level='WARNING') as captured:
+            hh.boot()
+        self.assertEqual(hh.mmu.mmu_unit(4).unit_label, 'unit 1')
+        self.assertEqual(hh.mmu.mmu_unit(4).get_status(0)['name'], 'right')
+        hh.run_gcode('MMU_LED UNIT=right')
+        hh.run_gcode('MMU_STATUS')
+        self.assertTrue(any("Unit 0 ('left'):" in line for line in hh.console))
+        self.assertTrue(any("Unit 1 ('right'):" in line for line in hh.console))
+        self.assertEqual(hh.errors, [])
+        self.assertTrue(any("Extruder 'extruder'" in line and "Units 0, 1:" in line for line in captured.output))
+        self.assertTrue(any("Unit 1 ('right') LEDs" in line for line in hh.console))
+
+
 class TestMultiUnitMachine(unittest.TestCase):
     """
     `ercf_vvd` is the only profile with two units, so everything here is unreachable

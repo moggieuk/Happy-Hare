@@ -1014,7 +1014,7 @@ class MmuEnvironmentManager:
             details.append("calling %s" % self.p.heater_vent_macro)
         what = (" to dry filaments in gates %s" % ", ".join(map(str, gates))) if self.has_per_gate_heaters() else ""
         self.mmu.log_info("Opening MMU vent on %s%s for %gs (%s)..." % (
-            self.mmu_unit.name, what, self.p.heater_vent_duration, ", ".join(details)))
+            self.mmu_unit.unit_label, what, self.p.heater_vent_duration, ", ".join(details)))
 
         self._move_vent_servos(servos, self.p.heater_vent_open_angle)
         self._vent_is_open = True
@@ -1034,7 +1034,7 @@ class MmuEnvironmentManager:
             details.append("managed fan%s restored" % ("s" if len(self._vent_fan_restore) > 1 else ""))
         if self.p.heater_vent_macro:
             details.append("calling %s" % self.p.heater_vent_macro)
-        self.mmu.log_info("Closing MMU vent on %s (%s)..." % (self.mmu_unit.name, ", ".join(details)))
+        self.mmu.log_info("Closing MMU vent on %s (%s)..." % (self.mmu_unit.unit_label, ", ".join(details)))
 
         self._move_vent_servos(servos, self.p.heater_vent_close_angle)
         fan_manager = self.mmu_unit.fan_manager
@@ -1280,7 +1280,7 @@ class MmuEnvironmentManager:
                     reason = "set heater_rotate_in_print to enable it (experimental)"
                 else:
                     reason = "it needs a gear per gate and a recent Klipper or Kalico"
-                self.mmu.log_warning("Spool rotation is skipped while printing on %s: %s" % (self.mmu_unit.name, reason))
+                self.mmu.log_warning("Spool rotation is skipped while printing on %s: %s" % (self.mmu_unit.unit_label, reason))
             return
 
         if self.mmu.is_paused() or self._bg_rotate_cur is not None or self._bg_rotate_gates:

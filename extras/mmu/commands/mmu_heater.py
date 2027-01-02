@@ -100,7 +100,7 @@ class MmuHeaterCommand(BaseCommand):
         em = mmu_unit.environment_manager
 
         if not em.has_heater():
-            raise gcmd.error("No MMU heater configured on %s" % mmu_unit.name)
+            raise gcmd.error("No MMU heater configured on %s" % mmu_unit.unit_label)
 
         drying_data = gcmd.get_int('DRYING_DATA', 0, minval=0, maxval=1)
         stop = gcmd.get_int('STOP', None, minval=0, maxval=1)
@@ -374,5 +374,5 @@ class MmuHeaterCommand(BaseCommand):
     def validate_gates(self, mmu_unit, gates):
         for gate in gates:
             if not mmu_unit.manages_gate(gate):
-                raise MmuError("Gate %d is not managed by %s" % (gate, mmu_unit.name))
+                raise MmuError("Gate %d is not managed by %s" % (gate, mmu_unit.unit_label))
         return gates

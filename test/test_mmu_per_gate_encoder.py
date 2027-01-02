@@ -458,7 +458,7 @@ class TestSharedEncoderAutotune(unittest.TestCase):
         unit.p.autotune_encoder = True
         unit.calibrator.note_encoder_telemetry(1, 1.1)
         self.assertEqual(unit.calibrator.get_autotune_summary(), [
-            'unit0 encoder: resolution 1.0000 -> %.4f' % unit.encoder.get_resolution()
+            'unit 0 encoder: resolution 1.0000 -> %.4f' % unit.encoder.get_resolution()
         ])
 
 

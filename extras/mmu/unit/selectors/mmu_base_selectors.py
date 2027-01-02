@@ -105,7 +105,7 @@ class BaseSelector:
         """
         bypass_needs_no_carriage = gate == TOOL_GATE_BYPASS and not self.has_bypass()
         if not bypass_needs_no_carriage and not self.mmu_unit.calibrator.check_calibrated(CALIBRATED_SELECTOR):
-            raise MmuError(f"Selector is not calibrated on %s" % self.mmu_unit.name)
+            raise MmuError(f"Selector is not calibrated on %s" % self.mmu_unit.unit_label)
 
         lgate = self._local_gate(gate)
         self._select_gate(lgate)
@@ -290,7 +290,7 @@ class PhysicalSelector(BaseSelector, object):
         if last_pos is not None:
             stepper = getattr(self, 'selector_stepper', None)
             if stepper is not None and stepper.mcu_disconnected():
-                self.mmu.log_always("Warning: MMU mcu for unit '%s' is disconnected. Selector position not restored" % self.mmu_unit.name)
+                self.mmu.log_always("Warning: MMU mcu for %s is disconnected. Selector position not restored" % self.mmu_unit.unit_label)
                 return
             self._restore_position(last_pos)
             self.is_homed = True
@@ -347,7 +347,7 @@ class PhysicalSelector(BaseSelector, object):
         if self.check_if_unit_bypass(): return
 
         with self.mmu.wrap_action(ACTION_HOMING):
-            self.mmu.log_info("Homing MMU %s..." % self.mmu_unit.name)
+            self.mmu.log_info("Homing %s..." % self.mmu_unit.unit_label)
 
             self._home_selector()
 
@@ -356,7 +356,7 @@ class PhysicalSelector(BaseSelector, object):
         if lgate == TOOL_GATE_UNKNOWN: return
         bypass_needs_no_carriage = lgate == TOOL_GATE_BYPASS and not self.has_bypass()
         if self.requires_homing and not self.is_homed and not bypass_needs_no_carriage:
-            raise MmuError(f"Selector is not homed on %s" % self.mmu_unit.name)
+            raise MmuError(f"Selector is not homed on %s" % self.mmu_unit.unit_label)
         super()._select_gate(lgate)
 
 
@@ -499,7 +499,7 @@ class MmuSoaktestSelectorCommand(BaseCommand):
         for u in units:
             if u.selector.check_if_unit_loaded(): return
             if not u.calibrator.check_calibrated(CALIBRATED_SELECTOR):
-                mmu.log_error("Operation not possible. Selector not yet calibrated on %s" % u.name)
+                mmu.log_error("Operation not possible. Selector not yet calibrated on %s" % u.unit_label)
                 return
 
         loops = gcmd.get_int('LOOP', 10)
@@ -510,7 +510,7 @@ class MmuSoaktestSelectorCommand(BaseCommand):
         # Test and report using logical system-wide gate numbering (by design user never sees local gate numbers)
         if len(units) == 1:
             min_gate, max_gate = units[0].gate_bounds()
-            mmu.log_always("Soak testing selector on %s (gates %d-%d) for %s iterations..." % (units[0].name, min_gate, max_gate, loops))
+            mmu.log_always("Soak testing selector on %s (gates %d-%d) for %s iterations..." % (units[0].unit_label, min_gate, max_gate, loops))
         else:
             mmu.log_always("Soak testing selector across %d units (gates %d-%d) for %s iterations..." % (len(units), 0, mmu.num_gates - 1, loops))
 
@@ -527,7 +527,7 @@ class MmuSoaktestSelectorCommand(BaseCommand):
 
                     # Select through the controller so the selected gate follows the selector (and telemetry sees it)
                     if random.randint(0, 10) == 0 and unit.selector.has_bypass():
-                        mmu.log_always("Testing loop %d / %d. Selecting bypass on %s..." % (l + 1, loops, unit.name))
+                        mmu.log_always("Testing loop %d / %d. Selecting bypass on %s..." % (l + 1, loops, unit.unit_label))
                         if mmu.mmu_unit() is not unit:
                             mmu.select_gate(gate) # Handles switching between units
                         mmu.select_gate(TOOL_GATE_BYPASS)

@@ -315,7 +315,7 @@ class CalibrationMixin:
 
             if lgate == 0:
                 mmu.log_always(
-                    f"Gate 0 on {mmu_unit.name} is calibrated with MMU_CALIBRATE_GEAR "
+                    f"Gate 0 on {mmu_unit.unit_label} is calibrated with MMU_CALIBRATE_GEAR "
                     f"and manual measurement, so this will run as a validation that "
                     f"encoder is calibrated correctly"
                 )

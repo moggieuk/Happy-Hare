@@ -151,7 +151,7 @@ class LinearSelector(PhysicalSelector):
                 tmc_found = True
                 break
         if not tmc_found:
-            raise config.error("Selector stepper TMC configuration not found for %s on mmu_unit %s" % (self.selector_stepper_name, mmu_unit.name))
+            raise config.error(f"{mmu_unit.config_label}: Selector stepper TMC configuration not found for {self.selector_stepper_name}")
 
         # Inject sensible config if not supplied by user
         key = "homing_speed"
@@ -791,7 +791,7 @@ class MmuCalibrateSelectorCommand(BaseCommand):
             selector.var_manager.set(VARS_MMU_SELECTOR_OFFSETS, selector.selector_offsets, namespace=mmu_unit.name)
             selector.var_manager.set(VARS_MMU_SELECTOR_BYPASS_OFFSET, selector.bypass_offset, namespace=mmu_unit.name, write=True)
             gate_str = "gates %d-%d" % (min_gate, max_gate)
-            mmu.log_always("Reset selector calibration on %s for %s" % (mmu_unit.name, gate_str))
+            mmu.log_always("Reset selector calibration on %s for %s" % (mmu_unit.unit_label, gate_str))
             selector.calibrator.mark_not_calibrated(CALIBRATED_SELECTOR)
             if reselect_bypass:
                 mmu.reselect_bypass_after_calibration()
@@ -801,7 +801,7 @@ class MmuCalibrateSelectorCommand(BaseCommand):
 
         # A bypass position can be calibrated on any unit, even one that doesn't own the bypass
         if gate is not None and gate != TOOL_GATE_BYPASS and not mmu_unit.manages_gate(gate):
-            raise gcmd.error("Gate %d is not managed by %s (range=%d-%d)" % (gate, mmu_unit.name, min_gate, max_gate))
+            raise gcmd.error("Gate %d is not managed by %s (range=%d-%d)" % (gate, mmu_unit.unit_label, min_gate, max_gate))
 
         pos_str = "position"
         if auto and gate is None:
@@ -816,7 +816,7 @@ class MmuCalibrateSelectorCommand(BaseCommand):
 
         reselect_bypass = (gate is None or gate == TOOL_GATE_BYPASS) and mmu.unselect_bypass_before_calibration()
 
-        mmu.log_always("Calibrating selector %s on %s for %s..." % (pos_str, mmu_unit.name, gate_str))
+        mmu.log_always("Calibrating selector %s on %s for %s..." % (pos_str, mmu_unit.unit_label, gate_str))
 
         try:
             with mmu.wrap_sync_gear_to_extruder():

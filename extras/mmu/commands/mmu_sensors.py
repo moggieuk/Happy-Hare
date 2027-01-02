@@ -49,7 +49,7 @@ def _format_sensor_report(mmu, sm, sensor_states, mmu_unit=None, header=True):
             pad = 27
             unit_str = "all units"
         else:
-            unit_str = mmu_unit.name
+            unit_str = mmu_unit.status_label
         header_line = f"Sensors configured for {unit_str}:"
 
     for name in sorted(sensor_states, key=_sensor_sort_key):

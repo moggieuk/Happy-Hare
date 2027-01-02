@@ -180,7 +180,7 @@ class MmuTestConfigCommand(BaseCommand):
             msg.append(machine_params.format_params(include_hidden=False, include_guarded_out=show_all, include_not_in_configfile=show_all))
 
             if mmu_unit:
-                msg.append(f"\nMMU {mmu_unit.name} parameters ----------------")
+                msg.append(f"\nMMU {mmu_unit.status_label} parameters ----------------")
                 msg.append(unit_params.format_params(include_hidden=False, include_guarded_out=show_all, include_not_in_configfile=show_all))
 
                 if selector_params.get_known_param_names():
@@ -188,11 +188,11 @@ class MmuTestConfigCommand(BaseCommand):
 
                 if toolhead_params.get_known_param_names():
                     toolhead_name = mmu_unit.toolhead_wrapper.name
-                    msg.append(f"\nMMU toolhead '{toolhead_name}' used by {mmu_unit.name} ----------------")
+                    msg.append(f"\nMMU toolhead '{toolhead_name}' used by {mmu_unit.unit_label} ----------------")
                     msg.append(toolhead_params.format_params(include_hidden=False, include_guarded_out=show_all, include_not_in_configfile=show_all))
 
                 if mmu.gate_selected >= 0:
-                    msg.append(f"\nCalibrated values for {mmu.mmu_unit().name} / gate {mmu.gate_selected} ----------------")
+                    msg.append(f"\nCalibrated values for {mmu.mmu_unit().status_label} / gate {mmu.gate_selected} ----------------")
                     msg.append(calibration_params.format_params(include_hidden=False, include_guarded_out=show_all, include_not_in_configfile=True))
                 else:
                     msg.append("\nNo calibrated values because gate is unknown")

@@ -82,7 +82,7 @@ class IndexedSelector(PhysicalSelector):
                 tmc_found = True
                 break
         if not tmc_found:
-            raise config.error("Selector stepper TMC configuration not found for %s on mmu_unit %s" % (self.selector_stepper_name, mmu_unit.name))
+            raise config.error(f"{mmu_unit.config_label}: Selector stepper TMC configuration not found for {self.selector_stepper_name}")
 
         # Now we can load the mmu_stepper object
         self.selector_stepper = self.printer.load_object(config, stepper_section)
@@ -491,12 +491,12 @@ class MmuCalibrateSelectorIndexesCommand(BaseCommand):
             selector.var_manager.set(VARS_MMU_SELECTOR_GATE_SEQUENCE, selector.gate_sequence, namespace=mmu_unit.name)
             selector.var_manager.set(VARS_MMU_SELECTOR_ENDSTOP_WIDTHS, selector.endstop_widths, namespace=mmu_unit.name, write=True)
 
-            mmu.log_always(f"Reset selector index calibration on {mmu_unit.name}")
+            mmu.log_always(f"Reset selector index calibration on {mmu_unit.unit_label}")
             return
 
         if selector.check_if_unit_loaded(): return
 
-        mmu.log_always(f"Calibrating selector indexes on {mmu_unit.name}...")
+        mmu.log_always(f"Calibrating selector indexes on {mmu_unit.unit_label}...")
 
         try:
             with mmu.wrap_sync_gear_to_extruder():

@@ -116,7 +116,7 @@ class ServoSelector(PhysicalSelector):
             self.servo = self.printer.load_object(config, section)
             logging.info("MMU: Loaded: [%s]" % section)
         else:
-            raise config.error("Selector servo not found. Perhaps missing '[mmu_servo %s]' definition" % servo_name)
+            raise config.error(f"{mmu_unit.config_label}: Selector servo [{section}] not found")
 
         # Initial defaults from config but will be overridden by calibrated values
         self.servo_bypass_angle  = self.p.servo_bypass_angle
@@ -506,7 +506,7 @@ class MmuCalibrateServoSelectorCommand(BaseCommand):
             var_manager.delete(VARS_MMU_SELECTOR_BYPASS_ANGLE, namespace=mmu_unit.name)
             var_manager.delete(VARS_MMU_SELECTOR_ANGLES, namespace=mmu_unit.name, write=True)
 
-            mmu.log_always(f"Reset servo selector calibration on {mmu_unit.name}")
+            mmu.log_always(f"Reset servo selector calibration on {mmu_unit.unit_label}")
             selector._check_calibrated()
             if reselect_bypass:
                 mmu.reselect_bypass_after_calibration()
@@ -517,7 +517,7 @@ class MmuCalibrateServoSelectorCommand(BaseCommand):
             selector.servo_release_angle = selector.p.servo_release_angle
             var_manager.delete(VARS_MMU_SELECTOR_RELEASE_ANGLE, namespace=mmu_unit.name, write=True)
 
-            mmu.log_always(f"Reset servo selector release angle on {mmu_unit.name}")
+            mmu.log_always(f"Reset servo selector release angle on {mmu_unit.unit_label}")
             show()
             return
 
@@ -529,7 +529,7 @@ class MmuCalibrateServoSelectorCommand(BaseCommand):
         # Gate can be logic or local
         if gate is not None and not mmu_unit.manages_gate(gate):
             min_gate, max_gate = mmu_unit.gate_bounds()
-            raise gcmd.error("Gate %d is not managed by %s (range=%d-%d)" % (gate, mmu_unit.name, min_gate, max_gate))
+            raise gcmd.error("Gate %d is not managed by %s (range=%d-%d)" % (gate, mmu_unit.unit_label, min_gate, max_gate))
 
         if gate is not None and lgate is not None:
             raise gcmd.error("Specify either GATE or LGATE, not both")

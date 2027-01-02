@@ -191,12 +191,12 @@ class TestVentServoAndFan(_VentSession):
         since = len(self._servo().mcu_servo.timeline)
         self._dry()
         self.assertEqual(self._open(), [
-            'Opening MMU vent on unit0 for 10s (vent servo to angle 90, managed fan on)...'])
+            'Opening MMU vent on unit 0 for 10s (vent servo to angle 90, managed fan on)...'])
         self.assertEqual(self._servo_values(since=since), [self._pwm(90), 0.0])
         self.assertEqual(self._fan_modes(), [1])
 
         self.assertEqual(self._close(), [
-            'Closing MMU vent on unit0 (vent servo to angle 0, managed fan restored)...'])
+            'Closing MMU vent on unit 0 (vent servo to angle 0, managed fan restored)...'])
         self.assertEqual(self._servo_values(since=since), [self._pwm(90), 0.0, self._pwm(0), 0.0])
         self.assertEqual(self._fan_modes(), [2])
         self.assertEqual(self.hh.errors, [])
@@ -212,7 +212,7 @@ class TestVentServoAndFan(_VentSession):
         self.unit.p.heater_vent_macro = '_MMU_VENT'
         self._dry()
         self.assertEqual(self._open(), [
-            'Opening MMU vent on unit0 for 10s (vent servo to angle 90, managed fan on, calling _MMU_VENT)...'])
+            'Opening MMU vent on unit 0 for 10s (vent servo to angle 90, managed fan on, calling _MMU_VENT)...'])
         self._close()
         self.assertEqual(self.macro.calls, ['_MMU_VENT UNIT=unit0 OPEN=1', '_MMU_VENT UNIT=unit0 OPEN=0'])
 
@@ -228,10 +228,10 @@ class TestVentServoAndFan(_VentSession):
         self.unit.p.heater_vent_run_fan = 0
         self._dry()
         self.assertEqual(self._open(), [
-            'Opening MMU vent on unit0 for 10s (vent servo to angle 90, '
+            'Opening MMU vent on unit 0 for 10s (vent servo to angle 90, '
             'managed fan not used as heater_vent_run_fan is 0)...'])
         self.assertEqual(self._fan_modes(), [2])
-        self.assertEqual(self._close(), ['Closing MMU vent on unit0 (vent servo to angle 0)...'])
+        self.assertEqual(self._close(), ['Closing MMU vent on unit 0 (vent servo to angle 0)...'])
 
     def test_zero_servo_duration_keeps_the_servo_driven(self):
         self.unit.p.heater_vent_servo_duration = 0.
@@ -247,7 +247,7 @@ class TestVentServoAndFan(_VentSession):
         at = len(self.hh.console)
         self.manager._vent_open()
         self.assertEqual(self._messages(at), [
-            'Opening MMU vent on unit0 for 10s (vent servo to angle 90, managed fan stays on)...'])
+            'Opening MMU vent on unit 0 for 10s (vent servo to angle 90, managed fan stays on)...'])
         self._close()
         self.assertEqual(self._fan_modes(), [2])
 
@@ -257,7 +257,7 @@ class TestVentServoAndFan(_VentSession):
         at = len(self.hh.console)
         self.hh.run_gcode('MMU_HEATER STOP=1')
         self.assertEqual(self._messages(at), [
-            'Closing MMU vent on unit0 (vent servo to angle 0, managed fan restored)...'])
+            'Closing MMU vent on unit 0 (vent servo to angle 0, managed fan restored)...'])
         self.assertEqual(self._fan_modes(), [2])
         self.assertEqual(self._close(), [])
 
@@ -279,7 +279,7 @@ class TestVentServoAndFan(_VentSession):
         self.hh.run_gcode('MMU ENABLE=0')
         self.hh.settle()
         self.assertEqual(self._messages(at), [
-            'Closing MMU vent on unit0 (vent servo to angle 0, managed fan restored)...'])
+            'Closing MMU vent on unit 0 (vent servo to angle 0, managed fan restored)...'])
         self.assertEqual(self._servo_values(since=since)[-2:], [self._pwm(0), 0.0])
         self.assertEqual(self._fan_modes(), [2])
 
@@ -358,7 +358,7 @@ class TestVentNeedsHeater(unittest.TestCase):
         self.addCleanup(hh.close)
         with self.assertLogs(level='WARNING') as logs:
             hh.boot()
-        self.assertTrue(any('mmu_unit unit0 has a vent servo but no filament heater' in line
+        self.assertTrue(any("mmu_unit 'unit0' has a vent servo but no filament heater" in line
                             for line in logs.output))
 
     def test_all_blank_per_gate_heaters_count_as_no_heater(self):
@@ -372,7 +372,7 @@ class TestVentNeedsHeater(unittest.TestCase):
         unit = hh.printer.lookup_object('mmu_machine').units[0]
         self.assertEqual(unit.filament_heaters, ['', '', '', ''])
         self.assertFalse(unit.has_heater())
-        self.assertTrue(any('mmu_unit unit0 has a vent servo but no filament heater' in line
+        self.assertTrue(any("mmu_unit 'unit0' has a vent servo but no filament heater" in line
                             for line in logs.output))
 
 
@@ -383,10 +383,10 @@ class TestVentFanWithoutServo(_VentSession):
     def test_runs_the_fan_and_calls_the_macro(self):
         self._dry()
         self.assertEqual(self._open(), [
-            'Opening MMU vent on unit0 for 10s (no vent servo, managed fan on, calling _MMU_VENT)...'])
+            'Opening MMU vent on unit 0 for 10s (no vent servo, managed fan on, calling _MMU_VENT)...'])
         self.assertEqual(self._fan_modes(), [1])
         self.assertEqual(self._close(), [
-            'Closing MMU vent on unit0 (no vent servo, managed fan restored, calling _MMU_VENT)...'])
+            'Closing MMU vent on unit 0 (no vent servo, managed fan restored, calling _MMU_VENT)...'])
         self.assertEqual(self._fan_modes(), [2])
         self.assertEqual(self.macro.calls, ['_MMU_VENT UNIT=unit0 OPEN=1', '_MMU_VENT UNIT=unit0 OPEN=0'])
 
@@ -408,7 +408,7 @@ class TestVentPerGate(_VentSession):
         self.hh.run_gcode('MMU_FAN GATE=2 FAN_FORCED=0')
         self._dry(gates=[1, 2])
         self.assertEqual(self._open(), [
-            'Opening MMU vent on unit0 to dry filaments in gates 1, 2 for 10s '
+            'Opening MMU vent on unit 0 to dry filaments in gates 1, 2 for 10s '
             '(vent servos to angle 90, managed fans on for gates 1, 2, calling _MMU_VENT)...'])
         moved = [name for name in names if self._servo_values(name, since[name])]
         self.assertEqual(moved, names[1:3])
@@ -440,16 +440,16 @@ class TestVentTwoUnits(_VentSession):
             if len([m for m in self._messages(at) if m.startswith('Opening')]) == 2:
                 break
         self.assertEqual(sorted(m for m in self._messages(at) if m.startswith('Opening')), [
-            'Opening MMU vent on unit0 for 20s (vent servo to angle 120)...',
-            'Opening MMU vent on unit1 for 40s (vent servo to angle 60)...'])
+            'Opening MMU vent on unit 0 for 20s (vent servo to angle 120)...',
+            'Opening MMU vent on unit 1 for 40s (vent servo to angle 60)...'])
 
         # unit0 closes after its 20 s while unit1 stays open for its 40 s
         self.hh.reactor.advance(25)
         closing = [m for m in self._messages(at) if m.startswith('Closing')]
-        self.assertEqual(closing, ['Closing MMU vent on unit0 (vent servo to angle 0)...'])
+        self.assertEqual(closing, ['Closing MMU vent on unit 0 (vent servo to angle 0)...'])
         self.hh.reactor.advance(20)
         closing = [m for m in self._messages(at) if m.startswith('Closing')]
-        self.assertEqual(closing[1:], ['Closing MMU vent on unit1 (vent servo to angle 0)...'])
+        self.assertEqual(closing[1:], ['Closing MMU vent on unit 1 (vent servo to angle 0)...'])
         for unit, angle in (('unit0', 120), ('unit1', 60)):
             name = servos[unit]
             with self.subTest(unit=unit):

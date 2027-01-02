@@ -227,8 +227,8 @@ class TestMultiUnit(unittest.TestCase):
     def test_the_filament_header_groups_gates_by_unit(self):
         console = self._console(['--no-preload', '--header', 'filament'])
         text = '\n'.join(console.header_lines())
-        self.assertIn('unit0', text)
-        self.assertIn('unit1', text)
+        self.assertIn('Unit 0', text)
+        self.assertIn('Unit 1', text)
         self.assertIn('gate 7', text, 'the second unit\'s gates are missing')
 
     def test_every_header_group_survives_multi_unit(self):
@@ -1273,7 +1273,7 @@ class TestLedSwatches(unittest.TestCase):
         got = self.swatches([(0., 0., 1., 0.)] * 28, 7)
         self.assertEqual(got, ' '.join([self.ON * 7] * 4))
         # The width claim, separately: len() is the column count only because this call is
-        # unpainted and a block is one column. 59 + the '  led unit1 exit    ' prefix and the
+        # unpainted and a block is one column. 59 + the '  led Unit 1 exit    ' prefix and the
         # '  [gate_status]' suffix is 95, which fits the 100-column band; ungrouped 2-column
         # swatches were 83, i.e. a 117-column row.
         self.assertEqual(len(visible(got)), 59)
@@ -2724,12 +2724,12 @@ class TestTheDefaultProfile(unittest.TestCase):
 
     def test_the_homing_chatter_stays_out_of_the_banner(self):
         """
-        Homing has to precede bootup, but "Homing MMU unit0... / Homed" is setup rather than
+        Homing has to precede bootup, but "Homing unit 0... / Homed" is setup rather than
         bootup output - and startup_output prints under the welcome, so leaving it in put three
         lines of it above the rabbit.
         """
         joined = '\n'.join(self.console.startup_output)
-        self.assertNotIn('Homing MMU', joined)
+        self.assertNotIn('Homing unit ', joined)
         self.assertIn('Ready', joined, 'the welcome should still be there')
 
     def test_the_bootup_banner_already_shows_the_primed_map(self):
@@ -3319,7 +3319,7 @@ class TestTd1Simulation(unittest.TestCase):
         console = self._console()
         report = self._meta(console, '/tag')
         self.assertIn('unit0_nfc', report)
-        self.assertIn('shared on unit0 - present by hand', report)
+        self.assertIn('shared on unit 0 - present by hand', report)
         self.assertIn('BADCAFE005 (PLA Matte)', report)
 
     def test_a_bare_td1_reports_every_scanner(self):
@@ -3382,8 +3382,8 @@ class TestTd1Simulation(unittest.TestCase):
                      'gate 12:  enabled=1, connected=1, mode='):
             self.assertIn(head, message)
         # Both group by unit, and only because this machine has more than one
-        self.assertEqual(message.count('Unit unit0:'), 2)
-        self.assertEqual(message.count('Unit unit1:'), 2)
+        self.assertEqual(message.count('Unit 0:'), 2)
+        self.assertEqual(message.count('Unit 1:'), 2)
 
     # -- in-path, where filament crossing the scanner is the measurement ----
     def test_an_in_path_scanner_measures_the_gates_check_gate_loads(self):

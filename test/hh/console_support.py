@@ -78,10 +78,10 @@ class ConsoleSupport:
         if mmu.gate_selected >= 0:
             from extras.mmu.commands.mmu_test_config import MmuCalibrationParameters
             sets.append(MmuCalibrationParameters(mmu))
-        groups = ['Machine Wide', f'Unit {unit_index}', f'Unit {unit_index}',
-                  f"Toolhead '{unit.toolhead_wrapper.name}' · Unit {unit_index}"]
+        groups = ['Machine Wide', unit.status_label, unit.status_label,
+                  f"Toolhead '{unit.toolhead_wrapper.name}' · {unit.status_label}"]
         if mmu.gate_selected >= 0:
-            groups.append(f'Other · Calibration ({mmu.mmu_unit().name} / gate {mmu.gate_selected})')
+            groups.append(f'Other · Calibration ({mmu.mmu_unit().status_label} / gate {mmu.gate_selected})')
         result = {}
         for index, params in enumerate(sets):
             for spec in params._SPECS:

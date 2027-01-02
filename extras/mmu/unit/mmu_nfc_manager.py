@@ -541,14 +541,14 @@ class MmuNfcManager:
         num_readers = ((1 if self.shared_reader is not None else 0) +
                        sum(1 for r, _ in self._unique_readers() if r is not self.shared_reader))
         self.mmu.log_debug("NFC: bootup on %s - scheduling %d reader(s) in %.1fs" %
-                           (self.mmu_unit.name, num_readers, NFC_INIT_DELAY))
+                           (self.mmu_unit.unit_label, num_readers, NFC_INIT_DELAY))
         self.reactor.update_timer(self._bootup_init_timer,
                                   self.reactor.monotonic() + NFC_INIT_DELAY)
 
 
     def _delayed_bootup_init(self, eventtime):
         """One-shot, non-blocking NFC initialization scheduled after bootup."""
-        self.mmu.log_debug("NFC: initializing readers on %s after bootup delay" % self.mmu_unit.name)
+        self.mmu.log_debug("NFC: initializing readers on %s after bootup delay" % self.mmu_unit.unit_label)
         self._init_all_readers()
         self._start_polling()
         return self.reactor.NEVER
@@ -680,7 +680,7 @@ class MmuNfcManager:
                 # the unit name for the shared reader, which has no gate. Report it as
                 # what it is rather than as "gate=unit0".
                 where = ("gate %s" % gate if isinstance(gate, int)
-                         else "shared on %s" % gate)
+                         else "shared on %s" % self.mmu_unit.unit_label)
                 self.mmu.log_debug("NFC: reader '%s' initialized (%s)" % (name, where))
             else:
                 self.mmu.log_warning("NFC: reader '%s' did not respond during init" % name)
@@ -841,7 +841,7 @@ class MmuNfcManager:
         try:
             self.mmu.log_debug(
                 "NFC: dispatching UID=%s from reader unit=%s gate=%s to Spoolman lookup" %
-                (uid, self.mmu_unit.name, gate))
+                (uid, self.mmu_unit.unit_index, gate))
             self.mmu._nfc_tag_read(uid, gate=gate, metadata=metadata, unit=self.mmu_unit)
         except Exception as e:
             self.mmu.log_error("NFC: error initiating tag lookup for UID=%s: %s" % (uid, str(e)))

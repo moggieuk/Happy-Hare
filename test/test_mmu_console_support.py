@@ -50,7 +50,7 @@ class TestConsoleSupport(unittest.TestCase):
         parameters = {p['name']: p for p in self.support.parameters(0)}
         self.assertEqual(parameters['timeout_pause']['group'], 'Machine Wide')
         self.assertEqual(parameters['gate_homing_max']['group'], 'Unit 0')
-        self.assertEqual(parameters['calibrated_bowden_length']['group'], 'Other · Calibration (unit0 / gate 0)')
+        self.assertEqual(parameters['calibrated_bowden_length']['group'], 'Other · Calibration (Unit 0 / gate 0)')
         self.assertTrue(all(p['section'] and p['group'] for p in parameters.values()))
 
     def test_parameters_use_runtime_guards(self):

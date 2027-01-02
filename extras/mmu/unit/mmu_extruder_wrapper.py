@@ -60,12 +60,6 @@ class MmuExtruderWrapper():
                 logging.info(f"MMU: Loaded: [{section}]")
                 break
 
-        if self._extruder_tmc is None:
-            logging.warning(
-                "MMU: Extruder '%s' on mmu_unit %s has no software-controlled TMC; "
-                "assuming motor current and driver mode are controlled in hardware"
-                % (self.name, mmu_unit.name))
-
         # Create MmuExtruderStepper for later insertion into PrinterExtruder on Toolhead (on klippy:connect)
         toolhead_section = config.getsection(self.name)
         self.homing_extruder_stepper = MmuExtruderStepper(toolhead_section, mmu_unit)
@@ -130,21 +124,28 @@ class MmuExtruderWrapper():
                 self._extruder_current = c.get_status(0).get("run_current")
                 break
 
+        # All units sharing this extruder have registered by connect time.
+        label = "Unit" if len(self.connected_units) == 1 else "Units"
+        units = label + " " + ", ".join(str(u.unit_index) for u in self.connected_units)
         if self._extruder_tmc:
             msg = (
-                "Unit %s: Found %s on extruder '%s'. "
+                "%s: Found %s on extruder '%s'. "
                 "Current control enabled."
-            ) % (self.mmu_unit.name, chip, self.extruder_name())
+            ) % (units, chip, self.extruder_name())
 
             if self.homing_extruder_stepper.rail.virtual_endstops:
                 msg += " Stallguard 'touch' extruder homing possible."
 
             self.mmu.log_debug(msg)
         else:
+            logging.warning(
+                "MMU: %s: Extruder '%s' has no software-controlled TMC; "
+                "assuming motor current and driver mode are controlled in hardware"
+                % (units, self.extruder_name()))
             self.mmu.log_debug(
-                "Unit %s: TMC driver not found for extruder '%s'. "
+                "%s: TMC driver not found for extruder '%s'. "
                 "Cannot use current increase for tip forming move."
-                % (self.mmu_unit.name, self.extruder_name())
+                % (units, self.extruder_name())
             )
 
 

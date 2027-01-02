@@ -326,7 +326,7 @@ def require_known_unit_changes(saved_names, current_names):
             "Cannot distinguish a rename from replacement; saved state has not been migrated. "
             "Restore the previous unit names, then run './install.sh -i' in Replace mode "
             "and use the unit editor to rename, or explicitly remove and add units."
-            % (", ".join(removed), ", ".join(added)))
+            % (", ".join(map(repr, removed)), ", ".join(map(repr, added))))
 
 
 def match_by_unit(saved_layout, current_layout):

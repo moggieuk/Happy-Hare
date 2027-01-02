@@ -86,12 +86,12 @@ class MmuCalibrator:
                 if any(x < UNCALIBRATED for x in bowden_lengths):
                     mmu.log_warning(
                         "Warning: negative bowden lengths for %s coerced to uncalibrated: %s"
-                        % (u.name, bowden_lengths)
+                        % (u.unit_label, bowden_lengths)
                     )
                 bowden_lengths = [UNCALIBRATED if x < 0 else x for x in bowden_lengths] # Ensure -1 value for uncalibrated
                 # Ensure list size
                 if len(bowden_lengths) == u.num_gates:
-                    mmu.log_debug("Loaded saved bowden lengths for %s: %s" % (u.name, bowden_lengths))
+                    mmu.log_debug("Loaded saved bowden lengths for %s: %s" % (u.unit_label, bowden_lengths))
                 else:
                     var = self.var_manager.namespace(VARS_MMU_BOWDEN_LENGTHS, namespace=u.name)
                     mmu.log_error("Incorrect number of gates specified in %s. Adjusted length to %d gates" % (var, u.num_gates))
@@ -104,7 +104,7 @@ class MmuCalibrator:
                 if not any(x == UNCALIBRATED for x in bowden_lengths):
                     self.mark_calibrated(CALIBRATED_BOWDENS)
             else:
-                mmu.log_warning("Warning: Bowden lengths for %s not found in mmu_vars.cfg. Probably not calibrated yet" % u.name)
+                mmu.log_warning("Warning: Bowden lengths for %s not found in mmu_vars.cfg. Probably not calibrated yet" % u.unit_label)
                 bowden_lengths = [UNCALIBRATED] * u.num_gates
         else:
             bowden_lengths = [0] * u.num_gates
@@ -132,7 +132,7 @@ class MmuCalibrator:
             rotation_distances = [UNCALIBRATED if x == 0 else x for x in rotation_distances] # Ensure -1 value for uncalibrated
             # Ensure list size
             if len(rotation_distances) == u.num_gates:
-                mmu.log_debug("Loaded saved gear rotation distances for %s: %s" % (u.name, rotation_distances))
+                mmu.log_debug("Loaded saved gear rotation distances for %s: %s" % (u.unit_label, rotation_distances))
             else:
                 mmu.log_error("Incorrect number of gates specified in %s. Adjusted length" % self.var_manager.namespace(VARS_MMU_GEAR_ROTATION_DISTANCES, namespace=u.name))
                 rotation_distances = ensure_list_size(rotation_distances, u.num_gates)
@@ -146,7 +146,7 @@ class MmuCalibrator:
             if not any(x == UNCALIBRATED for x in rotation_distances):
                 self.mark_calibrated(CALIBRATED_GEAR_RDS)
         else:
-            mmu.log_warning("Warning: Gear rotation distances for %s not found in mmu_vars.cfg. Probably not calibrated yet" % u.name)
+            mmu.log_warning("Warning: Gear rotation distances for %s not found in mmu_vars.cfg. Probably not calibrated yet" % u.unit_label)
             rotation_distances = [UNCALIBRATED] * u.num_gates
 
         self.var_manager.set(VARS_MMU_GEAR_ROTATION_DISTANCES, rotation_distances, namespace=u.name)
@@ -261,7 +261,7 @@ class MmuCalibrator:
         new_home = mmu_unit.p.gate_homing_endstop
         if current_home is None:
             # Without a baseline, assume the current endstop and preserve the lengths.
-            mmu.log_debug("Recording bowden lengths reference endstop for %s: %s" % (mmu_unit.name, new_home))
+            mmu.log_debug("Recording bowden lengths reference endstop for %s: %s" % (mmu_unit.unit_label, new_home))
             self.var_manager.set(VARS_MMU_BOWDEN_HOME, new_home, namespace=mmu_unit.name)
             self.var_manager.write()
             return
@@ -648,7 +648,7 @@ class MmuCalibrator:
             if setting == 'encoder':
                 # Keep one original value per wheel, even when several gates share it.
                 # Preserve the existing unit label for a single shared encoder.
-                label = self.mmu_unit.name if len(encoders) == 1 else gate
+                label = self.mmu_unit.unit_label if len(encoders) == 1 else gate
                 encoder_lines.append("%s encoder: %s" % (label, fmt[setting](before, after)))
             else:
                 by_gate.setdefault(gate, []).append(fmt[setting](before, after))
@@ -839,7 +839,7 @@ class MmuCalibrator:
         # Report -----------------------------------------------------
 
         if rmsg or omsg:
-            msg = "Warning: Calibration steps are not complete for MMU %s:" % u.name
+            msg = "Warning: Calibration steps are not complete for MMU %s:" % u.unit_label
             if rmsg:
                 msg += "\nRequired:%s" % rmsg
                 sufficiently_calibrated = False
