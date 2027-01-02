@@ -43,6 +43,20 @@ class SensorPathTest(unittest.TestCase):
                 self.assertIs(sm.check_any_sensors_after(HOMED_GATE, 0, loading), None if loading else False)
                 self.assertIs(sm.check_all_sensors_after(HOMED_GATE, 0, loading), None if loading else False)
 
+    def test_switch_boundary_is_exclusive_even_when_disabled(self):
+        sm = self.boot()
+        self.set_switch(0, 'mmu_entry', True)
+        self.set_switch(0, 'mmu_exit', None)
+        self.set_switch(0, 'mmu_shared_exit', False)
+        for loading in (True, False):
+            self.assertEqual(sm.get_sensors_before('mmu_exit', 0, loading), {'mmu_entry': True})
+            self.assertEqual(sm.get_sensors_after('mmu_exit', 0, loading), {'mmu_shared_exit': False})
+        self.assertEqual(sm.get_sensors_after('mmu_entry', 0), {'mmu_exit': None, 'mmu_shared_exit': False})
+        self.assertIs(sm.check_any_sensors_before('mmu_exit', 0), True)
+        self.assertIs(sm.check_all_sensors_after('mmu_exit', 0), False)
+        self.assertEqual(sm.get_sensors_before('unknown', 0), {})
+        self.assertEqual(sm.get_sensors_after('unknown', 0), {})
+
     def test_disabled_is_unknown_and_absent_is_omitted(self):
         sm = self.boot('encoder_shared')
         self.set_switch(0, 'extruder', None)

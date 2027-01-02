@@ -95,7 +95,6 @@ class MmuSensorManager:
                     (sf_buffer and mmu_unit.buffer.tension_sensor, SENSOR_TENSION),
                     (sf_buffer and mmu_unit.buffer.proportional_sensor, SENSOR_PROPORTIONAL),
                     (encoder and mmu_unit.encoder_for(gate).endstop_sensor, SENSOR_ENCODER),
-                    (mmu_unit.sensors.shared_exit_sensor, SENSOR_SHARED_EXIT),
                 ])
                 gate_sensors.update(unit_toolhead_sensors)
 
@@ -267,15 +266,7 @@ class MmuSensorManager:
             else self.unit_sensors[unit]
         )
 
-        return {
-            sname: (
-                bool(sensor.runout_helper.filament_present)
-                if sensor.runout_helper.sensor_enabled
-                else None,
-                sensor,
-            )
-            for sname, sensor in sensor_map.items()
-        }
+        return {name: (self._sensor_state(sensor), sensor) for name, sensor in sensor_map.items()}
 
 
     def has_sensor(self, sname):
@@ -526,6 +517,15 @@ class MmuSensorManager:
                 sensor.runout_helper.sensor_enabled = bool(enabled)
 
 
+    # Switch readings
+
+    @staticmethod
+    def _sensor_state(sensor):
+        if sensor is None or not sensor.runout_helper.sensor_enabled:
+            return None
+        return bool(sensor.runout_helper.filament_present)
+
+
     def check_sensor(self, name):
         """
         Return sensor state or None if unavailable/disabled.
@@ -533,9 +533,16 @@ class MmuSensorManager:
         by generic names for the active gate, so we normalize first).
         """
         sensor = self.active_sensors_map.get(self.get_generic_endstop_name(name), None)
-        if sensor is not None and sensor.runout_helper.sensor_enabled:
-            return bool(sensor.runout_helper.filament_present)
-        return None
+        return self._sensor_state(sensor)
+
+
+    def check_gate_sensor(self, name, gate):
+        """
+        Return per-gate sensor state or None if unavailable/disabled.
+        """
+        sensor_name = self.get_gate_sensor_name(name, gate)
+        sensor = self.all_sensors_map.get(sensor_name, None)
+        return self._sensor_state(sensor)
 
 
     def check_event_sensor(self, name, gate=None, eventtime=None):
@@ -556,114 +563,105 @@ class MmuSensorManager:
                 self.mmu.reactor.pause(settled)
         mmu_unit = self.mmu.mmu_unit(gate) if gate is not None and gate >= 0 else None
         _qualified, sensor, _error = self.resolve_sensor(name, mmu_unit=mmu_unit)
-        if sensor is not None and sensor.runout_helper.sensor_enabled:
-            return bool(sensor.runout_helper.filament_present)
-        return None
+        return self._sensor_state(sensor)
 
 
-    def event_was_queued(self, eventtime):
-        """
-        Return True if a sensor event waited behind another command before delivery.
+    # Filament path, from spool to nozzle. A parked switch has no motion threshold.
+    PATH_POSITIONS = {
+        SENSOR_ENTRY_PREFIX: None,
+        SENSOR_EXIT_PREFIX: None,
+        SENSOR_SHARED_EXIT: FILAMENT_POS_HOMED_GATE,
+        SENSOR_EXTRUDER_ENTRY: FILAMENT_POS_HOMED_ENTRY,
+        SENSOR_TOOLHEAD: FILAMENT_POS_HOMED_TS,
+    }
 
-        The sensor may legitimately have changed again during that wait. An event
-        delivered promptly that already disagrees with its sensor is a bounce, as is
-        any change inside the debounce window.
-        """
-        threshold = max(self.EVENT_QUEUED_AGE, self.mmu.p.sensor_min_debounce_delay)
-        return self.mmu.reactor.monotonic() - eventtime > threshold
-
-
-    def log_ignored_event(self, event, name, queued, sensor_state):
-        """
-        Report an event that is being ignored because its sensor, now reading
-        sensor_state, no longer agrees with it.
-        """
-        if sensor_state is None:
-            self.mmu.log_assertion(
-                "%s handler suspects sensor malfunction on %s (cannot be read). Ignored"
-                % (event, name)
-            )
-            return
-        state = "still detects filament" if sensor_state else "no longer detects filament"
-        if queued:
-            self.mmu.log_debug("Ignoring stale %s on %s (%s)" % (event.lower(), name, state))
+    def _get_sensors(self, pos, gate, loading, before):
+        """Split at a physical switch or a directional filament position, then read fitted switches."""
+        sensors = self.active_sensors_map
+        if isinstance(pos, str):
+            # A missing switch still defines a physical boundary.
+            path = tuple(self.PATH_POSITIONS)
+            if pos not in path:
+                return {}
+            index = path.index(pos)
+            names = path[:index] if before else path[index + 1:]
+            if 0 <= gate < len(self.gate_sensors):
+                sensors = self.gate_sensors[gate]
         else:
-            self.mmu.log_warning(
-                "%s on %s ignored because the sensor changed back immediately (%s). "
-                "Possible switch bounce or noise" % (event, name, state)
-            )
+            positions = self.PATH_POSITIONS.copy()
+            if gate >= 0:
+                p = self.mmu.mmu_unit(gate).p
+                if p.gate_homing_endstop == SENSOR_EXIT_PREFIX and p.gate_parking_distance < 0:
+                    positions[SENSOR_EXIT_PREFIX] = FILAMENT_POS_HOMED_GATE
+            elif gate == TOOL_GATE_BYPASS:
+                positions = {k: positions[k] for k in (SENSOR_EXTRUDER_ENTRY, SENSOR_TOOLHEAD)}
+            else:
+                return {}
+
+            def reached(threshold):
+                return threshold is None or (pos >= threshold if loading else pos > threshold)
+
+            names = [name for name, threshold in positions.items() if reached(threshold) == before]
+
+        return {name: self._sensor_state(sensors[name]) for name in names if name in sensors}
 
 
-    def check_gate_sensor(self, name, gate):
-        """
-        Return per-gate sensor state or None if unavailable/disabled.
-        """
-        sensor_name = self.get_gate_sensor_name(name, gate)
-        sensor = self.all_sensors_map.get(sensor_name, None)
-        if sensor is not None and sensor.runout_helper.sensor_enabled:
-            return bool(sensor.runout_helper.filament_present)
-        return None
+    def get_sensors_before(self, pos, gate, loading=True):
+        """Strictly upstream of a switch, or through a position reached while loading."""
+        return self._get_sensors(pos, gate, loading, before=True)
+
+
+    def get_sensors_after(self, pos, gate, loading=True):
+        """Strictly downstream of a switch, or beyond a position including equality on unload."""
+        return self._get_sensors(pos, gate, loading, before=False)
+
+
+    def get_all_sensors_for_gate(self, gate):
+        """Only switches that can establish a filament position beyond parking."""
+        return self.get_sensors_after(FILAMENT_POS_UNKNOWN, gate)
+
+
+    @staticmethod
+    def _check_sensors(sensors, predicate):
+        """No enabled switches means unknown for both any and all."""
+        states = [state for state in sensors.values() if state is not None]
+        return predicate(states) if states else None
 
 
     def check_all_sensors_before(self, pos, gate, loading=True):
-        """
-        Return True if all sensors before position detect filament.
-        Returns None if no sensors are available.
-        """
-        sensors = self.get_sensors_before(pos, gate, loading)
-        if all(state is None for state in sensors.values()): return None
-        return all(state is not False for state in sensors.values())
+        return self._check_sensors(self.get_sensors_before(pos, gate, loading), all)
 
 
     def check_any_sensors_before(self, pos, gate, loading=True):
-        """
-        Return True if any sensor before position detects filament.
-        Returns None if no sensors are available.
-        """
-        sensors = self.get_sensors_before(pos, gate, loading)
-        if all(state is None for state in sensors.values()): return None
-        return any(state is True for state in sensors.values())
+        return self._check_sensors(self.get_sensors_before(pos, gate, loading), any)
 
 
     def check_all_sensors_after(self, pos, gate, loading=True):
-        """
-        Return True if all sensors after position detect filament.
-        Returns None if no sensors are available.
-        """
-        sensors = self.get_sensors_after(pos, gate, loading)
-        if all(state is None for state in sensors.values()): return None
-        return all(state is not False for state in sensors.values())
+        return self._check_sensors(self.get_sensors_after(pos, gate, loading), all)
 
 
     def check_any_sensors_after(self, pos, gate, loading=True):
-        """
-        Return True if any sensor after position detects filament.
-        Returns None if no sensors are available.
-        """
-        sensors = self.get_sensors_after(pos, gate, loading)
-        if all(state is None for state in sensors.values()): return None
-        return any(state is True for state in sensors.values())
+        return self._check_sensors(self.get_sensors_after(pos, gate, loading), any)
 
 
     def check_all_sensors_in_path(self):
-        """
-        Return True if all sensors in the active filament path are triggered.
-        Returns None if no sensors are available.
-        """
-        sensors = self.get_sensors_before(FILAMENT_POS_LOADED, self.mmu.gate_selected)
-        if all(state is None for state in sensors.values()): return None
-        return all(state is not False for state in sensors.values())
+        return self.check_all_sensors_before(FILAMENT_POS_LOADED, self.mmu.gate_selected)
 
 
     def check_any_sensors_in_path(self, exclude=None):
-        """
-        Return True if any sensor in the active filament path is triggered.
-        Excludes mmu entry sensors and the named sensor. Returns None if no sensors are available.
-        """
         sensors = self.get_all_sensors_for_gate(self.mmu.gate_selected)
         sensors.pop(exclude, None)
-        if all(state is None for state in sensors.values()): return None
-        return any(state is True for state in sensors.values())
+        return self._check_sensors(sensors, any)
+
+
+    # Runout and load verification
+
+    def sensors_contradicting_runout(self, sensor, gate):
+        return [name for name, state in self.get_sensors_before(sensor, gate).items() if state is True]
+
+
+    def sensors_clear_after(self, sensor, gate):
+        return [name for name, state in self.get_sensors_after(sensor, gate).items() if state is False]
 
 
     def check_for_runout(self):
@@ -704,55 +702,49 @@ class MmuSensorManager:
         return names
 
 
-    # The filament present switches of a gate's path, in the order the filament passes them
-    FILAMENT_PATH_SENSORS = (SENSOR_ENTRY_PREFIX, SENSOR_EXIT_PREFIX, SENSOR_SHARED_EXIT, SENSOR_EXTRUDER_ENTRY, SENSOR_TOOLHEAD)
-
-    def _path_sensor_states(self, gate, names):
-        """
-        Return (name, state) for those of the named sensors that are fitted and enabled on the path of the
-        given gate. They are read from that gate's own sensors, which need not be those of the selected gate
-        """
-        sensors = self.gate_sensors[gate] if 0 <= gate < len(self.gate_sensors) else self.active_sensors_map
-        return [
-            (name, bool(sensors[name].runout_helper.filament_present))
-            for name in names
-            if sensors.get(name) is not None and sensors[name].runout_helper.sensor_enabled
-        ]
-
-
-    def sensors_contradicting_runout(self, sensor, gate):
-        """
-        Return the names of sensors nearer the spool than the named one (mmu_exit, mmu_shared_exit,
-        extruder or toolhead) that still detect filament. The filament end cannot have reached a sensor
-        while one before it is still triggered, so any name returned means the runout is not to be believed.
-        Sensors nearer the nozzle say nothing, since filament there is normal.
-        """
-        path = self.FILAMENT_PATH_SENSORS
-        if sensor not in path:
-            return []
-        return [name for name, state in self._path_sensor_states(gate, path[:path.index(sensor)]) if state]
-
-
-    def sensors_clear_after(self, sensor, gate):
-        """
-        Return the names of sensors nearer the nozzle than the named one that detect no filament: the
-        filament end has then already passed them, however early the named sensor reported it. The named
-        sensor gives the place on the path to look from, and need not be fitted
-        """
-        path = self.FILAMENT_PATH_SENSORS
-        if sensor not in path:
-            return []
-        return [name for name, state in self._path_sensor_states(gate, path[path.index(sensor) + 1:]) if not state]
-
-
     def confirm_loaded(self):
         """
         Raise an error if any sensor in the filament path fails to detect filament.
         """
         sensors = self.get_sensors_before(FILAMENT_POS_LOADED, self.mmu.gate_selected)
-        if any(state is False for state in sensors.values()):
-            raise MmuError("Loaded check failed:\nFilament not detected by sensors: %s" %
-                           ', '.join([n for n, s in sensors.items() if s is False]))
+        missing = [name for name, state in sensors.items() if state is False]
+        if missing:
+            raise MmuError("Loaded check failed:\nFilament not detected by sensors: %s" % ', '.join(missing))
+
+
+    # Event handling
+
+    def event_was_queued(self, eventtime):
+        """
+        Return True if a sensor event waited behind another command before delivery.
+
+        The sensor may legitimately have changed again during that wait. An event
+        delivered promptly that already disagrees with its sensor is a bounce, as is
+        any change inside the debounce window.
+        """
+        threshold = max(self.EVENT_QUEUED_AGE, self.mmu.p.sensor_min_debounce_delay)
+        return self.mmu.reactor.monotonic() - eventtime > threshold
+
+
+    def log_ignored_event(self, event, name, queued, sensor_state):
+        """
+        Report an event that is being ignored because its sensor, now reading
+        sensor_state, no longer agrees with it.
+        """
+        if sensor_state is None:
+            self.mmu.log_assertion(
+                "%s handler suspects sensor malfunction on %s (cannot be read). Ignored"
+                % (event, name)
+            )
+            return
+        state = "still detects filament" if sensor_state else "no longer detects filament"
+        if queued:
+            self.mmu.log_debug("Ignoring stale %s on %s (%s)" % (event.lower(), name, state))
+        else:
+            self.mmu.log_warning(
+                "%s on %s ignored because the sensor changed back immediately (%s). "
+                "Possible switch bounce or noise" % (event, name, state)
+            )
 
 
     def enable_runout(self, gate):
@@ -819,71 +811,5 @@ class MmuSensorManager:
             self._suspended_sensors = []
 
 
-    def _get_sensors(self, pos, gate, position_condition):
-        """
-        Common helper that defines sensors and relationship to filament_pos state for easy filament tracing.
-        Note:
-            Buffer based compression/tension sensor and encoder virtual sensor are excluded since they
-            are not simple filament present or not switches
-        Returns {sensor_name: True/False/None} where None means sensor disabled.
-        """
-        def read_sensor(name):
-            sensor = self.active_sensors_map.get(name)
-            if not sensor:
-                return None, None # (exists, value)
-            if not sensor.runout_helper.sensor_enabled:
-                return True, None
-            return True, bool(sensor.runout_helper.filament_present)
-
-        sensor_selection = []
-
-        if gate >= 0:
-            # Note: For mmu exit sensor the position of POS_HOMED_GATE is only valid if is not usually triggered (i.e. parking retract)
-            u = self.mmu.mmu_unit(gate)
-
-            gear_homed_pos = None
-            is_gear_homing_endstop = (u.p.gate_homing_endstop == SENSOR_EXIT_PREFIX)
-            is_parking_retract = (u.p.gate_parking_distance < 0)
-            if is_gear_homing_endstop and is_parking_retract:
-                gear_homed_pos = FILAMENT_POS_HOMED_GATE
-
-            sensor_selection = [
-                (SENSOR_ENTRY_PREFIX, None),
-                (SENSOR_EXIT_PREFIX, gear_homed_pos),
-                (SENSOR_SHARED_EXIT, FILAMENT_POS_HOMED_GATE),
-                (SENSOR_EXTRUDER_ENTRY, FILAMENT_POS_HOMED_ENTRY),
-                (SENSOR_TOOLHEAD, FILAMENT_POS_HOMED_TS),
-            ]
-
-        elif gate == TOOL_GATE_BYPASS:
-            sensor_selection = [
-                (SENSOR_EXTRUDER_ENTRY, FILAMENT_POS_HOMED_ENTRY),
-                (SENSOR_TOOLHEAD, FILAMENT_POS_HOMED_TS),
-            ]
-
-        result = {}
-        for name, position_check in sensor_selection:
-            exists, value = read_sensor(name)
-            if exists and position_condition(pos, position_check):
-                result[name] = value
-
-        return result
-
-
-    def get_sensors_before(self, pos, gate, loading=True):
-        return self._get_sensors(pos, gate, lambda p, pc: pc is None or (loading and p >= pc) or (not loading and p > pc))
-
-
-    def get_sensors_after(self, pos, gate, loading=True):
-        return self._get_sensors(pos, gate, lambda p, pc: pc is not None and ((loading and p < pc) or (not loading and p <= pc)))
-
-
-    def get_all_sensors_for_gate(self, gate):
-        return self._get_sensors(-1, gate, lambda p, pc: pc is not None)
-
-
     def get_status(self, eventtime=None):
-        return {
-            name: bool(sensor.runout_helper.filament_present) if sensor.runout_helper.sensor_enabled else None
-            for name, sensor in self.active_sensors_map.items()
-        }
+        return {name: self._sensor_state(sensor) for name, sensor in self.active_sensors_map.items()}
