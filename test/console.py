@@ -1159,7 +1159,7 @@ class Console:
         of the banner.
 
         Homing has to precede __MMU_BOOTUP or the banner renders an unhomed machine - 'Selct:
-        XXXX', tool 'T?' - which a later MMU_STATUS contradicts. But "Homing MMU unit0... /
+        XXXX', tool 'T?' - which a later MMU_STATUS contradicts. But "Homing unit 0... /
         Homed" is setup, not bootup, and startup_output is printed under the welcome, so
         leaving it in put three lines of it ABOVE the rabbit. Dropped the same way the
         preload's noise is (see _preload_all).
@@ -1448,7 +1448,7 @@ class Console:
                 # 8-gate two-unit machine reads as one undifferentiated stack.
                 unit = self.unit_of(gate)
                 if unit is not None and unit is not last_unit:
-                    out.append('   %s' % paint(unit.name, '1', self.color))
+                    out.append('   %s' % paint(unit.status_label, '1', self.color))
                     last_unit = unit
             tip, tail = self.fil.tip[gate], self.fil.tail[gate]
             flag = '*' if gate == selected else ' '
@@ -1488,7 +1488,7 @@ class Console:
             for key in ('servo', 'grip'):
                 if status.get(key) is not None:
                     bits.append('%s=%s' % (key, status[key]))
-            out.append('  %-8s %s' % (axis.unit.name, '  '.join(bits)))
+            out.append('  %-8s %s' % (axis.unit.status_label, '  '.join(bits)))
         return out
 
     def _hdr_gates(self, st):
@@ -1565,7 +1565,7 @@ class Console:
                     # row and a '?' effect, which reads as breakage rather than absence.
                     continue
                 effect = self.hh.mmu.led_manager.effect_state.get(index, {}).get(segment, '?')
-                label = ('%s %s' % (unit.name, segment)) if self.num_units > 1 else segment
+                label = ('%s %s' % (unit.status_label, segment)) if self.num_units > 1 else segment
                 # status and logo are not indexed by gate, so grouping them would be a lie.
                 per_gate = len(data)
                 if segment in MmuLeds.PER_GATE_SEGMENTS and unit.num_gates:
@@ -2314,7 +2314,7 @@ class Console:
         # What the model has in effect: a proportional buffer's virtual switches have none of their own
         hysteresis = 'n/a (proportional)' if proportional else '%g' % model.buffers[buffer.name]['hysteresis']
         print('    %s (%s): RANGE=%g MAXRANGE=%g SPRING=%s HYSTERESIS=%s' % (
-            buffer.name, ', '.join(u.name for u in units),
+            buffer.name, ', '.join(u.unit_label for u in units),
             buffer.buffer_range, buffer.buffer_maxrange, buffer.buffer_spring_state, hysteresis))
 
     def _apply_buffer(self, buffer, maximum, sensor_range, spring):
@@ -2382,7 +2382,7 @@ class Console:
                 setattr(encoder, key, value)
         if values:
             self._settings_changed('encoder', encoder)
-        print('    %s (%s)' % (encoder.name, ', '.join(u.name for u in units)))
+        print('    %s (%s)' % (encoder.name, ', '.join(u.unit_label for u in units)))
         for key in self._ENCODER_SETTINGS:
             print('      %-20s %g' % (key.upper(), getattr(encoder, key)))
 
@@ -3041,7 +3041,7 @@ class Console:
         if manager is None or not manager.has_gate_nfc_reader(gate):
             unit = self.hh.mmu.mmu_unit(gate)
             hint = ('/tag %s %s' % (uid, unit.name) if unit.nfc_reader
-                    else 'and nor has unit %s' % unit.name)
+                    else 'and nor has %s' % unit.unit_label)
             raise ValueError('gate %d has no NFC reader of its own - %s' % (gate, hint))
         if uid.lower() in ('off', 'none'):
             raise ValueError('a gate\'s tag goes away with its filament: /remove %d' % gate)
@@ -3056,7 +3056,7 @@ class Console:
         for unit in self.hh.mmu.mmu_machine.units:
             if name == unit.name:
                 if not unit.nfc_reader:
-                    raise ValueError('unit %s has no shared NFC reader' % name)
+                    raise ValueError('%s has no shared NFC reader' % unit.unit_label)
                 return unit.nfc_reader
         if name in self.hh.nfc_chips:
             return name
@@ -3069,7 +3069,7 @@ class Console:
         """Every reader, and the tag UIDs the simulated Spoolman actually knows."""
         if not self.hh.nfc_chips:
             print('  no virtual NFC readers (needs --virtual-nfc)')
-        shared = {u.nfc_reader: u.name for u in self.hh.mmu.mmu_machine.units if u.nfc_reader}
+        shared = {u.nfc_reader: u.unit_label for u in self.hh.mmu.mmu_machine.units if u.nfc_reader}
         for name, chip in sorted(self.hh.nfc_chips.items()):
             if name in shared:
                 serves = 'shared on %s - present by hand' % shared[name]

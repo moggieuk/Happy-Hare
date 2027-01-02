@@ -276,6 +276,7 @@ class TestSharedEncoderOwnerAfterSharer(unittest.TestCase):
             self.assertEqual(hh.errors, [])
             units = hh.mmu.mmu_machine.units
             self.assertEqual([u.name for u in units], ['unit1', 'unit0'])
+            self.assertEqual([u.status_label for u in units], ["Unit 0 ('unit1')", "Unit 1 ('unit0')"])
             self.assertIs(units[0].encoder, units[1].encoder)
         finally:
             hh.close()

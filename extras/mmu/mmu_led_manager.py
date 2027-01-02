@@ -456,7 +456,7 @@ class MmuLedManager:
         if (not leds.animation and not is_rgb
                 and effect not in self.FUNCTIONAL_EFFECTS
                 and effect not in leds.get_effect_names()):
-            logging.warning("MMU: LED effect '%s' has no static RGB mapping for unit %s" % (effect, mmu_unit.name))
+            logging.warning("MMU: LED effect '%s' has no static RGB mapping for unit %d" % (effect, mmu_unit.unit_index))
             return False
 
         unit = mmu_unit.unit_index

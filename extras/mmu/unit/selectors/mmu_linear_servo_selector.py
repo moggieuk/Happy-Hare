@@ -406,7 +406,7 @@ class MmuServoCommand(BaseCommand):
         if self.check_if_disabled(): return
 
         if not hasattr(mmu_unit.selector, "servo"):
-            raise gcmd.error("No servo fitted to selector on MMU %s" % mmu_unit.name)
+            raise gcmd.error("No servo fitted to selector on MMU %s" % mmu_unit.unit_label)
         servo = mmu_unit.selector.servo
 
         reset = gcmd.get_int('RESET', 0)

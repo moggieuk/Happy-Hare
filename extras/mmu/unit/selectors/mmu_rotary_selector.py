@@ -580,7 +580,7 @@ class MmuCalibrateRotarySelectorCommand(BaseCommand):
         gate = gcmd.get_int('GATE', min_gate, minval=0, maxval=mmu.num_gates - 1)
         if not mmu_unit.manages_gate(gate):
             raise gcmd.error("Gate %d is not managed by %s (range=%d-%d)"
-                             % (gate, mmu_unit.name, min_gate, max_gate))
+                             % (gate, mmu_unit.unit_label, min_gate, max_gate))
 
         try:
             mmu.calibrating = True

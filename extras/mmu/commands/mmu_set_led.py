@@ -68,7 +68,7 @@ class MmuSetLedCommand(LedMixin, BaseCommand):
         for u in ([mmu_unit] if mmu_unit is not None else mmu.mmu_machine.units):
         
             if not u.has_leds():
-                mmu.log_error(f"No MMU LEDs configured on {u.name}")
+                mmu.log_error(f"No MMU LEDs configured on {u.unit_label}")
                 continue
 
             exit_effect = gcmd.get('EXIT_EFFECT', None)

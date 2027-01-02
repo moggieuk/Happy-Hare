@@ -204,7 +204,8 @@ class BaseCommand:
 
         # If UNIT was explicitly provided but could not be resolved, fail clearly.
         if unit_param is not None:
-            raise gcmd.error("Unknown UNIT '%s'" % unit_param)
+            label = unit_param if unit_param.lstrip("+-").isdigit() else f"'{unit_param}'"
+            raise gcmd.error(f"Unknown UNIT {label}")
 
         # 2. No UNIT provided: default to the only unit when there is exactly one.
         if mmu_machine.num_units == 1:
@@ -389,14 +390,14 @@ class BaseCommand:
     def check_if_no_encoder(self, mmu_unit=None): # Can be shared
         mmu_unit = mmu_unit or self.mmu.mmu_unit()
         if not mmu_unit.has_encoder():
-            self.mmu.log_error(f"No encoder fitted to {mmu_unit.name}")
+            self.mmu.log_error(f"No encoder fitted to {mmu_unit.unit_label}")
             return True
         return False
 
     def check_if_no_buffer(self, mmu_unit=None): # Can be shared
         mmu_unit = mmu_unit or self.mmu.mmu_unit()
         if not mmu_unit.has_buffer():
-            self.mmu.log_error(f"No sync-feedback buffer fitted to {mmu_unit.name}")
+            self.mmu.log_error(f"No sync-feedback buffer fitted to {mmu_unit.unit_label}")
             return True
         return False
 

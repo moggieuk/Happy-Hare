@@ -69,6 +69,6 @@ class MmuFlowGuardCommand(BaseCommand):
         # Just report status
         if sf.p.flowguard_enabled:
             active = " and currently active" if sf.flowguard_active else " (not currently active)"
-            mmu.log_always(f"FlowGuard monitoring feature is enabled{active} on {mmu_unit.name}")
+            mmu.log_always(f"FlowGuard monitoring feature is enabled{active} on {mmu_unit.unit_label}")
         else:
-            mmu.log_always(f"FlowGuard monitoring feature is disabled on {mmu_unit.name}")
+            mmu.log_always(f"FlowGuard monitoring feature is disabled on {mmu_unit.unit_label}")

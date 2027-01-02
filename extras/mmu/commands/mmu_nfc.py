@@ -154,7 +154,7 @@ class MmuNfcCommand(BaseCommand):
         label = "shared reader" if shared else ("gate %d" % gate)
 
         if not mgr.has_reader(shared=shared, gate=gate):
-            raise gcmd.error("%s: no NFC %s configured" % (mmu_unit.name, label))
+            raise gcmd.error("%s: no NFC %s configured" % (mmu_unit.unit_label, label))
 
         # A bare selector (e.g. MMU_NFC GATE=3) just reports that reader's status
         if not self._do_actions(mmu, mmu_unit, mgr, shared, gate, enable, init, release, read, deep, register, append, gain=gain):
@@ -170,28 +170,28 @@ class MmuNfcCommand(BaseCommand):
 
         if enable is not None:
             mgr.set_enabled(enable, shared=shared, gate=gate)
-            mmu.log_always("NFC: %s %s %s" % (mmu_unit.name, label, "enabled" if enable else "disabled"))
+            mmu.log_always("NFC: %s %s %s" % (mmu_unit.unit_label, label, "enabled" if enable else "disabled"))
             did_action = True
 
         if init:
             alive = mgr.init_reader(shared=shared, gate=gate)
-            mmu.log_always("NFC: %s %s init %s" % (mmu_unit.name, label, "OK" if alive else "did not respond"))
+            mmu.log_always("NFC: %s %s init %s" % (mmu_unit.unit_label, label, "OK" if alive else "did not respond"))
             did_action = True
 
         if release:
             mgr.release_reader(shared=shared, gate=gate)
-            mmu.log_always("NFC: %s %s released" % (mmu_unit.name, label))
+            mmu.log_always("NFC: %s %s released" % (mmu_unit.unit_label, label))
             did_action = True
 
         if read:
             # 'enabled' is a hard off - refuse the read; 'active' is only a guard on
             # automatic reads, so a manual READ deliberately overrides it.
             if not mgr.is_enabled(shared=shared, gate=gate):
-                mmu.log_always("NFC: %s %s is disabled - use ENABLE=1 first" % (mmu_unit.name, label))
+                mmu.log_always("NFC: %s %s is disabled - use ENABLE=1 first" % (mmu_unit.unit_label, label))
             else:
                 uid, metadata = mgr.read_reader(shared=shared, gate=gate, deep=deep)
                 if uid:
-                    msg = "NFC: %s %s read UID=%s" % (mmu_unit.name, label, uid)
+                    msg = "NFC: %s %s read UID=%s" % (mmu_unit.unit_label, label, uid)
                     if deep:
                         if metadata:
                             msg += "\nParsed tag metadata:"
@@ -226,12 +226,12 @@ class MmuNfcCommand(BaseCommand):
                                 mmu.log_always("NFC: dispatching tag for gate %d - gate map will update on resolution" % gate)
                                 mmu._nfc_tag_read(uid, gate=gate, metadata=metadata, unit=mmu_unit)
                 else:
-                    mmu.log_always("NFC: %s %s - no tag detected" % (mmu_unit.name, label))
+                    mmu.log_always("NFC: %s %s - no tag detected" % (mmu_unit.unit_label, label))
             did_action = True
 
         if gain:
             if not mgr.is_enabled(shared=shared, gate=gate):
-                mmu.log_always("NFC: %s %s is disabled - use ENABLE=1 first" % (mmu_unit.name, label))
+                mmu.log_always("NFC: %s %s is disabled - use ENABLE=1 first" % (mmu_unit.unit_label, label))
             else:
                 try:
                     result = mgr.get_rx_gain(shared=shared, gate=gate)
@@ -242,9 +242,9 @@ class MmuNfcCommand(BaseCommand):
                                   else "0 (chip default)")
                     mmu.log_always(
                         "NFC: %s %s [%s]: CIU_RFCfg=0x%02X | actual_rx_gain=%s | configured_rx_gain=%s" %
-                        (mmu_unit.name, label, result['reader'], register, actual, configured))
+                        (mmu_unit.unit_label, label, result['reader'], register, actual, configured))
                 except Exception as e:
-                    mmu.log_error("NFC: %s %s gain query failed: %s" % (mmu_unit.name, label, str(e)))
+                    mmu.log_error("NFC: %s %s gain query failed: %s" % (mmu_unit.unit_label, label, str(e)))
             did_action = True
 
         return did_action
@@ -291,7 +291,7 @@ class MmuNfcCommand(BaseCommand):
             rs, label = status['shared'], "shared"
         else:
             rs, label = status['gates'].get(gate), "gate %d" % gate
-        self.mmu.log_always("NFC: %s %s" % (mmu_unit.name, self._reader_line(label, rs, details)))
+        self.mmu.log_always("NFC: %s %s" % (mmu_unit.unit_label, self._reader_line(label, rs, details)))
 
     def _report_all(self, units, details):
         multi = len(units) > 1
@@ -306,7 +306,7 @@ class MmuNfcCommand(BaseCommand):
                 unit_lines.append(self._reader_line("gate %d" % g, status['gates'][g], details))
             if unit_lines:
                 if multi:
-                    lines.append("Unit %s:" % status['unit'])
+                    lines.append(f"{unit.status_label}:")
                 lines.extend(unit_lines)
 
         if not lines:

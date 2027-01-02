@@ -72,7 +72,7 @@ class TestForeignGate(MultiUnitTestCase):
             with self.subTest(accessor=name):
                 with self.assertRaises(self.MmuError) as ctx:
                     getattr(self.unit0, name)(self.foreign)
-                self.assertIn('not managed by unit0', str(ctx.exception))
+                self.assertIn('not managed by unit 0', str(ctx.exception))
                 self.assertIn('range=0-8', str(ctx.exception))
 
     def test_each_unit_still_resolves_its_own_gates(self):

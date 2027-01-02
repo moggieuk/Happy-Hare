@@ -74,10 +74,10 @@ class MmuHomeCommand(BaseCommand):
         try:
             with mmu.wrap_sync_gear_to_extruder():
                 if skip_homed and mmu_unit.selector.is_homed:
-                    mmu.log_always("Skipped homing %s (not necessary / already homed)" % mmu_unit.name if all_units else "Skipped homing (not necessary / already homed)")
+                    mmu.log_always("Skipped homing %s (not necessary / already homed)" % mmu_unit.unit_label if all_units else "Skipped homing (not necessary / already homed)")
                 else:
                     mmu.home_unit(mmu_unit, reselect=False)
-                    mmu.log_always("Homed %s" % mmu_unit.name if all_units else "Homed")
+                    mmu.log_always("Homed %s" % mmu_unit.unit_label if all_units else "Homed")
 
                 # Always select gate for chosen tool (just once, at the end, if UNIT=ALL)
                 if select_tool:

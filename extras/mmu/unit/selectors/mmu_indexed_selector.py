@@ -491,12 +491,12 @@ class MmuCalibrateSelectorIndexesCommand(BaseCommand):
             selector.var_manager.set(VARS_MMU_SELECTOR_GATE_SEQUENCE, selector.gate_sequence, namespace=mmu_unit.name)
             selector.var_manager.set(VARS_MMU_SELECTOR_ENDSTOP_WIDTHS, selector.endstop_widths, namespace=mmu_unit.name, write=True)
 
-            mmu.log_always(f"Reset selector index calibration on {mmu_unit.name}")
+            mmu.log_always(f"Reset selector index calibration on {mmu_unit.unit_label}")
             return
 
         if selector.check_if_unit_loaded(): return
 
-        mmu.log_always(f"Calibrating selector indexes on {mmu_unit.name}...")
+        mmu.log_always(f"Calibrating selector indexes on {mmu_unit.unit_label}...")
 
         try:
             with mmu.wrap_sync_gear_to_extruder():

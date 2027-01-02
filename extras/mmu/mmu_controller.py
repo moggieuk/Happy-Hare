@@ -359,7 +359,7 @@ class MmuController(MmuFilamentMovement):
             allowance = sensor.release_margin(speed)
             if margin < allowance:
                 self.log_warning(
-                    f"Warning: {u.name} toolhead_unload_safety_margin ({margin:.1f}mm) is below the "
+                    f"Warning: Unit '{u.name}' toolhead_unload_safety_margin ({margin:.1f}mm) is below the "
                     f"{name} sensor release allowance ({allowance:.1f}mm at {speed:.0f}mm/s homing).\n"
                     f"Raise toolhead_unload_safety_margin to at least {math.ceil(allowance)}mm or reverse "
                     f"homing may end before the sensor reports the filament clear."
@@ -419,7 +419,7 @@ class MmuController(MmuFilamentMovement):
             for unit in self.mmu_machine.units:
                 if unit.selector.has_bypass() and not unit.has_bypass():
                     self.log_info("Bypass position on %s is not used because the bypass belongs to %s" % (
-                        unit.name, self.mmu_machine.unit_with_bypass.name))
+                        unit.unit_label, self.mmu_machine.unit_with_bypass.unit_label))
 
             # Use per gate sensors to adjust gate map
             self.gate_maps.validate_gate_status()
@@ -463,12 +463,12 @@ class MmuController(MmuFilamentMovement):
             for u in self.mmu_machine.units:
 
                 if not u.calibrator.check_calibrated(CALIBRATED_SELECTOR):
-                    self.log_debug(f"Cannot autohome selector for {u.name} because selector is not yet calibrated")
+                    self.log_debug(f"Cannot autohome selector for {u.unit_label} because selector is not yet calibrated")
                     continue
 
                 if u.p.startup_home_selector:
                     if self._unit_may_have_filament(u):
-                        self.log_warning(f"Skipping autohome of {u.name} because it may have filament loaded (or filament state could not be confirmed)")
+                        self.log_warning(f"Skipping autohome of {u.unit_label} because it may have filament loaded (or filament state could not be confirmed)")
                         continue
 
                     try:
@@ -1763,7 +1763,7 @@ class MmuController(MmuFilamentMovement):
                 else:
                     select_strings.append(selct_char * 4)
 
-            unit_str = "{0:-^{width}}".format( " " + str(unit.name) + " ", width=len(gate_indices) * 4 + 1)
+            unit_str = "{0:-^{width}}".format( " " + str(unit.unit_index) + " ", width=len(gate_indices) * 4 + 1)
             msg_units += unit_str + (divider if not is_last else "")
             msg_gates += sep
             msg_avail += sep
@@ -3772,7 +3772,7 @@ class MmuController(MmuFilamentMovement):
 
 
     def selected_unit_string(self, unit=None):
-        return " (unit #%d)" % self.unit_selected if self.mmu_machine.num_units > 1 else ""
+        return " (unit %d)" % self.unit_selected if self.mmu_machine.num_units > 1 else ""
 
 
     def _set_action(self, action):
@@ -4186,8 +4186,8 @@ class MmuController(MmuFilamentMovement):
             if prev_gate == TOOL_GATE_UNKNOWN:
                 raise MmuError(
                     "Cannot home %s because filament state or gate ownership is unknown. "
-                    "Use MMU_RECOVER GATE=xx first" % mmu_unit.name)
-            raise MmuError("Cannot home %s because it may have filament loaded. Unload filament first" % mmu_unit.name)
+                    "Use MMU_RECOVER GATE=xx first" % mmu_unit.unit_label)
+            raise MmuError("Cannot home %s because it may have filament loaded. Unload filament first" % mmu_unit.unit_label)
 
         # An unrelated unit can home without disturbing the active gate. For the owning unit
         # (or an empty, as-yet-unselected machine), invalidate the logical selection before the
@@ -4290,7 +4290,7 @@ class MmuController(MmuFilamentMovement):
             return
         owner = self.mmu_machine.unit_with_bypass
         if owner is not None and not owner.calibrator.check_calibrated(CALIBRATED_SELECTOR):
-            self.log_info("Bypass is no longer selected. Use MMU_SELECT_BYPASS once the selector on %s is calibrated" % owner.name)
+            self.log_info("Bypass is no longer selected. Use MMU_SELECT_BYPASS once the selector on %s is calibrated" % owner.unit_label)
             return
         try:
             with self.wrap_sync_gear_to_extruder():

@@ -1082,7 +1082,7 @@ class TestMmuFanRuntime(unittest.TestCase):
         at = len(self.hh.console)
         self.hh.run_gcode('MMU_FAN')
         status = '\n'.join(self.hh.console[at:])
-        self.assertIn('MMU fan control for unit0: ENABLED', status)
+        self.assertIn('MMU fan control for Unit 0: ENABLED', status)
         self.assertIn('Fan (_unit0_fan): AUTO', status)
         self.assertEqual(self.hh.errors, [])
 
@@ -1142,7 +1142,7 @@ class TestMmuFanRuntime(unittest.TestCase):
         self.hh.run_gcode('MMU_FAN SOURCE=mcu GATE=1')
         with self.assertRaisesRegex(
                 Exception,
-                "Temperature source 'environment' is not available for gate 1 on unit0"):
+                "Temperature source 'environment' is not available for gate 1 on unit 0"):
             self.hh.run_gcode('MMU_FAN SOURCE=environment GATE=1')
         # The EMU default source is mcu, and gate 1's MCU sensor exists.
         self.hh.run_gcode('MMU_FAN SOURCE=default GATE=1')
@@ -1238,13 +1238,13 @@ class TestMmuFanRuntime(unittest.TestCase):
         self.assertEqual(unit.fans[1], '')
         with self.assertRaisesRegex(
                 Exception,
-                'Gate 1 does not have a managed fan on unit0'):
+                'Gate 1 does not have a managed fan on unit 0'):
             self.hh.run_gcode('MMU_FAN FAN_FORCED=1 GATE=1')
 
         # A mixed valid/invalid list is rejected before the valid fan changes.
         with self.assertRaisesRegex(
                 Exception,
-                'Gate 1 does not have a managed fan on unit0'):
+                'Gate 1 does not have a managed fan on unit 0'):
             self.hh.run_gcode('MMU_FAN FAN_FORCED=1 GATES=0,1')
         self.assertEqual(
             {item['gate']: item['mode'] for item in manager.get_snapshot()}[0],

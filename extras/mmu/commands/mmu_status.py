@@ -74,10 +74,11 @@ class MmuStatusCommand(BaseCommand):
         for i in range(mmu.mmu_machine.num_units):
             unit = mmu.mmu_machine.get_mmu_unit_by_index(i)
 
+            lines.append(f"\n{UI_SOLID_CIRCLE} {unit.status_label}: ")
             if unit.mmu_vendor != unit.display_name:
-                lines.append(f"\n{UI_SOLID_CIRCLE} {unit.display_name}, a {unit.mmu_vendor} v{unit.mmu_version_string}")
+                lines.append(f"{unit.display_name}, a {unit.mmu_vendor} v{unit.mmu_version_string}")
             else:
-                lines.append(f"\n{UI_SOLID_CIRCLE} {unit.mmu_vendor} v{unit.mmu_version_string}")
+                lines.append(f"{unit.mmu_vendor} v{unit.mmu_version_string}")
 
             first, last = unit.gate_bounds()
             active = " ACTIVE" if (mmu.mmu_machine.num_units > 1 and i == self.mmu.unit_selected) else ""

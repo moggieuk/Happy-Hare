@@ -205,7 +205,7 @@ class MmuTd1Command(BaseCommand):
                     unit_lines.append(row("gate %d" % gate, manager, device, gate))
             if unit_lines:
                 if multi:
-                    lines.append("Unit %s:" % manager.mmu_unit.name)
+                    lines.append(f"{manager.mmu_unit.status_label}:")
                 lines.extend(unit_lines)
 
         # Scanners Moonraker reports that nothing references. Listing them is how you
@@ -294,7 +294,7 @@ class MmuTd1Command(BaseCommand):
             unit = self.get_unit(gcmd, mode="required")
             device = unit.td1_manager.shared_device
             if device is None:
-                raise gcmd.error("No off-path TD-1 scanner ('td1_device') on unit %s" % unit.name)
+                raise gcmd.error("No off-path TD-1 scanner ('td1_device') on %s" % unit.unit_label)
             serial = device.serial
         elif gcmd.get('UNIT', None) is not None:
             unit = self.get_unit(gcmd, mode="required")

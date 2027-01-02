@@ -126,9 +126,9 @@ class MmuFanManager:
             if not self._temperature_source_exists(source, index):
                 if self.has_per_gate_fans():
                     target = "gate %d on %s" % (
-                        self.mmu_unit.first_gate + index, self.mmu_unit.name)
+                        self.mmu_unit.first_gate + index, self.mmu_unit.unit_label)
                 else:
-                    target = self.mmu_unit.name
+                    target = self.mmu_unit.unit_label
                 raise ValueError("Temperature source '%s' is not available for %s" % (
                     source, target))
             updates.append(index)
@@ -295,7 +295,7 @@ class MmuFanManager:
             else:
                 target = "Gates %s do" % ",".join(map(str, missing))
             raise ValueError("%s not have a managed fan on %s" % (
-                target, self.mmu_unit.name))
+                target, self.mmu_unit.unit_label))
         return indexes
 
     def _get_speed(self, fan_name, eventtime):

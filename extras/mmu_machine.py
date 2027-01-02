@@ -119,9 +119,9 @@ class MmuMachine:
             self.unit_by_name[name] = unit
             self.unit_by_gate[self.num_gates:self.num_gates + unit.num_gates] = [unit] * unit.num_gates
             if unit.show_bypass:
-                logging.info(f"MMU: Unit with bypass: {unit.name}")
+                logging.info(f"MMU: Unit with bypass: {unit.unit_index}")
                 if self._unit_showing_bypass is not None:
-                    raise config.error("Only one mmu_unit can show bypass or have bypass gate. Configured on %s and %s" % (self._unit_showing_bypass.name, unit.name))
+                    raise config.error("Only one mmu_unit can show bypass or have bypass gate. Configured on '%s' and '%s'" % (self._unit_showing_bypass.name, unit.name))
                 self._unit_showing_bypass = unit
 
             self.num_gates += unit.num_gates

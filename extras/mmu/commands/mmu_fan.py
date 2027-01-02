@@ -95,7 +95,7 @@ class MmuFanCommand(BaseCommand):
                     item['source'])
                 for item in sources)
             self.mmu.log_info("MMU %s on %s temperature source: %s" % (
-                selected, mmu_unit.name, description))
+                selected, mmu_unit.unit_label, description))
 
         if on_temp is not None or off_temp is not None:
             try:
@@ -111,12 +111,12 @@ class MmuFanCommand(BaseCommand):
                     item['off_temp'], UI_DEGREE, item['on_temp'], UI_DEGREE)
                 for item in ranges)
             self.mmu.log_info("MMU %s on %s AUTO range: %s" % (
-                selected, mmu_unit.name, description))
+                selected, mmu_unit.unit_label, description))
 
         if enable is not None:
             manager.set_enabled(bool(enable))
             self.mmu.log_info("MMU fan control %s for %s" % (
-                "enabled" if enable else "disabled; all managed fans off", mmu_unit.name))
+                "enabled" if enable else "disabled; all managed fans off", mmu_unit.unit_label))
 
         if forced is not None:
             try:
@@ -125,7 +125,7 @@ class MmuFanCommand(BaseCommand):
                 raise gcmd.error(str(e))
             selected = "gates %s" % ",".join(map(str, gates)) if gates_supplied else "all managed fans"
             self.mmu.log_info("MMU %s on %s set to %s" % (
-                selected, mmu_unit.name, {FAN_OFF: "OFF", FAN_ON: "ON", FAN_AUTO: "AUTO"}[forced]))
+                selected, mmu_unit.unit_label, {FAN_OFF: "OFF", FAN_ON: "ON", FAN_AUTO: "AUTO"}[forced]))
 
         if enable is None and forced is None and source is None and on_temp is None and off_temp is None:
             self._show_status(mmu_unit)
@@ -150,7 +150,7 @@ class MmuFanCommand(BaseCommand):
         unique = []
         for gate in gates:
             if not mmu_unit.manages_gate(gate):
-                raise gcmd.error("Gate %d is not part of %s" % (gate, mmu_unit.name))
+                raise gcmd.error("Gate %d is not part of %s" % (gate, mmu_unit.unit_label))
             if gate not in unique:
                 unique.append(gate)
         return unique, True
@@ -160,7 +160,7 @@ class MmuFanCommand(BaseCommand):
         p = mmu_unit.p
         snapshot = manager.get_snapshot()
         lines = [
-            "MMU fan control for %s: %s" % (mmu_unit.name, "ENABLED" if manager.is_enabled() else "DISABLED"),
+            "MMU fan control for %s: %s" % (mmu_unit.status_label, "ENABLED" if manager.is_enabled() else "DISABLED"),
         ]
         if not manager.has_per_gate_fans():
             item = snapshot[0]

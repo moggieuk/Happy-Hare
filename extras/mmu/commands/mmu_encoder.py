@@ -105,8 +105,8 @@ class MmuEncoderCommand(BaseCommand):
             for encoder in mmu_unit.encoders:
                 if encoder.name == name:
                     return encoder
-            raise gcmd.error("Unknown encoder '%s'. Unit %s has: %s"
-                             % (name, mmu_unit.name, ", ".join(e.name for e in mmu_unit.encoders)))
+            raise gcmd.error("Unknown encoder '%s'. Unit %d has: %s"
+                             % (name, mmu_unit.unit_index, ", ".join(e.name for e in mmu_unit.encoders)))
         gate = gcmd.get_int('GATE', None, minval=mmu_unit.first_gate,
                             maxval=mmu_unit.first_gate + mmu_unit.num_gates - 1)
         if gate is not None:

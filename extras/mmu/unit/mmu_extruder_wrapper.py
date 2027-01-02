@@ -126,7 +126,7 @@ class MmuExtruderWrapper():
 
         # All units sharing this extruder have registered by connect time.
         label = "Unit" if len(self.connected_units) == 1 else "Units"
-        units = label + " " + ", ".join(f"'{u.name}'" for u in self.connected_units)
+        units = label + " " + ", ".join(str(u.unit_index) for u in self.connected_units)
         if self._extruder_tmc:
             msg = (
                 "%s: Found %s on extruder '%s'. "

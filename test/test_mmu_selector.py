@@ -1091,7 +1091,7 @@ class TestRotarySelectorOnALaterUnit(SelectorTestCase):
 
         with self.assertRaises(Exception) as ctx:
             self.hh.run_gcode('MMU_CALIBRATE_ROTARY_SELECTOR UNIT=1 GATE=0 QUICK=1 SAVE=0')
-        self.assertIn('not managed by unit1', str(ctx.exception))
+        self.assertIn('not managed by unit 1', str(ctx.exception))
         self.assertEqual(self.selector('unit1').selector_offsets, before,
                          'a foreign gate wrote into this unit\'s offsets')
 
@@ -1761,7 +1761,7 @@ class TestPersistedPositionRestore(unittest.TestCase):
         hh = self.boot(calibrate=True, selected_gate=self.GATE, selector_last_pos=True,
                        pre_bootup=enable_startup_homing)
 
-        self.assertIn('Homing MMU', '\n'.join(hh.console), 'bootup did not actually home')
+        self.assertIn('Homing unit ', '\n'.join(hh.console), 'bootup did not actually home')
         self.assertTrue(self.selector().is_homed)
         self.assertEqual(hh.mmu.gate_selected, self.GATE,
                          'the gate the user was on must be reselected after homing')
@@ -1842,9 +1842,9 @@ class TestPersistedPositionRestore(unittest.TestCase):
         self.assertEqual(unload_calls, [],
                          "unit1 homing must never trigger unit0's automatic unload")
         console = '\n'.join(hh.console)
-        self.assertIn('Skipping autohome of unit0', console,
+        self.assertIn('Skipping autohome of unit 0', console,
                       'unit0 (the genuinely loaded unit) should have been skipped, not homed')
-        self.assertIn('Homing MMU unit1', console,
+        self.assertIn('Homing unit 1', console,
                       'unit1 (an unrelated unit) should have homed normally')
         self.assertTrue(self.selector('unit1').is_homed)
         self.assertEqual(hh.mmu.gate_selected, self.GATE,

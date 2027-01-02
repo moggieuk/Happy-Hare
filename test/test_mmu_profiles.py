@@ -1291,9 +1291,12 @@ class TestUnitDiagnostics(unittest.TestCase):
         with self.assertLogs(level='WARNING') as captured:
             hh.boot()
         hh.run_gcode('MMU_LED UNIT=right')
+        hh.run_gcode('MMU_STATUS')
+        self.assertTrue(any("Unit 0 ('left'):" in line for line in hh.console))
+        self.assertTrue(any("Unit 1 ('right'):" in line for line in hh.console))
         self.assertEqual(hh.errors, [])
-        self.assertTrue(any("Extruder 'extruder'" in line and "Units 'left', 'right':" in line for line in captured.output))
-        self.assertTrue(any("Unit 'right' LEDs" in line for line in hh.console))
+        self.assertTrue(any("Extruder 'extruder'" in line and "Units 0, 1:" in line for line in captured.output))
+        self.assertTrue(any("Unit 1 ('right') LEDs" in line for line in hh.console))
 
 
 class TestMultiUnitMachine(unittest.TestCase):
