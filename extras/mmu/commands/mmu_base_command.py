@@ -213,7 +213,7 @@ class BaseCommand:
 
         # 3. Infer from gate when requested.
         if mode == "infer":
-            gate = gate or mmu.gate_selected
+            gate = mmu.gate_selected if gate is None else gate
             if gate != TOOL_GATE_UNKNOWN:
                 mmu_unit = mmu.mmu_unit(gate)
                 return mmu_unit
