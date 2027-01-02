@@ -36,11 +36,6 @@ class CommandError(Exception):
     pass
 
 
-# KEY=VALUE, allowing quoted values and bare flags. The '=' is attached to the key, as in
-# Klipper's shlex split, so 'PURGE_VOLUMES= NEXT=1' is an empty value, not 'NEXT=1'
-_PARAM_RE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|\'[^\']*\'|[^\s]*)')
-# An unquoted ';' or '#' starts a comment (Klipper's shlex commenters)
-_COMMENT_RE = re.compile(r'''^((?:"[^"]*"|'[^']*'|[^;#"'])*)''')
 # Traditional gcode (G1 X10 Y20): a letter+number command word with letter+value params
 _TRAD_CMD_RE = re.compile(r'^[GM]\d+(\.\d+)?$')
 _TRAD_PARAM_RE = re.compile(r'([A-Za-z])\s*([-+]?[0-9.]+)')
@@ -252,13 +247,18 @@ class GCodeDispatch:
             for m in _TRAD_PARAM_RE.finditer(rest.split(';', 1)[0]):
                 params[m.group(1).upper()] = m.group(2)
             return command, params, line
-        for m in _PARAM_RE.finditer(_COMMENT_RE.match(rest).group(1)):
-            key, val = m.group(1).upper(), m.group(2)
-            if len(val) >= 2 and val[0] in '"\'' and val[-1] == val[0]:
-                val = val[1:-1]
-            else:
-                val = val.replace('\\"', '"')     # Klipper's shlex keeps an escaped quote
-            params[key] = val
+        # Klipper's shlex split: quotes group a value, a backslash escapes inside double quotes
+        # and an unquoted ';' or '#' starts a comment. A word without '=' is skipped, not refused
+        lexer = shlex.shlex(rest, posix=True)
+        lexer.whitespace_split = True
+        lexer.commenters = '#;'
+        try:
+            for arg in lexer:
+                key, sep, val = arg.partition('=')
+                if sep:
+                    params[key.upper()] = val
+        except ValueError:
+            raise CommandError("Malformed command '%s'" % (line,))
         return command, params, line
 
     def get_mutex(self):

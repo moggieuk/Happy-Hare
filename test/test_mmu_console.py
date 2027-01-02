@@ -2302,6 +2302,32 @@ class TestConsoleScript(unittest.TestCase):
         self.assertEqual({name: hh.sensor(name).present for name in hh.sensors()},
                          before_sensors)
 
+    def test_gate_map_with_escaped_quotes_is_parsed_as_klipper_does(self):
+        """A UI sends the map as JSON inside a quoted value, each inner quote backslash-escaped."""
+        console = self._make_console(['--no-preload', '--no-log', '--plain',
+                                      '--header', 'off'])
+        hh = console.hh
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            console.run_command(
+                r'''MMU_GATE_MAP MAP="{0: {\"status\": 1, \"spool_id\": -1, '''
+                r'''\"name\": \"Bob's \\\"PLA\\\"; #1\", \"material\": \"PLA+\"}}" QUIET=1''')
+
+        self.assertEqual(hh.mmu.gate_maps.gate_filament_name[0], 'Bob\'s "PLA"; #1')
+        self.assertEqual(hh.mmu.gate_maps.gate_material[0], 'PLA+')
+
+    def test_extended_parameters_follow_klippers_shlex_rules(self):
+        console = self._make_console(['--no-preload', '--no-log', '--plain',
+                                      '--header', 'off'])
+        parse = console.hh.gcode._parse
+
+        self.assertEqual(parse("CMD A='x y' B=\"p;q\" C= D=1 ; E=2")[1],
+                         {'A': 'x y', 'B': 'p;q', 'C': '', 'D': '1'})
+        self.assertEqual(parse(r'CMD A="a \"b\" \\ c" B=2 # C=3')[1],
+                         {'A': 'a "b" \\ c', 'B': '2'})
+        with self.assertRaises(console.hh.gcode.error):
+            parse('CMD A="unclosed')
+
     def test_a_disabled_sensor_reads_as_the_third_state(self):
         """Disabled is None, distinct from clear - the header must show it differently."""
         console = self._make_console(['--no-preload', '--no-log', '--plain', '--header', 'sensors'])

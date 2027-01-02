@@ -114,7 +114,7 @@ class TestStateProbes(DevTestCase):
 
     def test_the_setters_that_only_poke_state(self):
         for args in ('FILAMENT_POS=5', 'FILAMENT_DIR=1', 'FILAMENT_DIR=-1', 'SET_ACTION=2',
-                     'SYNC=1', 'SYNC=0', "UPDATE_STATUS={'harness':1}", 'UPDATE_STATUS=OFF'):
+                     'SYNC=1', 'SYNC=0', 'UPDATE_STATUS="{\'harness\':1}"', 'UPDATE_STATUS=OFF'):
             with self.subTest(option=args):
                 self.run_option(args)
 
