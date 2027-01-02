@@ -524,6 +524,7 @@ class Session:
         if existing is not None and layout is None:
             return existing
 
+        from . import filament as filament_model
         from .filament import FilamentPath
         from extras.mmu.mmu_constants import (
             DRIVE_UNSYNCED, DRIVE_EXTRUDER_ONLY,
@@ -547,6 +548,18 @@ class Session:
             + self.mmu.mmu_unit(model.hh_gate(gate)).toolhead_wrapper.p.toolhead_extruder_to_nozzle)
         model._residual_filament = lambda gate: (
             self.mmu.mmu_unit(model.hh_gate(gate)).toolhead_wrapper.p.toolhead_residual_filament)
+        def default_gear(gate):
+            # Two kinds of unit. One with a gear on every gate parks well back from its gate sensor
+            # and ejects by backing the tip out to the entry switch, so its gear is just inside
+            # that switch. One whose single gear serves every gate through a selector has it at
+            # the gate, and parks the tip just behind its homing point with the gear still on it.
+            unit = self.mmu.mmu_unit(model.hh_gate(gate))
+            if unit.multigear:
+                return model.landmark('mmu_entry', gate) + filament_model.GEAR_PAST_ENTRY
+            endstop = {'encoder': 'mmu_encoder'}.get(unit.p.gate_homing_endstop, unit.p.gate_homing_endstop)
+            homing_point = model.landmark(endstop if endstop in model.layout else 'mmu_exit', gate)
+            return homing_point + min(0., unit.p.gate_parking_distance) - filament_model.GEAR_BEHIND_PARK
+        model._default_gear = default_gear
         toolhead_params = self.mmu.mmu_unit(0).toolhead_wrapper.p
         if 'extruder' not in model_layout:
             model.layout['extruder'] = model._extruder_position(0) - toolhead_params.toolhead_entry_to_extruder
@@ -766,11 +779,18 @@ class Session:
                 speed_mm_s=retract / self.MACRO_DURATION,
                 acceleration_mm_s2=None, homing=False, endstop=None)
             total = max(retract, severed)
+            # With the grip enforced the extruder pulls the filament back only by its own retract
+            # and the cut shortens it from there; without, the whole filament follows the cut end
+            gripped = model is not None and model.grip
+            cut_end = model.tip[gate] - severed if gripped else None
             for amount in self._spend_macro_time(movement=-total):
                 if total:
                     self._move_extruder(stepper, amount * retract / total)
                     if model is not None:
-                        model.advance(gate, amount * severed / total, 'tip cutting', motor_mode='extruder')
+                        model.advance(gate, amount * (retract if gripped else severed) / total,
+                                      'tip cutting', motor_mode='extruder')
+            if gripped and model.tip[gate] > cut_end:
+                model.sever(gate, cut_end)
             operation.finish(status='completed', actual_mm=-retract)
 
     def _macro_vars(self, macro):
@@ -1216,6 +1236,22 @@ class Session:
         extruder.heater.smoothed_temp = temp
         extruder.heater.can_extrude = True
         return self
+
+    def exhaust_within_reach(self, gate, at, past_gear=30.0):
+        """
+        The spool has run out with its end at `at`, past the MMU gear, on a machine whose gear is
+        near enough for the extruder to push that end back to it: `past_gear` before the end, and
+        no further on than just short of the gate's homing point, which the gear has to be able
+        to pull the tip back across. For a test about what follows a recoverable runout on a
+        profile whose own layout has the gear further away than an extruder reaches.
+        """
+        model = self.filament()
+        p = self.mmu.mmu_unit(gate).p
+        endstop = {'encoder': 'mmu_encoder'}.get(p.gate_homing_endstop, p.gate_homing_endstop)
+        homing_point = model.landmark(endstop if endstop in model.layout else 'mmu_exit', gate)
+        model.enforce_grip(gear=min(at - past_gear, homing_point - 5.0))
+        model.exhaust(gate, at=at)
+        return model
 
     def place_filament(self, gate, position=None, quiet=True):
         """

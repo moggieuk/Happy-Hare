@@ -108,6 +108,11 @@ SWITCH_HYSTERESIS = 0.0
 TIP_PARKED = -100.0             # gate_parking_distance for BoxTurtle
 TIP_PRESENTED = -180.0          # offered to the MMU, not yet past the entry switch (-150)
 
+# Where the MMU gear is when the layout has no 'mmu_gear' (see FilamentPath.gear_position): this far
+# inside the entry switch, or on a unit with one gear and a selector this far behind a parked tip
+GEAR_PAST_ENTRY = 10.0
+GEAR_BEHIND_PARK = 5.0
+
 # A tag travels with the filament this far behind the tip.
 DEFAULT_TAG_OFFSET = 0.0
 # Half-width of the NFC read zone: a tag is detectable within +/- this of the reader.
@@ -198,6 +203,10 @@ class FilamentPath:
         self.feed = {}
         self._gear_rd = lambda gate: (1., 1.)   # (calibrated, set on the stepper now)
         self.taut = [0.] * (num_gates + 1)      # Tension left in a filament cut while the gear held it taut
+        # A motor moves only filament it holds - see enforce_grip() to turn that off or move the gear
+        self.grip = True
+        self.gear = None                        # A test's own place for the MMU gear - see gear_position()
+        self._default_gear = None               # gate -> where its unit's gear is, when a session knows
 
     def slot(self, gate):
         """The model's index for one of Happy Hare's gates: the bypass (-2) has its own, no gate has none."""
@@ -296,6 +305,83 @@ class FilamentPath:
     def unjam(self, gate):
         self.jams.pop(gate, None)
 
+    def enforce_grip(self, gear=None, enable=True):
+        """
+        Make a motor move only filament it holds: the MMU gear while the filament spans it
+        (tail <= gear <= tip), the extruder while it spans the extruder gears, a synced move
+        while it spans either. A move stops where the last grip is lost and picks up a grip it
+        reaches, so an extruder can push a runout's end back to the gear only as far as its own
+        grip lasts.
+
+        This is how every model starts. `enable=False` turns it off, and the gear then turns any
+        filament of the selected gate, even one whose end a runout has carried past it. `gear`
+        puts the gear somewhere of the test's choosing, as a path position; None leaves it where
+        gear_position() finds it.
+        """
+        self.grip = bool(enable)
+        self.gear = gear
+        return self
+
+    def gear_position(self, gate):
+        """
+        Where the MMU gear grips this gate's filament. In order: what a test gave enforce_grip(),
+        the layout's 'mmu_gear', then what the session works out from the unit (see
+        Session._default_gear). A bare model has it GEAR_PAST_ENTRY inside the entry switch.
+        """
+        if self.gear is not None:
+            return float(self.gear)
+        if gate is not None and gate != self.bypass:
+            for unit, (first, count) in self.units.items():
+                if first <= gate < first + count and 'mmu_gear' in self.unit_layout.get(unit, {}):
+                    return self.unit_layout[unit]['mmu_gear']
+        if 'mmu_gear' in self.layout:
+            return self.layout['mmu_gear']
+        if self._default_gear is not None:
+            return self._default_gear(gate)
+        return self.landmark('mmu_entry', gate) + GEAR_PAST_ENTRY
+
+    def gripped_travel(self, gate, delta, mode):
+        """
+        How far of a `delta` move the motors of `mode` carry this gate's filament: all of it
+        unless enforce_grip() is on. Nothing at the MMU holds the bypass, so it is left alone.
+        """
+        if not self.grip or gate == self.bypass or not delta:
+            return delta
+        grips = []
+        tip, tail = self.tip[gate], self.tail[gate]
+        if mode != 'extruder':
+            gear = self.gear_position(gate)
+            # A filament offered at the gate is fed to the gear by whoever is loading it: a tip
+            # past the entry switch but short of the gear is carried onto it by a forward move
+            if delta > 0 and tail < tip < gear and tip >= self.landmark('mmu_entry', gate):
+                gear = tip
+            grips.append(gear)
+        if mode != 'gear':
+            grips.append(self._extruder_position(gate))
+        forward = delta > 0
+        remaining, moved = abs(delta), 0.
+        for _ in range(2 * len(grips) + 1):     # Each grip can be reached once and lost once
+            if remaining <= 1e-9:
+                break
+            held, events = False, []
+            for at in grips:
+                # A grip at the very end of the filament holds it only for a move further onto it
+                ahead = (tip >= at) if forward else (tip > at)
+                behind = (tail < at) if forward else (tail <= at)
+                if ahead and behind:
+                    held = True
+                    events.append(at - tail if forward else tip - at)       # until it lets go
+                elif behind if forward else ahead:
+                    events.append(at - tip if forward else tail - at)       # until it is reached
+            if not held:
+                break
+            step = min([remaining] + [e for e in events if e > 1e-9])
+            moved += step
+            remaining -= step
+            tip += step if forward else -step
+            tail += step if forward else -step
+        return moved if forward else -moved
+
     def set_feed(self, gate, gear=None, extruder=None):
         """
         Make a gate's synced moves feed `gear` x and `extruder` x what is commanded: a spool
@@ -381,6 +467,15 @@ class FilamentPath:
         if sync:
             self.sync(gate)
         return self
+
+    def exhaust_at_entry(self, gate, sync=True):
+        """
+        The spool has run out and its end has just passed the entry switch, short of the gear:
+        the runout an entry sensor sees, with the gear still holding the filament so that it
+        can be unloaded. exhaust() alone puts the end past the gate sensor, which is past the
+        gear and no further than an extruder can push back on only some machines.
+        """
+        return self.exhaust(gate, at=(self.landmark('mmu_entry', gate) + self.gear_position(gate)) / 2., sync=sync)
 
     def refill(self, gate, sync=True):
         """Undo exhaust(): filament runs back to a spool again."""
@@ -579,6 +674,9 @@ class FilamentPath:
         if not delta:
             return None
         self._feed_bypass(gate, delta)
+        delta = self.gripped_travel(gate, delta, self._motion_mode(gate, ''))
+        if not delta:
+            return None         # Nothing holds the filament, so no switch can change
         direction = 1.0 if delta > 0 else -1.0
         if gate in self.jams:
             # A jammed filament only reaches what lies before the jam
@@ -713,6 +811,9 @@ class FilamentPath:
         self._feed_bypass(gate, delta)
         start_tip, start_tail = self.tip[gate], self.tail[gate]
         mode = motor_mode or self._motion_mode(gate, reason)
+        delta = self.gripped_travel(gate, delta, mode)
+        if not delta:
+            return self.tip[gate]           # The motor turned on nothing
         buffered = any(gate in geometry['travel'] for geometry in self.buffers.values())
         held = self._gripped(gate) and mode == 'gear'
         if gate in self.jams:

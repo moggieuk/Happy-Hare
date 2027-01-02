@@ -515,6 +515,8 @@ class TestEveryDriveModeMovesFilament(MotionTestCase):
         self.assertAlmostEqual(self._moved('gear+extruder'), self.MOVE, places=3)
 
     def test_extruder_only(self):
+        # The extruder moves only filament that is in its gears
+        self.hh.place_filament(0, position=self.fil.layout['extruder_entry'] + 30.)
         self.assertAlmostEqual(self._moved('extruder'), self.MOVE, places=3)
 
     def test_gear_synced_to_extruder(self):

@@ -180,7 +180,7 @@ class TestEndlessSpoolInAPrint(ConfirmLoadedTestCase):
             return confirm_loaded()
         self.mmu.sensor_manager.confirm_loaded = spy
 
-        self.hh.filament().exhaust(0)               # the runout sensor drives the reload
+        self.hh.filament().exhaust_at_entry(0)               # the runout sensor drives the reload
         self.hh.settle(1.0)                         # announced through log_error, so filter
         self.assertEqual(self.loaded_check_failures(), [])
         self.assertEqual(self.mmu_issues(), [])

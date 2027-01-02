@@ -69,7 +69,7 @@ class EndlessSpoolTestCase(unittest.TestCase):
         self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=%d' % tool)
         self.assertEqual(self.hh.mmu.filament_pos, FILAMENT_POS_LOADED)
         gate = self.hh.mmu.gate_selected
-        self.fil.exhaust(gate)
+        self.fil.exhaust_at_entry(gate)
         self.hh.settle()
         self.hh.run_gcode('MMU_TEST_RUNOUT')
         return gate
@@ -180,15 +180,20 @@ class TestRunoutSwapsGate(EndlessSpoolTestCase):
         """
         The runout swap also ejects the exhausted lane's remnant. _eject_from_gate homes
         BACKWARD against the entry switch until it releases (mmu_filament_movement.py:920-929)
-        - "so we don't over eject if the user pulls out filament" - so the remnant ends at
-        the switch, out of the gear, rather than at the park where it would still be gripped.
+        - "so we don't over eject if the user pulls out filament" - so the remnant ends where
+        the gear lets go of it, rather than at the park where it would still be gripped. Its
+        other end had already left the entry switch, which is what the runout was.
         """
         original = self.load_and_run_out(tool=0)
         new_gate = self.hh.mmu.gate_selected
         self.assertEqual(self.loaded_gates(), [new_gate])
-        self.assertAlmostEqual(self.fil.tip[original], self.fil.layout['mmu_entry'], places=1)
-        self.assertFalse(self.hh.sensor('mmu_entry_%d' % original).present,
-                         'the ejected remnant must have cleared the entry switch')
+        self.assertAlmostEqual(self.fil.tip[original], self.fil.gear_position(original), places=1)
+        # Nothing at the MMU can move the remnant further: it lies through the entry switch
+        # until it is pulled out
+        self.assertTrue(self.hh.sensor('mmu_entry_%d' % original).present)
+        self.fil.remove(original)
+        self.hh.settle()
+        self.assertFalse(self.hh.sensor('mmu_entry_%d' % original).present)
 
     def test_the_exhausted_gate_is_marked_empty(self):
         original = self.load_and_run_out(tool=0)
@@ -207,6 +212,9 @@ class TestRunoutSwapsGate(EndlessSpoolTestCase):
 
     def test_gate_zero_can_be_used_as_the_designated_waste_gate(self):
         self.hh.mmu.p.endless_spool_eject_gate = 0
+        # The model keeps each gate's filament to its own gate, so it has no remnant to hand to
+        # the waste gate: without this nothing would be in the extruder once gate 0 is selected
+        self.fil.enforce_grip(enable=False)
 
         original = self.load_and_run_out(tool=1)
 
@@ -830,7 +838,8 @@ class EncoderTripTestCase(unittest.TestCase):
         the filament jammed where it is so that the gear slips, or neither: a clog the gear
         can still move the filament against. Returns 'runout' or 'clog'."""
         if fault == 'exhausted':
-            self.fil.exhaust(0, at=self.fil.layout['mmu_encoder'] + 20.0)
+            # On a machine whose gear is near enough the encoder for the end to be pushed back to it
+            self.hh.exhaust_within_reach(0, self.fil.layout['mmu_encoder'] + 2.0)
         elif fault == 'jammed':
             self.fil.jam(0, ahead=self.fil.tip[0], behind=self.fil.tip[0])
         self.hh.settle()

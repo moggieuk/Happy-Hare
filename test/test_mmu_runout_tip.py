@@ -77,13 +77,20 @@ class RunoutCase(unittest.TestCase):
         self.mark()
 
     def past_the_gear(self):
-        """The spool's end is past the gear, the shared exit and the encoder"""
+        """
+        The spool's end is past the gear, the shared exit and the encoder, on a machine whose gear is
+        near enough to them for the extruder to push the end back to it. Where the simulator's own
+        layout has the gear is further than that on some of these profiles (test_mmu_runout_grip.py
+        has what happens then), and these tests are about which tip is formed and what follows.
+        """
         layout = self.fil.layout
-        self.exhaust(max(layout['mmu_shared_exit'], layout['mmu_encoder']) + 20.0)
+        self.hh.exhaust_within_reach(0, max(layout['mmu_shared_exit'], layout['mmu_encoder']) + 2.0)
+        self.hh.settle()
+        self.mark()
 
     def before_the_gear(self):
         """The spool's end has cleared the entry sensor but the gear still holds the filament"""
-        self.exhaust(self.fil.layout['mmu_entry'] + 50.0)
+        self.exhaust((self.fil.landmark('mmu_entry', 0) + self.fil.gear_position(0)) / 2.)
 
     def sensor_runout(self, sensor, gate=None):
         cmd = SENSOR_RUNOUT % (self.hh.reactor.monotonic(), sensor)
@@ -110,6 +117,9 @@ class RunoutCase(unittest.TestCase):
         self.assertEqual(self.mmu.gate_status[0], GATE_EMPTY)
         self.assertEqual(self.mmu.gate_selected, 1)
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
+        # The old filament came all the way back: the gear had it again and let go of its tip
+        self.assertLessEqual(self.fil.tip[0], self.fil.gear_position(0) + 0.1,
+                             "the runout's filament was not returned to the MMU gear")
 
     def assert_paused_on_gate_0(self, *texts):
         issues = self.issues()
