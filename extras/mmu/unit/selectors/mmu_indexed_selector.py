@@ -82,7 +82,7 @@ class IndexedSelector(PhysicalSelector):
                 tmc_found = True
                 break
         if not tmc_found:
-            raise config.error("Selector stepper TMC configuration not found for %s on mmu_unit %s" % (self.selector_stepper_name, mmu_unit.name))
+            raise config.error(f"{mmu_unit.config_label}: Selector stepper TMC configuration not found for {self.selector_stepper_name}")
 
         # Now we can load the mmu_stepper object
         self.selector_stepper = self.printer.load_object(config, stepper_section)

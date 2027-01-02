@@ -72,7 +72,6 @@ class MmuUnit:
         self.unit_index = unit_index
         self.first_gate = first_gate
         self.name = config.get_name().split()[-1]
-        config_label = f"Unit '{self.name}'"
         if not re.fullmatch(r"[a-z][a-z0-9_-]*", self.name):
             raise config.error("MMU: Unit name '%s' is invalid. Use only lowercase letters, digits, '_' and '-', starting with a letter" % self.name)
         self.printer = config.get_printer()
@@ -85,7 +84,7 @@ class MmuUnit:
         try:
             self.mmu_version = float(version)
         except ValueError:
-            raise config.error(f"{config_label}: Invalid version parameter")
+            raise config.error(f"{self.config_label}: Invalid version parameter")
 
         self.display_name = config.get('display_name', UNIT_ALT_DISPLAY_NAMES.get(self.mmu_vendor, self.mmu_vendor))
 
@@ -127,7 +126,7 @@ class MmuUnit:
         }
 
         if self.mmu_vendor == VENDOR_PRUSA:
-            raise config.error(f"{config_label}: Prusa MMU is not yet supported")
+            raise config.error(f"{self.config_label}: Prusa MMU is not yet supported")
 
         profile = VENDOR_PROFILES.get(self.mmu_vendor, DEF_PROFILE)
 
@@ -174,10 +173,10 @@ class MmuUnit:
         self.fans = list(config.getlist('fans', []))
 
         if len(self.fans) not in [0, self.num_gates]:
-            raise config.error(f"{config_label}: 'fans' must be empty or a comma separated list of 'num_gates' elements")
+            raise config.error(f"{self.config_label}: 'fans' must be empty or a comma separated list of 'num_gates' elements")
 
         if self.fan and self.fans:
-            raise config.error(f"{config_label}: Can't configure both single and per-gate MMU fans")
+            raise config.error(f"{self.config_label}: Can't configure both single and per-gate MMU fans")
 
         self.fan = resolve_object_name(config, self.fan, "fan_generic ", "fan")
         self.fans = [
@@ -193,14 +192,14 @@ class MmuUnit:
         self.max_concurrent_heaters = config.getint('max_concurrent_heaters', self.num_gates)
 
         if len(self.environment_sensors) not in [0, self.num_gates]:
-            raise config.error(f"{config_label}: 'environment_sensors' must be empty or a comma separated list of 'num_gates' elements")
+            raise config.error(f"{self.config_label}: 'environment_sensors' must be empty or a comma separated list of 'num_gates' elements")
 
         if len(self.filament_heaters) not in [0, self.num_gates]:
-            raise config.error(f"{config_label}: 'filament_heaters' must be empty or a comma separated list of 'num_gates' elements")
+            raise config.error(f"{self.config_label}: 'filament_heaters' must be empty or a comma separated list of 'num_gates' elements")
 
         if (self.environment_sensor or self.filament_heater) and \
                 (self.environment_sensors or self.filament_heaters):
-            raise config.error(f"{config_label}: Can't configure both single and per-gate MMU heaters/environment sensors")
+            raise config.error(f"{self.config_label}: Can't configure both single and per-gate MMU heaters/environment sensors")
 
         self.filament_heater = resolve_object_name(
             config, self.filament_heater, "heater_generic ", "heater"
@@ -223,10 +222,10 @@ class MmuUnit:
         self.vent_servos = list(config.getlist('vent_servos', []))
 
         if len(self.vent_servos) not in [0, self.num_gates]:
-            raise config.error(f"{config_label}: 'vent_servos' must be empty or a comma separated list of 'num_gates' elements")
+            raise config.error(f"{self.config_label}: 'vent_servos' must be empty or a comma separated list of 'num_gates' elements")
 
         if self.vent_servo and self.vent_servos:
-            raise config.error(f"{config_label}: Can't configure both single and per-gate MMU vent servos")
+            raise config.error(f"{self.config_label}: Can't configure both single and per-gate MMU vent servos")
 
         def resolve_vent_servo(name):
             # Venting needs mmu_servo's scheduled moves; a plain [servo] would fail at runtime
@@ -263,11 +262,11 @@ class MmuUnit:
         ]
 
         if len(self.nfc_readers) not in [0, self.num_gates]:
-            raise config.error(f"{config_label}: 'nfc_readers' must be empty or a comma separated list of 'num_gates' elements")
+            raise config.error(f"{self.config_label}: 'nfc_readers' must be empty or a comma separated list of 'num_gates' elements")
 
         for name in [self.nfc_reader] + self.nfc_readers:
             if name and not config.has_section('mmu_nfc_reader %s' % name):
-                raise config.error(f"{config_label}: MMU NFC reader section [mmu_nfc_reader {name}] not found!")
+                raise config.error(f"{self.config_label}: MMU NFC reader section [mmu_nfc_reader {name}] not found!")
 
         # A name may repeat in 'nfc_readers' (e.g. 'a, a, b, b') - that's intentional,
         # not an error: it shares one physical reader between neighboring gates (one
@@ -306,10 +305,10 @@ class MmuUnit:
                 "(unit '%s')" % self.name)
 
         if config.get('td1_device', None) is not None and not self.td1_device:
-            raise config.error(f"{config_label}: 'td1_device' requires a Moonraker TD-1 USB serial number")
+            raise config.error(f"{self.config_label}: 'td1_device' requires a Moonraker TD-1 USB serial number")
 
         if len(self.td1_devices) not in [0, self.num_gates]:
-            raise config.error(f"{config_label}: 'td1_devices' must be empty or a comma separated list of 'num_gates' elements")
+            raise config.error(f"{self.config_label}: 'td1_devices' must be empty or a comma separated list of 'num_gates' elements")
 
         # A serial may repeat within 'td1_devices' and across units: one physical scanner
         # can serve several gates or units, sharing one MmuTd1Device
@@ -342,7 +341,7 @@ class MmuUnit:
             self.multigear = True
             self.mmu_gear_names = list(config.getlist('gear_steppers'))
             if len(self.mmu_gear_names) != self.num_gates:
-                raise config.error(f"{config_label}: gear_steppers is not the correct length, expected {self.num_gates} elements")
+                raise config.error(f"{self.config_label}: gear_steppers is not the correct length, expected {self.num_gates} elements")
         else:
             self.mmu_gear_names = [config.get('gear_stepper')] * self.num_gates
 
@@ -378,7 +377,7 @@ class MmuUnit:
                 tmc_section = '%s %s' % (base_gear_tmc_chip, stepper_section)
 
                 if not config.has_section(stepper_section):
-                    raise config.error(f"Gear stepper configuration [{stepper_section}] not found for mmu_unit '{self.name}'")
+                    raise config.error(f"{self.config_label}: Gear stepper configuration [{stepper_section}] not found")
                     break
 
                 # Share base stepper config section with extra steppers
@@ -470,7 +469,7 @@ class MmuUnit:
                 self.printer.add_object(c.get_name(), self.toolhead_wrapper)
                 logging.info("MMU: Created: [%s]" % c.get_name())
             else:
-                raise config.error(f"{config_label}: MMU Printer toolhead section [{section}] not found!")
+                raise config.error(f"{self.config_label}: MMU Printer toolhead section [{section}] not found!")
         else:
             self.toolhead_wrapper.add_unit(self)
 
@@ -531,7 +530,7 @@ class MmuUnit:
                         self.printer.add_object(c.get_name(), encoder) # Must register
                         logging.info("MMU: Created: [%s]" % c.get_name())
                     else:
-                        raise config.error(f"{config_label}: Encoder section [{section}] not found!")
+                        raise config.error(f"{self.config_label}: Encoder section [{section}] not found!")
                 elif encoder not in self.encoders:
                     encoder.add_unit(self)
                 if encoder not in self.encoders:
@@ -562,7 +561,7 @@ class MmuUnit:
                     self.printer.add_object(c.get_name(), self.buffer) # Must register
                     logging.info("MMU: Created: [%s]" % c.get_name())
                 else:
-                    raise config.error(f"{config_label}: Buffer section [{section}] not found!")
+                    raise config.error(f"{self.config_label}: Buffer section [{section}] not found!")
             else:
                 self.buffer.add_unit(self)
         else:
@@ -922,6 +921,12 @@ class MmuUnit:
                 self.selector.filament_hold_move() # Aka selector move position
             else:
                 self.selector.disable_motors()
+
+
+    @property
+    def config_label(self):
+        """Use the section name when the user needs to edit the config."""
+        return f"Unit '{self.name}'"
 
 
     @property

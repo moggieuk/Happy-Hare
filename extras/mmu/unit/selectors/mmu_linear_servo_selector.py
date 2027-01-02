@@ -173,7 +173,7 @@ class LinearSelectorServo:
             self.servo = self.printer.load_object(config, section)
             logging.info("MMU: Loaded: [%s]" % section)
         else:
-            raise config.error(f"Unit '{mmu_unit.name}': Selector servo [{section}] not found")
+            raise config.error(f"{mmu_unit.config_label}: Selector servo [{section}] not found")
 
         # Register GCODE commands specific to this module
         try:

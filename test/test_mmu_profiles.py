@@ -1290,6 +1290,8 @@ class TestUnitDiagnostics(unittest.TestCase):
         self.addCleanup(hh.close)
         with self.assertLogs(level='WARNING') as captured:
             hh.boot()
+        self.assertEqual(hh.mmu.mmu_unit(4).unit_label, 'unit 1')
+        self.assertEqual(hh.mmu.mmu_unit(4).get_status(0)['name'], 'right')
         hh.run_gcode('MMU_LED UNIT=right')
         hh.run_gcode('MMU_STATUS')
         self.assertTrue(any("Unit 0 ('left'):" in line for line in hh.console))

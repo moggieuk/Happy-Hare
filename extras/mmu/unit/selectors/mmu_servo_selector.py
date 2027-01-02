@@ -116,7 +116,7 @@ class ServoSelector(PhysicalSelector):
             self.servo = self.printer.load_object(config, section)
             logging.info("MMU: Loaded: [%s]" % section)
         else:
-            raise config.error(f"Unit '{mmu_unit.name}': Selector servo [{section}] not found")
+            raise config.error(f"{mmu_unit.config_label}: Selector servo [{section}] not found")
 
         # Initial defaults from config but will be overridden by calibrated values
         self.servo_bypass_angle  = self.p.servo_bypass_angle

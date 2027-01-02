@@ -359,7 +359,7 @@ class MmuController(MmuFilamentMovement):
             allowance = sensor.release_margin(speed)
             if margin < allowance:
                 self.log_warning(
-                    f"Warning: Unit '{u.name}' toolhead_unload_safety_margin ({margin:.1f}mm) is below the "
+                    f"Warning: {u.config_label}: toolhead_unload_safety_margin ({margin:.1f}mm) is below the "
                     f"{name} sensor release allowance ({allowance:.1f}mm at {speed:.0f}mm/s homing).\n"
                     f"Raise toolhead_unload_safety_margin to at least {math.ceil(allowance)}mm or reverse "
                     f"homing may end before the sensor reports the filament clear."

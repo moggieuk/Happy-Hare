@@ -680,7 +680,7 @@ class TestMissingSelectorDriver(unittest.TestCase):
 
                 hh = session(profile, config_edit=remove_driver)
                 try:
-                    message = 'Selector stepper TMC configuration not found for %s on mmu_unit %s' % (stepper, unit)
+                    message = f"Unit '{unit}': Selector stepper TMC configuration not found for {stepper}"
                     with self.assertRaisesRegex(configfile.error, message):
                         hh.build()
                 finally:
