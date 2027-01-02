@@ -151,7 +151,7 @@ class LinearSelector(PhysicalSelector):
                 tmc_found = True
                 break
         if not tmc_found:
-            raise config.error("Selector stepper TMC configuration not found for %s on mmu_unit %s" % (self.selector_stepper_name, self.name))
+            raise config.error("Selector stepper TMC configuration not found for %s on mmu_unit %s" % (self.selector_stepper_name, mmu_unit.name))
 
         # Inject sensible config if not supplied by user
         key = "homing_speed"

@@ -663,6 +663,30 @@ class TestLinearMultiGearCrossloadMultiUnit(SelectorTestCase):
         self.assertEqual(self.hh.mmu.gate_status[2], GATE_AVAILABLE)
 
 
+class TestMissingSelectorDriver(unittest.TestCase):
+
+    def test_missing_tmc_names_the_stepper_and_its_unit(self):
+        install()
+        import configfile
+
+        for profile, unit in (('chameleon', 'unit0'), ('tradrack', 'unit0'), ('ercf_vvd', 'unit1')):
+            with self.subTest(profile=profile):
+                stepper = unit + '_selector'
+
+                def remove_driver(fc):
+                    for section in fc.sections():
+                        if section.endswith(' mmu_stepper ' + stepper):
+                            fc.remove_section(section)
+
+                hh = session(profile, config_edit=remove_driver)
+                try:
+                    message = 'Selector stepper TMC configuration not found for %s on mmu_unit %s' % (stepper, unit)
+                    with self.assertRaisesRegex(configfile.error, message):
+                        hh.build()
+                finally:
+                    hh.close()
+
+
 class TestCrossloadCapability(unittest.TestCase):
     """can_crossload for every selector type: unchanged for existing ones, sensor-dependent for type-C."""
 
