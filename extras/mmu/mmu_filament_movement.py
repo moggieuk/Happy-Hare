@@ -2861,6 +2861,10 @@ class MmuFilamentMovement:
                 u.extruder_wrapper.load_purged = True
                 self._end_residual_heating()
 
+            # The filament that ran out has been replaced: what was recorded of it must not steer this one's unload
+            if not skip_extruder and self.filament_pos == FILAMENT_POS_LOADED:
+                self.runout_filament_replaced()
+
             td1_success = True
 
         except MmuError as ee:

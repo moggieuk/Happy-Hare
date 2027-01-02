@@ -696,6 +696,18 @@ class MmuController(MmuFilamentMovement):
         return self.is_handling_runout and self.runout_past_gear
 
 
+    def runout_filament_replaced(self):
+        """
+        Forget where the filament that ran out was seen, once another has been loaded to the nozzle. The
+        runout itself is over only when the print continues ('is_handling_runout', which macros read as
+        printer.mmu.runout), but the gear holds the new filament, so its unload is an ordinary one.
+        It is kept through the old filament's unload and through a load that fails part way
+        """
+        self.runout_sensor = self.runout_gate = None
+        self.runout_past_gear = False
+        self.runout_at_toolhead = []
+
+
     def runout_note_filament_end(self):
         """
         Read the sensors after the MMU gear on the path of the gate that ran out, and record the furthest

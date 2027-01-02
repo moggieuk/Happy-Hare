@@ -387,6 +387,71 @@ class TestSensorsOfTheGateThatRanOut(RunoutCase):
         self.assertNotIn(BUILTIN, self.said())
 
 
+class TestReplacementFilament(RunoutCase):
+    """Box Turtle: once another filament is loaded, the unload that follows is an ordinary one"""
+    PROFILE = 'boxturtle'
+
+    def test_unloading_the_replacement_before_resuming_runs_the_tip_macro(self):
+        self.hh.printer.lookup_object('print_stats').set_state('printing')
+        self.hh.run_gcode('MMU_PRINT_START')
+        self.hh.settle(1.0)
+        self.mmu.endless_spool_enabled = False
+        self.fil.exhaust(0, at=self.fil.layout['mmu_entry'] + 50.0)
+        self.hh.settle(1.0)
+        self.assertTrue(self.mmu.is_mmu_paused())
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1')
+        self.assertEqual(self.mmu.gate_selected, 1)
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
+        sm = self.mmu.sensor_manager
+        self.assertIs(sm.check_gate_sensor('mmu_exit', 0), False)
+        self.assertIs(sm.check_gate_sensor('mmu_exit', 1), True)
+        self.assertTrue(self.mmu.is_handling_runout) # Until the print is resumed, for macros
+        self.mark()
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.ran(), [FORM_TIP])
+        self.assertNotIn(BUILTIN, self.said())
+
+    def test_replacing_the_filament_forgets_where_the_old_one_was_seen(self):
+        self.past_the_gear()
+        self.mmu.is_handling_runout = True
+        self.mmu.runout_gate, self.mmu.runout_past_gear = 0, True
+        self.assertTrue(self.mmu.runout_gear_lost_filament())
+        self.mmu.runout_filament_replaced()
+        self.assertFalse(self.mmu.runout_gear_lost_filament())
+        self.assertIsNone(self.mmu.runout_gate)
+        self.assertEqual(self.mmu.runout_at_toolhead, [])
+
+
+class UnloadAfterSwapCase(RunoutCase):
+    """Outside a print nothing resumes, so a forced runout's swap must itself leave the next unload ordinary"""
+    EXPECT = None
+
+    def test_the_unload_after_a_forced_runouts_swap_is_an_ordinary_one(self):
+        self.past_the_gear()
+        self.hh.run_gcode('MMU_TEST_RUNOUT TYPE=runout')
+        self.assert_swapped()
+        self.mark()
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.ran(), self.EXPECT)
+        self.assertNotIn(BUILTIN, self.said())
+
+
+class TestUnloadAfterSwapForming(UnloadAfterSwapCase):
+    PROFILE, EXPECT = 'tradrack_encoder', [FORM_TIP]
+
+
+class TestUnloadAfterSwapCutting(UnloadAfterSwapCase):
+    PROFILE, EXPECT = 'qidi_plus4', [CUT_TIP]
+
+
+class TestUnloadAfterSwapNoMacro(UnloadAfterSwapCase):
+    PROFILE, EXPECT = 'ercf_mmu_cutter', []
+
+
+del UnloadAfterSwapCase # A base for the three above, not a case of its own
+
+
 class TestTipForming(RunoutCase):
     """Tradrack: '_MMU_FORM_TIP', shared exit sensor and encoder only"""
     PROFILE = 'tradrack_encoder'
