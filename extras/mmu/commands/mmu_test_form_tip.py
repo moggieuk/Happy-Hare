@@ -120,7 +120,7 @@ class MmuTestFormTipCommand(BaseCommand):
                     test = not mmu.is_in_print()
                     pushback = mmu.cut_pushback_length(live=True) if mmu.cut_tip_vars() is not None else None
                     with mmu.wrap_extruder_progress(mmu.formed_tip_from_gears()):
-                        park_pos, remaining, reported = mmu._do_form_tip(test=test)
+                        park_pos, remaining, reported = mmu._do_form_tip(gcode_macro, test=test)
 
                     if before_extruder and reported:
                         mmu._verify_cut_before_extruder(park_pos, extruder_only=extruder_only)

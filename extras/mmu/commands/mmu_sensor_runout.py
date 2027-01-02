@@ -55,12 +55,8 @@ class MmuSensorRunoutCommand(BaseCommand):
             category=CATEGORY_INTERNAL
         )
 
-    def _check_not_contradicted(self, sensor, raw_sensor):
-        """
-        Raise, to pause, if a sensor nearer the spool still detects filament: the filament end can't then
-        have reached this sensor, so either the filament has broken between them or one of them is faulty.
-        Which it is can't be told, and carrying on would print without filament if the runout is real
-        """
+    def _check_runout_source(self, sensor, raw_sensor):
+        """Pause on conflicting switches or an unrecoverable tail at the toolhead."""
         mmu = self.mmu
         contradicting = mmu.sensor_manager.sensors_contradicting_runout(sensor, mmu.gate_selected)
         if contradicting:
@@ -69,6 +65,14 @@ class MmuSensorRunoutCommand(BaseCommand):
                 "Either the filament has broken or a sensor is faulty. Manual intervention is required"
                 % (raw_sensor, mmu.selected_tool_string(), mmu.gate_name(), ", ".join(contradicting)),
                 hint="Check for broken filament before the %s sensor and check the sensors, %s" % (sensor, HINT_RELOAD)
+            )
+
+        if sensor in (SENSOR_EXTRUDER_ENTRY, SENSOR_TOOLHEAD):
+            raise MmuError(
+                "Filament runout occurred %s on %s (%s). Manual intervention is required"
+                % ("in the toolhead" if sensor == SENSOR_TOOLHEAD else "at the extruder entry",
+                   mmu.selected_tool_string(), mmu.gate_name()),
+                hint="Find where the filament ended or broke before the extruder, clear it, " + HINT_RELOAD
             )
 
 
@@ -87,7 +91,7 @@ class MmuSensorRunoutCommand(BaseCommand):
         gate = gcmd.get_int('GATE', None)
         raw_sensor = gcmd.get('SENSOR', "")
         sensor = mmu.sensor_manager.get_unprefixed_sensor_name(raw_sensor)
-        process_runout = False
+        source = None
 
         # Delivery is slow by design: the handler blocks on the gcode mutex, so an event can arrive
         # long after it was raised. Only drop it if it was raised before a runout we already handled,
@@ -140,26 +144,19 @@ class MmuSensorRunoutCommand(BaseCommand):
                                 % raw_sensor
                             )
                         else:
-                            process_runout = True
+                            source = SENSOR_ENTRY_PREFIX
 
                     elif sensor == SENSOR_SHARED_EXIT and gate is None:
-                        self._check_not_contradicted(SENSOR_SHARED_EXIT, raw_sensor)
-                        process_runout = True
+                        source = SENSOR_SHARED_EXIT
 
                     elif sensor.startswith(SENSOR_EXIT_PREFIX) and gate == mmu.gate_selected:
-                        self._check_not_contradicted(SENSOR_EXIT_PREFIX, raw_sensor)
-                        process_runout = True
+                        source = SENSOR_EXIT_PREFIX
 
-                    # The filament end is at the toolhead, which nothing can recover from
-                    elif sensor.startswith((SENSOR_EXTRUDER_ENTRY, SENSOR_TOOLHEAD)):
-                        is_toolhead = sensor.startswith(SENSOR_TOOLHEAD)
-                        self._check_not_contradicted(SENSOR_TOOLHEAD if is_toolhead else SENSOR_EXTRUDER_ENTRY, raw_sensor)
-                        raise MmuError(
-                            "Filament runout occurred %s on %s (%s). Manual intervention is required"
-                            % ("in the toolhead" if is_toolhead else "at the extruder entry",
-                               mmu.selected_tool_string(), mmu.gate_name()),
-                            hint="Find where the filament ended or broke before the extruder, clear it, " + HINT_RELOAD
-                        )
+                    elif sensor.startswith(SENSOR_EXTRUDER_ENTRY):
+                        source = SENSOR_EXTRUDER_ENTRY
+
+                    elif sensor.startswith(SENSOR_TOOLHEAD):
+                        source = SENSOR_TOOLHEAD
 
                     # An idle lane emptying is normal (the user pulled the spool). The gate map
                     # was updated above if it was an entry sensor; there is nothing else to do
@@ -174,7 +171,9 @@ class MmuSensorRunoutCommand(BaseCommand):
                             % raw_sensor
                         )
 
-                if process_runout:
+                if source is not None:
+                    if source != SENSOR_ENTRY_PREFIX:
+                        self._check_runout_source(source, raw_sensor)
                     # Will send_resume_command() or fail and pause
                     mmu._runout(event_type="runout", sensor=sensor)
                 else:

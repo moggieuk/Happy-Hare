@@ -1648,21 +1648,15 @@ class MmuFilamentMovement:
 
                 self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
 
-                # Sensor validation
-                if self.sensor_manager.check_all_sensors_before(FILAMENT_POS_START_BOWDEN, self.gate_selected, loading=False) is False:
-                    sensors = self.sensor_manager.get_all_sensors_for_gate(self.gate_selected)
-                    sensor_msg = ''
-                    sname = []
-                    for name, state in sensors.items():
-                        sensor_msg += "%s (%s), " % (name.upper(), "Disabled" if state is None else ("Detected" if state is True else "Empty"))
-                        if state is False:
-                            sname.append(name)
+                sensors = self.sensor_manager.get_sensors_before(FILAMENT_POS_START_BOWDEN, self.gate_selected, loading=False)
+                missing = [name for name, state in sensors.items() if state is False]
+                if missing:
                     self.log_warning(
-                        f"Warning: Possible sensor malfunction - {', '.join(sname)} "
-                        f"sensor indicated no filament present prior to unloading bowden.\n"
-                        f"Will ignore and attempt to continue..."
+                        f"Warning: Possible sensor malfunction - {', '.join(missing)} "
+                        "sensor indicated no filament present prior to unloading bowden.\n"
+                        "Will ignore and attempt to continue..."
                     )
-                    self.log_debug("Sensor state: %s" % sensor_msg)
+                    self.log_debug("Sensor state: %s" % sensors)
 
                 # "Fast" unload
                 delta = self._fast_bowden_move("Fast unloading move through bowden", -length)
@@ -2814,8 +2808,7 @@ class MmuFilamentMovement:
 
             self.movequeue_wait()
 
-            # The filament that ran out has been replaced: what was recorded of it must not steer this one's unload,
-            # including when the purge or post-load macro that follows fails
+            # The replacement is at the nozzle even if purge or post-load fails.
             if not skip_extruder and self.filament_pos == FILAMENT_POS_LOADED:
                 self.runout_filament_replaced()
 
@@ -3013,16 +3006,10 @@ class MmuFilamentMovement:
             cut_fragment = 0.
             do_form_tip = form_tip if form_tip is not None else FORM_TIP_STANDALONE # Default to standalone
 
-            # The built-in tip stands in for any macro, or for none, when a runout has left the filament end
-            # past the MMU gear: the extruder must then push it back, so it must not be shortened
+            # Pre-unload may have moved the tail beyond the gear.
             gear_lost = self.is_handling_runout and self.runout_note_filament_end()
-            if self.runout_swapping and self.runout_at_toolhead:
-                # Only the automatic swap is stopped: an unload asked for by hand goes ahead
-                raise MmuError(
-                    "The filament end has passed: %s\nIt is too far from the MMU to be recovered, so the EndlessSpool swap "
-                    "was stopped. Manual intervention is required" % ", ".join(self.runout_at_toolhead),
-                    hint="Find where the filament ended or broke before the extruder, clear it, " + HINT_RELOAD
-                )
+            if self.runout_swapping:
+                self._check_runout_recoverable()
             if do_form_tip == FORM_TIP_STANDALONE and not gear_lost and not self._macro_name(self.p.form_tip_macro):
                 self.log_debug("Tip forming skipped because no 'form_tip_macro' is configured")
                 do_form_tip = FORM_TIP_NONE
@@ -3045,11 +3032,9 @@ class MmuFilamentMovement:
                             "Warning: Runout left the filament end past the MMU gear. Using the built-in tip forming "
                             "in place of '%s' because the extruder must push the filament back to the MMU"
                             % self._macro_name(self.p.form_tip_macro))
-                    if gear_lost:
-                        # Extruder only, to give the filament the best chance to reach the gear
-                        detected, cut_fragment = self.form_tip_standalone(extruder_only=True, builtin=True)
-                    else:
-                        detected, cut_fragment = self.form_tip_standalone(extruder_only=extruder_only)
+                    detected, cut_fragment = self.form_tip_standalone(
+                        extruder_only=extruder_only or gear_lost, builtin=gear_lost
+                    )
                     park_pos = -self.drive().get_filament_position()
 
                     # If handling runout warn if we don't see any filament near the gate
@@ -3222,19 +3207,7 @@ class MmuFilamentMovement:
 # -----------------------------------------------------------------------------------------------------------
 
     def form_tip_standalone(self, extruder_only=False, builtin=False):
-        """
-        Form tip prior to extraction from the extruder. This can take the form of shaping the filament or could simply
-        activate a filament cutting mechanism. Sets filament position based on park pos
-
-        Args:
-            extruder_only: Whether only the extruder path should be moved without normal MMU synchronization.
-            builtin: Form the built-in tip in place of running 'form_tip_macro'. It never cuts.
-
-        Returns:
-            tuple[bool, float]: Detected, Cut fragment
-              Detected: True when filament is believed to remain detected after tip forming; otherwise False.
-              Cut fragment: Length cut off and left in the toolhead when the macro reported a cut; otherwise 0.
-        """
+        """Return filament detection and the length of any cut fragment."""
         u = self.mmu_unit()
         self.log_trace_entry(f"form_tip_standalone(extruder_only={extruder_only})")
 
@@ -3253,11 +3226,7 @@ class MmuFilamentMovement:
             self.drive().set_filament_position(-u.toolhead_wrapper.p.toolhead_extruder_to_nozzle)
             return False, 0.
 
-        if not builtin:
-            macro_name = self._macro_name(self.p.form_tip_macro)
-            gcode_macro = self.printer.lookup_object("gcode_macro %s" % macro_name, None)
-            if gcode_macro is None:
-                raise MmuError("Filament tip forming macro '%s' not found" % self.p.form_tip_macro)
+        macro = None if builtin else self._tip_macro()
 
         cutting = self.has_toolhead_cutter and not builtin
         with self.wrap_action(ACTION_CUTTING_TIP if cutting else ACTION_FORMING_TIP):
@@ -3271,7 +3240,7 @@ class MmuFilamentMovement:
             initial_encoder_position = self.get_encoder_distance()
             pushback = self.cut_pushback_length(live=True) if cutting and self.cut_tip_vars() is not None else None
             with self.wrap_extruder_progress(self.formed_tip_from_gears()):
-                park_pos, remaining, reported = self._do_form_tip(builtin=builtin)
+                park_pos, remaining, reported = self._do_form_tip(macro)
             measured = self.get_encoder_distance(dwell=None) - initial_encoder_position
 
             # Encoder based validation test
@@ -3424,10 +3393,7 @@ class MmuFilamentMovement:
     BUILTIN_TIP_COOLING_DWELL = 2.  # seconds, after the retract and again after the dip
 
     def builtin_tip_retract(self):
-        """
-        How far the built-in tip retracts the filament end from where it rests, sized from the toolhead so
-        that the end stays gripped by the extruder gears
-        """
+        """Keep the tail in the extruder gears, accounting for the park retract."""
         u = self.mmu_unit()
         tetn = u.toolhead_wrapper.p.toolhead_extruder_to_nozzle
         retract = min(
@@ -3439,10 +3405,7 @@ class MmuFilamentMovement:
 
 
     def _form_builtin_tip(self):
-        """
-        Form a simple tip with extruder movement alone, for a runout that has left the filament end past the
-        MMU gear. Speeds and distances come from the toolhead geometry and the extruder speeds
-        """
+        """Use only the extruder when the MMU gear has lost the tail."""
         retract = self.builtin_tip_retract()
         slow = self.p.extruder_unload_speed
         fast = 2. * slow
@@ -3456,19 +3419,47 @@ class MmuFilamentMovement:
         self.move_filament("Built-in tip: final retract", -retract / 2., speed=fast, motor="extruder", wait=True)
 
 
-    def _do_form_tip(self, test=False, builtin=False):
-        """
-        Run the configured tip-forming macro and derive park position information from it.
+    def _tip_macro(self):
+        name = self._macro_name(self.p.form_tip_macro)
+        macro = self.printer.lookup_object(f"gcode_macro {name}", None)
+        if macro is None:
+            raise MmuError("Filament tip forming macro '%s' not found" % self.p.form_tip_macro)
+        return macro
 
-        Args:
-            test: Whether the result is logged to the console for tuning.
-            builtin: Form the built-in tip in place of running the macro.
 
-        Returns:
-            tuple[float, float, bool]: Park position, remaining filament estimate,
-                                       and whether the park position was explicitly
-                                       reported by the macro.
-        """
+    def _run_tip_macro(self, macro):
+        macro_name = self._macro_name(self.p.form_tip_macro)
+        before_extruder = self.cutter_before_extruder()
+        cut_vars = self.cut_tip_vars()
+        tetn = self.mmu_unit().toolhead_wrapper.p.toolhead_extruder_to_nozzle
+        if cut_vars is None:
+            self.log_info("Forming tip...")
+        elif before_extruder:
+            blade_pos = float(cut_vars['blade_pos'])
+            self.log_info(
+                f"Cutting tip: blade before extruder at {blade_pos:.1f}mm from nozzle "
+                f"({blade_pos - tetn:.1f}mm before extruder gears)..."
+            )
+            # A trapped fragment would block the next load.
+            error = self.cut_pushback_error(live=True)
+            if error:
+                raise MmuError(error)
+        else:
+            self.log_info(f"Cutting tip: blade after extruder gears at {float(cut_vars['blade_pos']):.1f}mm from nozzle...")
+
+        gcode_vars = self.printer.lookup_object(f"gcode_macro {macro_name}_VARS", macro).variables
+        cut_steppers = [s.strip() for s in str(gcode_vars.get('cut_axis_steppers', '')).split(',') if s.strip()]
+        with self.wrap_cut_axis_current(cut_steppers, gcode_vars.get('cut_stepper_current', 100)):
+            self.wrap_gcode_command(
+                self.p.form_tip_macro,
+                exception=True,
+                wait=True,
+            )
+        return before_extruder, cut_vars
+
+
+    def _do_form_tip(self, macro, test=False):
+        """Return park position, remaining filament and whether the macro reported the position."""
         u = self.mmu_unit()
 
         with self.wrap_extruder_current(
@@ -3481,43 +3472,11 @@ class MmuFilamentMovement:
             retracted = self.park_retracted_length() # How far back from a full nozzle the macro starts
 
             with self._wrap_pressure_advance(0.0, "for tip forming"):
-                before_extruder = False
-                cut_vars = None
-                gcode_macro = None
-                if builtin:
+                if macro is None:
+                    before_extruder = False
                     self._form_builtin_tip()
                 else:
-                    macro_name = self._macro_name(self.p.form_tip_macro)
-                    gcode_macro = self.printer.lookup_object(f"gcode_macro {macro_name}", None)
-                    if gcode_macro is None:
-                        raise MmuError("Filament tip forming macro '%s' not found" % self.p.form_tip_macro)
-
-                    before_extruder = self.cutter_before_extruder()
-                    cut_vars = self.cut_tip_vars()
-                    tetn = u.toolhead_wrapper.p.toolhead_extruder_to_nozzle
-                    if cut_vars is None:
-                        self.log_info("Forming tip...")
-                    elif before_extruder:
-                        blade_pos = float(cut_vars['blade_pos'])
-                        self.log_info(
-                            f"Cutting tip: blade before extruder at {blade_pos:.1f}mm from nozzle "
-                            f"({blade_pos - tetn:.1f}mm before extruder gears)..."
-                        )
-                        # Refuse before any blade motion, else the fragment stub would block homing of the next filament
-                        error = self.cut_pushback_error(live=True)
-                        if error:
-                            raise MmuError(error)
-                    else:
-                        self.log_info(f"Cutting tip: blade after extruder gears at {float(cut_vars['blade_pos']):.1f}mm from nozzle...")
-
-                    gcode_vars = self.printer.lookup_object(f"gcode_macro {macro_name}_VARS", gcode_macro).variables
-                    cut_steppers = [s.strip() for s in str(gcode_vars.get('cut_axis_steppers', '')).split(',') if s.strip()]
-                    with self.wrap_cut_axis_current(cut_steppers, gcode_vars.get('cut_stepper_current', 100)):
-                        self.wrap_gcode_command(
-                            self.p.form_tip_macro,
-                            exception=True,
-                            wait=True,
-                        )
+                    before_extruder, cut_vars = self._run_tip_macro(macro)
 
             final_mcu_pos = extruder_stepper.get_mcu_position()
 
@@ -3531,7 +3490,7 @@ class MmuFilamentMovement:
                 - initial_encoder_position
             )
 
-            park_pos = gcode_macro.variables.get("output_park_pos", -1) if gcode_macro else -1
+            park_pos = macro.variables.get("output_park_pos", -1) if macro else -1
 
             try:
                 park_pos = float(park_pos)
@@ -3601,6 +3560,7 @@ class MmuFilamentMovement:
                 else:
                     self.log_trace(msg)
 
+            tetn = u.toolhead_wrapper.p.toolhead_extruder_to_nozzle
             if before_extruder and reported:
                 # The upstream end is meant to be left before the extruder
                 if park_pos <= tetn:
@@ -3613,19 +3573,17 @@ class MmuFilamentMovement:
 
             else:
                 # Important sanity checks to spot misconfiguration
-                if park_pos > u.toolhead_wrapper.p.toolhead_extruder_to_nozzle:
+                if park_pos > tetn:
                     self.log_warning(
                         f"Warning: park_pos ({park_pos:.1f}mm) cannot be "
                         f"greater than 'toolhead_extruder_to_nozzle' "
                         f"distance of "
-                        f"{u.toolhead_wrapper.p.toolhead_extruder_to_nozzle:.1f}mm! "
+                        f"{tetn:.1f}mm! "
                         f"Assuming fully unloaded from extruder\n"
                         f"Will attempt to continue..."
                     )
 
-                    park_pos = (
-                        u.toolhead_wrapper.p.toolhead_extruder_to_nozzle
-                    )
+                    park_pos = tetn
                     filament_remaining = 0.0
 
                 if filament_remaining < 0:
@@ -4195,10 +4153,10 @@ class MmuFilamentMovement:
         elif gs or filament_detected:
             self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN, silent=silent) # Prevents fast bowden unload move
 
-            # Sensor sanity check
-            if self.sensor_manager.check_all_sensors_before(FILAMENT_POS_HOMED_GATE, self.gate_selected, loading=False) is False:
-                sensors = self.sensor_manager.get_sensors_before(FILAMENT_POS_HOMED_GATE, self.gate_selected, loading=False)
-                malfunction = ", ".join(sorted(k for k, v in sensors.items() if v is False))
+            sensors = self.sensor_manager.get_sensors_before(FILAMENT_POS_HOMED_GATE, self.gate_selected, loading=False)
+            missing = [name for name, state in sensors.items() if state is False]
+            if missing:
+                malfunction = ", ".join(sorted(missing))
                 self.log_warning(
                     (
                         f"Filament appears to be in the bowden, but these sensors are not triggered: {malfunction}\n"

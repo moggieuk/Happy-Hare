@@ -675,62 +675,6 @@ class MmuController(MmuFilamentMovement):
         return gcode_vars.variables
 
 
-    def runout_sensor_kind(self, sensor):
-        """
-        The kind of sensor that raised a runout, as named in 'endless_spool_runout_sensors', or None when
-        it is not one that can be listed (a forced test, the extruder entry or the toolhead sensor)
-        """
-        sensor = (sensor or "").lower()
-        for kind in (SENSOR_SHARED_EXIT, SENSOR_EXIT_PREFIX, SENSOR_ENTRY_PREFIX, SENSOR_ENCODER):
-            if sensor.startswith(kind):
-                return kind
-        return None
-
-
-    def runout_gear_lost_filament(self):
-        """
-        True while handling a runout that left the filament end past the MMU gear, so that only the
-        extruder can move it. Only a runout seen by the MMU entry sensor can have the end still before the
-        gear, and then only while no sensor after the gear has been seen clear (see runout_note_filament_end())
-        """
-        return self.is_handling_runout and self.runout_past_gear
-
-
-    def runout_filament_replaced(self):
-        """
-        Forget where the filament that ran out was seen, once another has been loaded to the nozzle. The
-        runout itself is over only when the print continues ('is_handling_runout', which macros read as
-        printer.mmu.runout), but the gear holds the new filament, so its unload is an ordinary one.
-        It is kept through the old filament's unload and through a load that fails part way
-        """
-        self.runout_sensor = self.runout_gate = None
-        self.runout_past_gear = False
-        self.runout_at_toolhead = []
-
-
-    def runout_note_filament_end(self):
-        """
-        Read the sensors after the MMU gear on the path of the gate that ran out, and record the furthest
-        the filament end has been seen to reach for this runout: past the gear (runout_past_gear) and as
-        far as the toolhead (runout_at_toolhead). A runout's event says where the end was when the sensor
-        tripped, and it can move on before it is acted on, so this is read whenever a decision depends on it.
-
-        What is recorded only ever moves on. A retract, such as parking's, can pull the end back over a
-        sensor it had cleared, which neither gives the gear its grip back nor makes the end recoverable.
-
-        Returns runout_gear_lost_filament()
-        """
-        gate = self.runout_gate if self.runout_gate is not None else self.gate_selected
-        clear = self.sensor_manager.sensors_clear_after(SENSOR_ENTRY_PREFIX, gate)
-        if clear and not self.runout_past_gear:
-            self.log_info("Runout left the filament end before the MMU gear but it has since passed: %s" % ", ".join(clear))
-            self.runout_past_gear = True
-        self.runout_at_toolhead += [
-            name for name in clear if name in (SENSOR_EXTRUDER_ENTRY, SENSOR_TOOLHEAD) and name not in self.runout_at_toolhead
-        ]
-        return self.runout_gear_lost_filament()
-
-
     def cutter_before_extruder(self):
         """
         True when '<macro>_VARS' sets cutter_before_extruder, the tip cutting blade being before the extruder.
@@ -5018,31 +4962,110 @@ class MmuController(MmuFilamentMovement):
 # RUNOUT HANDLING
 # -----------------------------------------------------------------------------------------------------------
 
-    def _runout(self, event_type=None, sensor=None):
-        """
-        Handler for all "runout" type events including "clog" and "tangle".
+    def runout_sensor_kind(self, sensor):
+        """Forced tests have no sensor restriction."""
+        name = (sensor or "").lower()
+        return next((kind for kind in ENDLESS_SPOOL_RUNOUT_SENSORS if name.startswith(kind)), None)
 
-        Args:
-          event_type - type of runout, if None then caller isn't sure (runout or clog)
-          sensor     - sensor that triggered the event or None if forced
-        """
-        # Any event raised before this point belongs to the same physical runout we are about to
-        # handle, so a second sensor reporting it later can be recognized as a duplicate
+
+    def _start_runout_tracking(self, sensor):
+        self.runout_sensor = self.runout_sensor_kind(sensor)
+        self.runout_gate = self.gate_selected
+        self.runout_past_gear = self.runout_sensor != SENSOR_ENTRY_PREFIX
+        self.runout_at_toolhead = []
+        # Capture the tail before parking can cover a switch again.
+        self.runout_note_filament_end()
+
+
+    def runout_note_filament_end(self):
+        """A retract cannot undo evidence that the tail passed the gear or toolhead."""
+        gate = self.runout_gate if self.runout_gate is not None else self.gate_selected
+        clear = self.sensor_manager.sensors_clear_after(SENSOR_ENTRY_PREFIX, gate)
+        if clear and not self.runout_past_gear:
+            self.log_info("Runout left the filament end before the MMU gear but it has since passed: %s" % ", ".join(clear))
+            self.runout_past_gear = True
+        for name in clear:
+            if name in (SENSOR_EXTRUDER_ENTRY, SENSOR_TOOLHEAD) and name not in self.runout_at_toolhead:
+                self.runout_at_toolhead.append(name)
+        return self.runout_gear_lost_filament()
+
+
+    def runout_gear_lost_filament(self):
+        return self.is_handling_runout and self.runout_past_gear
+
+
+    def _check_runout_recoverable(self, source=None):
+        """Stop automatic recovery at the toolhead. Manual unload remains available."""
+        if not self.runout_at_toolhead:
+            return
+        passed = ", ".join(self.runout_at_toolhead)
+        if source:
+            reason = f"Filament runout detected on {source}, and the filament end has already passed: {passed}"
+            stopped = ""
+        else:
+            reason = f"The filament end has passed: {passed}"
+            stopped = ", so the EndlessSpool swap was stopped"
+        raise MmuError(
+            f"{reason}\nIt is too far from the MMU to be recovered{stopped}. Manual intervention is required",
+            hint="Find where the filament ended or broke before the extruder, clear it, " + HINT_RELOAD
+        )
+
+
+    def runout_filament_replaced(self):
+        """Forget the old filament but keep printer.mmu.runout available to macros until resume."""
+        self.runout_sensor = self.runout_gate = None
+        self.runout_past_gear = False
+        self.runout_at_toolhead = []
+
+
+    def _swap_runout_spool(self, where, sensor):
+        unit = self.mmu_unit()
+        reason = f"Runout detected on {where} by {sensor}\n"
+        hint = "Load a new spool (MMU_UNLOAD the old filament first if needed), %s" % HINT_RELOAD
+        if not self.endless_spool_enabled:
+            raise MmuError(reason + "EndlessSpool mode is off - manual intervention is required", hint=hint)
+        if self.runout_sensor and self.runout_sensor not in unit.p.endless_spool_runout_sensors:
+            raise MmuError(
+                reason + f"EndlessSpool is not attempted for this sensor on MMU unit '{unit.name}' "
+                "('endless_spool_runout_sensors') - manual intervention is required",
+                hint=hint
+            )
+
+        self._next_tool = self.tool_selected
+        self.gate_maps.set_gate_status(self.gate_selected, GATE_EMPTY)
+        next_gate, msg = self.gate_maps.get_next_endless_spool_gate(self.tool_selected, self.gate_selected)
+        if next_gate == -1:
+            raise MmuError(reason + f"No alternative gates available after checking {msg}", hint=hint)
+
+        self.log_error("A runout has been detected. Checking for alternative gates %s" % msg)
+        self.log_info("Remapping T%d to gate %d" % (self.tool_selected, next_gate))
+        try:
+            self.runout_swapping = True
+            if self.p.endless_spool_eject_gate >= 0:
+                self.log_info("Ejecting filament remains to designated waste gate %d" % self.p.endless_spool_eject_gate)
+                self.select_gate(self.p.endless_spool_eject_gate)
+            self._unload_tool(form_tip=FORM_TIP_STANDALONE)
+            self._eject_from_gate()
+            self.select_gate(next_gate) # Necessary if unloaded to waste gate
+            self.gate_maps.remap_tool(self.tool_selected, next_gate)
+            self._select_and_load_tool(self.tool_selected, purge=PURGE_STANDALONE)
+        except (MmuError, self.printer.command_error) as e:
+            ee = self.mmu_error_from(e)
+            raise ee.with_context("Occurred during EndlessSpool swap of %s to gate %d" % (where, next_gate)) from e
+        finally:
+            self.runout_swapping = False
+
+
+    def _runout(self, event_type=None, sensor=None):
+        """Classify the event before attempting automatic recovery."""
+        # Later callbacks for this same runout are duplicates.
         self.runout_last_handled_time = self.reactor.monotonic()
 
         # The encoder's own trip is marked in telemetry before the update that says it was disarmed
         trip_scope = self.mmu_unit().sync_feedback.telemetry_encoder_trip_scope(sensor == "Encoder")
         with trip_scope, self.wrap_suspend_filament_monitoring(): # Don't want runout accidentally triggering during handling
-            self.is_handling_runout = (event_type == "runout") # Best starting assumption
-            self.runout_sensor = self.runout_sensor_kind(sensor)
-
-            # Only the entry sensor sees the end while the gear still holds the filament, and even then the
-            # sensors after the gear have the last word. They are read now, before parking's retract can
-            # pull the end back over one that has just cleared, and again whenever it matters
-            self.runout_gate = self.gate_selected
-            self.runout_past_gear = self.runout_sensor != SENSOR_ENTRY_PREFIX
-            self.runout_at_toolhead = []
-            self.runout_note_filament_end()
+            self.is_handling_runout = (event_type == "runout")
+            self._start_runout_tracking(sensor)
             self._save_toolhead_position_and_park('runout') # includes "clog" and "tangle"
 
             type_str = event_type or "runout/clog/tangle"
@@ -5081,64 +5104,16 @@ class MmuController(MmuFilamentMovement):
                         self.mmu_unit().sync_feedback.telemetry_encoder_trip(
                             'runout', "Encoder saw no filament movement and the gate is presumed empty")
                     type_str = event_type = "runout"
-                    self.is_handling_runout = True # Will remain true until complete and continue or resume after error
+                    self.is_handling_runout = True
 
             if event_type == "runout":
-                # Whatever saw the runout, it is acted on later: if the end has by now reached the toolhead
-                # nothing can recover it, so no swap is to be started
                 self.runout_note_filament_end()
-                if self.runout_at_toolhead:
-                    raise MmuError(
-                        "Filament runout detected on %s by %s, and the filament end has already passed: %s\n"
-                        "It is too far from the MMU to be recovered. Manual intervention is required"
-                        % (where, sensor, ", ".join(self.runout_at_toolhead)),
-                        hint="Find where the filament ended or broke before the extruder, clear it, " + HINT_RELOAD
-                    )
+                self._check_runout_recoverable(f"{where} by {sensor}")
 
-                if self.endless_spool_enabled:
-                    # A forced runout names no sensor, so isn't subject to the unit's list
-                    if self.runout_sensor and self.runout_sensor not in self.mmu_unit().p.endless_spool_runout_sensors:
-                        raise MmuError(
-                            "Runout detected on %s by %s\nEndlessSpool is not attempted for this sensor on MMU unit '%s' "
-                            "('endless_spool_runout_sensors') - manual intervention is required" % (where, sensor, self.mmu_unit().name),
-                            hint="Load a new spool (MMU_UNLOAD the old filament first if needed), %s" % HINT_RELOAD
-                        )
-                    self._next_tool = self.tool_selected # Valid only during the reload process - cleared in _continue_after()
-                    self.gate_maps.set_gate_status(self.gate_selected, GATE_EMPTY) # Indicate current gate is empty
-                    next_gate, msg = self.gate_maps.get_next_endless_spool_gate(self.tool_selected, self.gate_selected)
-                    if next_gate == -1:
-                        raise MmuError(
-                            "Runout detected on %s by %s\nNo alternative gates available after checking %s" % (where, sensor, msg),
-                            hint="Load a new spool (MMU_UNLOAD the old filament first if needed), %s" % HINT_RELOAD
-                        )
-
-                    self.log_error("A runout has been detected. Checking for alternative gates %s" % msg)
-                    self.log_info("Remapping T%d to gate %d" % (self.tool_selected, next_gate))
-
-                    try:
-                        self.runout_swapping = True
-                        if self.p.endless_spool_eject_gate >= 0:
-                            self.log_info("Ejecting filament remains to designated waste gate %d" % self.p.endless_spool_eject_gate)
-                            self.select_gate(self.p.endless_spool_eject_gate)
-                        self._unload_tool(form_tip=FORM_TIP_STANDALONE)
-                        self._eject_from_gate() # Push completely out of gate
-                        self.select_gate(next_gate) # Necessary if unloaded to waste gate
-                        self.gate_maps.remap_tool(self.tool_selected, next_gate)
-                        self._select_and_load_tool(self.tool_selected, purge=PURGE_STANDALONE) # if user has set up standalone purging, respect option and purge.
-                    except (MmuError, self.printer.command_error) as e:
-                        ee = self.mmu_error_from(e)
-                        raise ee.with_context("Occurred during EndlessSpool swap of %s to gate %d" % (where, next_gate)) from e
-                    finally:
-                        self.runout_swapping = False
-
-                    self._continue_after("endless_spool")
-                    self.pause_resume.send_resume_command() # Undo what runout sensor handling did
-                    return
-                else:
-                    raise MmuError(
-                        "Runout detected on %s by %s\nEndlessSpool mode is off - manual intervention is required" % (where, sensor),
-                        hint="Load a new spool (MMU_UNLOAD the old filament first if needed), %s" % HINT_RELOAD
-                    )
+                self._swap_runout_spool(where, sensor)
+                self._continue_after("endless_spool")
+                self.pause_resume.send_resume_command()
+                return
 
             reason = "A %s has been detected on %s by %s and requires manual intervention" % (type_str, where, sensor)
             if flowguard_reason:

@@ -1,30 +1,5 @@
 # Happy Hare test harness - what a runout does depends on where the filament end is.
-#
-# The sensor that sees a runout says where the end of the filament is, and so whether the MMU
-# gear still holds it:
-#
-#   mmu_entry                           - before the gear. The unload is a normal one, with the
-#                                         user's 'form_tip_macro', cutter included.
-#   mmu_exit, mmu_shared_exit, encoder  - past the gear. Only the extruder can move the filament
-#     (and a forced MMU_TEST_RUNOUT)      and it has to push the end back to the gear, so nothing
-#                                         may shorten it: a built-in tip is formed in place of
-#                                         any macro, with a warning when it overrides one.
-#   extruder, toolhead                  - at the toolhead. Nothing can recover it: a pause.
-#
-# The event says where the end was when the sensor tripped, and it is handled later: an entry
-# runout whose end has since cleared a sensor after the gear is handled as past the gear.
-#
-# The built-in tip's retract comes from the toolhead geometry so that the end always stays in the
-# extruder gears. An unload that is not such a runout never uses it: with no 'form_tip_macro' no
-# tip is formed, as before.
-#
-# A sensor runout contradicted by a sensor nearer the spool that still sees filament always
-# pauses: the filament has broken or a sensor is faulty, and which can't be told.
-#
-# Each unit lists the sensors that may start an EndlessSpool swap
-# ('endless_spool_runout_sensors'), ticked per sensor in that unit's menuconfig.
-#
-#   ./venv/bin/python -m unittest test.test_mmu_runout_tip
+# Entry can retain grip. Beyond the gear, use the extruder. At the toolhead, pause.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
@@ -391,7 +366,7 @@ class TestReplacementFilament(RunoutCase):
     """Box Turtle: once another filament is loaded, the unload that follows is an ordinary one"""
     PROFILE = 'boxturtle'
 
-    def test_unloading_the_replacement_before_resuming_runs_the_tip_macro(self):
+    def check_replacement_unload(self, failing_macro=None):
         self.hh.printer.lookup_object('print_stats').set_state('printing')
         self.hh.run_gcode('MMU_PRINT_START')
         self.hh.settle(1.0)
@@ -400,47 +375,39 @@ class TestReplacementFilament(RunoutCase):
         self.hh.settle(1.0)
         self.assertTrue(self.mmu.is_mmu_paused())
         self.hh.run_gcode('MMU_UNLOAD')
+
+        if failing_macro is not None:
+            def fail(macro, gcmd):
+                raise self.hh.printer.command_error('injected failure')
+            self.assertTrue(failing_macro)
+            self.hh.printer.harness_macro_effects[failing_macro.split()[0]] = fail
+
+        self.mark()
         self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1')
+        if failing_macro is not None:
+            self.assertIn('injected failure', '\n'.join(self.hh.errors[self.errors_before:]))
+        else:
+            self.assertEqual(self.issues(), [])
         self.assertEqual(self.mmu.gate_selected, 1)
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
         sm = self.mmu.sensor_manager
         self.assertIs(sm.check_gate_sensor('mmu_exit', 0), False)
         self.assertIs(sm.check_gate_sensor('mmu_exit', 1), True)
-        self.assertTrue(self.mmu.is_handling_runout) # Until the print is resumed, for macros
+        self.assertTrue(self.mmu.is_handling_runout)
         self.mark()
         self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.issues(), [])
         self.assertEqual(self.ran(), [FORM_TIP])
         self.assertNotIn(BUILTIN, self.said())
 
-    def replace_with_failing(self, macro):
-        """Pause on a runout, unload, then load gate 1 with 'macro' failing once the filament is at the nozzle"""
-        self.hh.printer.lookup_object('print_stats').set_state('printing')
-        self.hh.run_gcode('MMU_PRINT_START')
-        self.hh.settle(1.0)
-        self.mmu.endless_spool_enabled = False
-        self.fil.exhaust(0, at=self.fil.layout['mmu_entry'] + 50.0)
-        self.hh.settle(1.0)
-        self.assertTrue(self.mmu.is_mmu_paused())
-        self.hh.run_gcode('MMU_UNLOAD')
-        def fail(macro, gcmd):
-            raise self.hh.printer.command_error('injected failure')
-        self.assertTrue(macro)
-        self.hh.printer.harness_macro_effects[macro.split()[0]] = fail
-        self.mark()
-        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1')
-        self.assertIn('injected failure', '\n'.join(self.hh.errors[self.errors_before:]))
-        self.assertEqual(self.mmu.gate_selected, 1)
-        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
-        self.mark()
-        self.hh.run_gcode('MMU_UNLOAD')
-        self.assertEqual(self.ran(), [FORM_TIP])
-        self.assertNotIn(BUILTIN, self.said())
+    def test_unloading_the_replacement_before_resuming_runs_the_tip_macro(self):
+        self.check_replacement_unload()
 
     def test_a_failing_post_load_macro_still_leaves_the_next_unload_ordinary(self):
-        self.replace_with_failing(self.mmu.p.post_load_macro)
+        self.check_replacement_unload(self.mmu.p.post_load_macro)
 
     def test_a_failing_purge_macro_still_leaves_the_next_unload_ordinary(self):
-        self.replace_with_failing(self.mmu.p.purge_macro)
+        self.check_replacement_unload(self.mmu.p.purge_macro)
 
     def test_replacing_the_filament_forgets_where_the_old_one_was_seen(self):
         self.past_the_gear()
