@@ -1389,6 +1389,30 @@ class MmuFilamentMovement:
         return None
 
 
+    def _check_encoder_saw_unload(self, measured, length):
+        """
+        Fail a full unload that the encoder saw nothing of.
+
+        The filament passes through the encoder on its way back to the gate, so an encoder that
+        stayed still for the whole bowden unload and the gate homing means nothing moved: a jam
+        the gear slips against, or a filament end the gear no longer holds. Gate homing on the
+        encoder can't tell, because a still encoder is also how it knows the filament has cleared.
+
+        Args:
+            measured: Distance the encoder saw over the bowden unload and gate homing.
+            length: Distance the bowden unload was asked to move.
+        """
+        if not self.can_use_encoder() or self.calibrating:
+            return
+        if abs(measured) > self.encoder().movement_min():
+            return
+        self.set_filament_pos_state(FILAMENT_POS_UNKNOWN)
+        raise MmuError(
+            "Unload failed: the encoder saw no filament movement over the %.1fmm unload of %s" % (length, self.gate_name()),
+            hint="Check for filament stuck or tangled between the extruder and %s, %s" % (self.gate_name(), HINT_RELOAD)
+        )
+
+
 # -----------------------------------------------------------------------------------------------------------
 # LOAD BOWDEN LOGIC
 # -----------------------------------------------------------------------------------------------------------
@@ -3106,9 +3130,12 @@ class MmuFilamentMovement:
                 ):
                     if u.require_bowden_move:
                         # Fast unload of bowden, then unload gate
+                        encoder_before = self.get_encoder_distance(dwell=None)
                         bowden_move_ratio, gate_homing_buffer = self._unload_bowden(bowden_move, ext_unload_overshoot)
                         homing_movement = self._unload_gate(gate_homing_buffer)
                         bowden_travel = bowden_move - gate_homing_buffer - homing_movement
+                        if full:
+                            self._check_encoder_saw_unload(self.get_encoder_distance(dwell=None) - encoder_before, bowden_move)
                     else:
                         # No Bowden stage exists. If unloading the extruder just
                         # reverse-homed off the same sensor used as the gate datum,
