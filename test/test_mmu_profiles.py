@@ -1266,7 +1266,7 @@ class TestMachinePerGateI2cBus(unittest.TestCase):
 
 class TestUnitDiagnostics(unittest.TestCase):
 
-    def test_bad_unit_option_names_the_section(self):
+    def test_bad_unit_option_names_the_unit(self):
         from test.hh import install, profiles
         install()
         import configfile
@@ -1280,7 +1280,7 @@ class TestUnitDiagnostics(unittest.TestCase):
                 self.addCleanup(hh.close)
                 with self.assertRaises(configfile.error) as error:
                     hh.build()
-                self.assertIn('[mmu_unit right]', str(error.exception))
+                self.assertIn("Unit 'right':", str(error.exception))
                 self.assertIn('fans' if option == 'fans' else '[mmu_servo missing_servo]', str(error.exception))
 
     def test_shared_extruder_and_unit_leds(self):
@@ -1292,8 +1292,8 @@ class TestUnitDiagnostics(unittest.TestCase):
             hh.boot()
         hh.run_gcode('MMU_LED UNIT=right')
         self.assertEqual(hh.errors, [])
-        self.assertTrue(any("Extruder 'extruder'" in line and 'left, right' in line for line in captured.output))
-        self.assertTrue(any('Unit right LEDs' in line for line in hh.console))
+        self.assertTrue(any("Extruder 'extruder'" in line and "Units 'left', 'right':" in line for line in captured.output))
+        self.assertTrue(any("Unit 'right' LEDs" in line for line in hh.console))
 
 
 class TestMultiUnitMachine(unittest.TestCase):

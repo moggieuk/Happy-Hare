@@ -358,7 +358,7 @@ class TestVentNeedsHeater(unittest.TestCase):
         self.addCleanup(hh.close)
         with self.assertLogs(level='WARNING') as logs:
             hh.boot()
-        self.assertTrue(any('mmu_unit unit0 has a vent servo but no filament heater' in line
+        self.assertTrue(any("mmu_unit 'unit0' has a vent servo but no filament heater" in line
                             for line in logs.output))
 
     def test_all_blank_per_gate_heaters_count_as_no_heater(self):
@@ -372,7 +372,7 @@ class TestVentNeedsHeater(unittest.TestCase):
         unit = hh.printer.lookup_object('mmu_machine').units[0]
         self.assertEqual(unit.filament_heaters, ['', '', '', ''])
         self.assertFalse(unit.has_heater())
-        self.assertTrue(any('mmu_unit unit0 has a vent servo but no filament heater' in line
+        self.assertTrue(any("mmu_unit 'unit0' has a vent servo but no filament heater" in line
                             for line in logs.output))
 
 
