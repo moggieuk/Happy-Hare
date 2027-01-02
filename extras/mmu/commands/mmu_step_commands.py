@@ -162,6 +162,7 @@ class MmuStepUnloadBowdenCommand(BaseCommand):
         start_pos, mmu.step_unload_overshoot = mmu.step_unload_overshoot, 0.
         try:
             with mmu.wrap_sync_gear_to_extruder():
+                mmu.step_unload_encoder_start = mmu.get_encoder_distance(dwell=None)
                 _, mmu.step_unload_homing_buffer = mmu._unload_bowden(length, start_pos=start_pos)
         except MmuError as ee:
             mmu.handle_mmu_error(ee.with_message("_MMU_STEP_UNLOAD_BOWDEN: %s" % str(ee)))

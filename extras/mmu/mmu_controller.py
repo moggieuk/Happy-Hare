@@ -2963,6 +2963,7 @@ class MmuController(MmuFilamentMovement):
     def handle_mmu_error(self, reason, force_in_print=False, recover=True):
         hint = getattr(reason, 'hint', None)
         context = getattr(reason, 'context', None)
+        recover = recover and not getattr(reason, 'manual_recovery', False)
         reason = str(reason)
         self.mmu_errors_handled += 1
         self.psm.fix_started_state() # Get out of 'started' state before transition to mmu pause

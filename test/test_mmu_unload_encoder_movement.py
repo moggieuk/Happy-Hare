@@ -18,6 +18,7 @@ from test.hh import profiles, session
 
 logging.getLogger().setLevel(logging.CRITICAL)
 
+FILAMENT_POS_UNKNOWN = -1
 FILAMENT_POS_UNLOADED = 0
 FILAMENT_POS_LOADED = 10
 TIP_AT_GATE = -40.0
@@ -81,6 +82,30 @@ class TestUnloadTheEncoderSawNothingOf(EncoderOnlyCase):
         self.assertEqual(self.mmu.gate_selected, 0)
         self.assertLess(self.fil.tip[1], 0., "gate 1's filament was loaded into an occupied bowden")
 
+    def test_a_jam_stops_automatic_toolchange_retries(self):
+        self.mmu.p.retry_tool_change_on_error = 1
+        self.jam()
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1 STANDALONE=1')
+        self.assertIn(NOT_SEEN, self.said())
+        self.assertNotIn('retrying', self.said())
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_UNKNOWN)
+        self.assertEqual(self.mmu.gate_selected, 0)
+        self.assertLess(self.fil.tip[1], 0.)
+
+    def test_pause_recovery_does_not_clear_a_jammed_path(self):
+        self.hh.printer.lookup_object('print_stats').set_state('printing')
+        self.hh.run_gcode('MMU_PRINT_START')
+        self.hh.settle(1.)
+        self.assertTrue(self.mmu.is_printing())
+        self.mmu.p.filament_recovery_on_pause = 1
+        self.jam()
+        self.hh.run_gcode('MMU_TEST_RUNOUT')
+        self.hh.settle(0.5)
+        self.assertTrue(self.mmu.is_mmu_paused())
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_UNKNOWN)
+        self.assertEqual(self.mmu.gate_selected, 0)
+        self.assertLess(self.fil.tip[1], 0.)
+
     def test_an_exhausted_spool_still_swaps(self):
         """The end of the filament is past the encoder, and is seen coming back through it"""
         self.fil.exhaust(0, at=self.fil.layout['mmu_encoder'] + 20.0)
@@ -103,6 +128,15 @@ class TestUnloadTheEncoderSawNothingOfWithNoCutterStep(TestUnloadTheEncoderSawNo
     def profile(self):
         return profiles.get('ercf_mmu_cutter').derive('ercf_encoder_alone', syms={
             'MMU_HAS_SERVO_CUTTER': False, 'VAR_SEQUENCE_USER_POST_UNLOAD_EXTENSION': ''})
+
+
+class TestEncoderUnloadMacro(TestUnloadTheEncoderSawNothingOfWithNoCutterStep):
+
+    def setUp(self):
+        super().setUp()
+        self.mmu.p.gcode_unload_sequence = 1
+        self.mmu.mmu_unit().p.bowden_pre_unload_test = 0
+        self.hh.printer.harness_macro_effects['_MMU_UNLOAD_SEQUENCE'] = lambda m, g: m.run_body(g)
 
 
 if __name__ == '__main__':

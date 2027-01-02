@@ -1409,6 +1409,7 @@ class MmuFilamentMovement:
         self.set_filament_pos_state(FILAMENT_POS_UNKNOWN)
         raise MmuError(
             "Unload failed: the encoder saw no filament movement over the %.1fmm unload of %s" % (length, self.gate_name()),
+            manual_recovery=True,
             hint="Check for filament stuck or tangled between the extruder and %s, %s" % (self.gate_name(), HINT_RELOAD)
         )
 
@@ -2916,6 +2917,7 @@ class MmuFilamentMovement:
         """
         self.step_unload_overshoot = 0.
         self.step_unload_homing_buffer = 0.
+        self.step_unload_encoder_start = None
 
 
     def _refresh_spool_weight(self, gate):
@@ -3093,6 +3095,9 @@ class MmuFilamentMovement:
                         ),
                         exception=True
                     )
+                    if full and not extruder_only and u.require_bowden_move and self.step_unload_encoder_start is not None:
+                        measured = self.get_encoder_distance(dwell=None) - self.step_unload_encoder_start
+                        self._check_encoder_saw_unload(measured, bowden_move)
                 finally:
                     self.unload_cut_fragment = 0.
                     self._reset_step_unload_handoff()
