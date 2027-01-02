@@ -1119,6 +1119,14 @@ is filament. `fil.exhaust(gate)` gives it a real end, which is what a runout phy
 *is*. Without that, every simulated runout looks like a clog to Happy Hare because the gate
 sensor never releases.
 
+Left alone, the gear moves the selected gate's filament wherever it is, even one whose end a
+runout has carried past the gear. `fil.enforce_grip(gear=position)` makes a motor move only
+the filament it holds: the gear while the filament spans it, the extruder while it spans the
+extruder gears, a synced move while it spans either. It is off by default because the layout
+has no truthful place for the gear (behind wherever a gate parks, yet within an extruder's
+reach of the sensors), so a test that needs it says where the gear is. See
+`test_mmu_runout_grip.py`.
+
 **The bypass** has a filament of its own, which only the extruder and toolhead sensors see.
 Nothing at the MMU feeds it, so the model holds it up to the extruder gears, as a hand would,
 whenever a move feeds it: `MMU_LOAD` with the bypass selected works with no placement, and

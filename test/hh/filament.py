@@ -108,6 +108,9 @@ SWITCH_HYSTERESIS = 0.0
 TIP_PARKED = -100.0             # gate_parking_distance for BoxTurtle
 TIP_PRESENTED = -180.0          # offered to the MMU, not yet past the entry switch (-150)
 
+# How far inside the entry switch the MMU gear sits, where a test does not say (see enforce_grip)
+GEAR_PAST_ENTRY = 10.0
+
 # A tag travels with the filament this far behind the tip.
 DEFAULT_TAG_OFFSET = 0.0
 # Half-width of the NFC read zone: a tag is detectable within +/- this of the reader.
@@ -198,6 +201,9 @@ class FilamentPath:
         self.feed = {}
         self._gear_rd = lambda gate: (1., 1.)   # (calibrated, set on the stepper now)
         self.taut = [0.] * (num_gates + 1)      # Tension left in a filament cut while the gear held it taut
+        # Off: a motor moves the filament whether or not it holds any of it - see enforce_grip()
+        self.grip = False
+        self.gear = None                        # Where the MMU gear is, or None for just inside the entry switch
 
     def slot(self, gate):
         """The model's index for one of Happy Hare's gates: the bypass (-2) has its own, no gate has none."""
@@ -295,6 +301,67 @@ class FilamentPath:
 
     def unjam(self, gate):
         self.jams.pop(gate, None)
+
+    def enforce_grip(self, gear=None, enable=True):
+        """
+        Make a motor move only filament it holds: the MMU gear while the filament spans it
+        (tail <= gear <= tip), the extruder while it spans the extruder gears, a synced move
+        while it spans either. A move stops where the last grip is lost and picks up a grip it
+        reaches, so an extruder can push a runout's end back to the gear only as far as its own
+        grip lasts.
+
+        OFF BY DEFAULT, and left off the gear turns any filament of the selected gate, even one
+        whose end a runout has already carried past it. The suite was written against that, and
+        the layout has no truthful place for the gear: it must be behind wherever a gate parks
+        (-100 from the gate sensor as shipped) yet within an extruder's reach (about
+        toolhead_extruder_to_nozzle) of any sensor whose runout is to be recovered. So a test
+        that turns this on says where the gear is. `gear` is a path position, as for the tip;
+        None puts it GEAR_PAST_ENTRY inside each gate's entry switch.
+        """
+        self.grip = bool(enable)
+        self.gear = gear
+        return self
+
+    def gear_position(self, gate):
+        """Where the MMU gear grips this gate's filament."""
+        return self.landmark('mmu_entry', gate) + GEAR_PAST_ENTRY if self.gear is None else float(self.gear)
+
+    def gripped_travel(self, gate, delta, mode):
+        """
+        How far of a `delta` move the motors of `mode` carry this gate's filament: all of it
+        unless enforce_grip() is on. Nothing at the MMU holds the bypass, so it is left alone.
+        """
+        if not self.grip or gate == self.bypass or not delta:
+            return delta
+        grips = []
+        if mode != 'extruder':
+            grips.append(self.gear_position(gate))
+        if mode != 'gear':
+            grips.append(self._extruder_position(gate))
+        tip, tail = self.tip[gate], self.tail[gate]
+        forward = delta > 0
+        remaining, moved = abs(delta), 0.
+        for _ in range(2 * len(grips) + 1):     # Each grip can be reached once and lost once
+            if remaining <= 1e-9:
+                break
+            held, events = False, []
+            for at in grips:
+                # A grip at the very end of the filament holds it only for a move further onto it
+                ahead = (tip >= at) if forward else (tip > at)
+                behind = (tail < at) if forward else (tail <= at)
+                if ahead and behind:
+                    held = True
+                    events.append(at - tail if forward else tip - at)       # until it lets go
+                elif behind if forward else ahead:
+                    events.append(at - tip if forward else tail - at)       # until it is reached
+            if not held:
+                break
+            step = min([remaining] + [e for e in events if e > 1e-9])
+            moved += step
+            remaining -= step
+            tip += step if forward else -step
+            tail += step if forward else -step
+        return moved if forward else -moved
 
     def set_feed(self, gate, gear=None, extruder=None):
         """
@@ -579,6 +646,9 @@ class FilamentPath:
         if not delta:
             return None
         self._feed_bypass(gate, delta)
+        delta = self.gripped_travel(gate, delta, self._motion_mode(gate, ''))
+        if not delta:
+            return None         # Nothing holds the filament, so no switch can change
         direction = 1.0 if delta > 0 else -1.0
         if gate in self.jams:
             # A jammed filament only reaches what lies before the jam
@@ -713,6 +783,9 @@ class FilamentPath:
         self._feed_bypass(gate, delta)
         start_tip, start_tail = self.tip[gate], self.tail[gate]
         mode = motor_mode or self._motion_mode(gate, reason)
+        delta = self.gripped_travel(gate, delta, mode)
+        if not delta:
+            return self.tip[gate]           # The motor turned on nothing
         buffered = any(gate in geometry['travel'] for geometry in self.buffers.values())
         held = self._gripped(gate) and mode == 'gear'
         if gate in self.jams:

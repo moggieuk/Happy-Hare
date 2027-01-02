@@ -766,11 +766,18 @@ class Session:
                 speed_mm_s=retract / self.MACRO_DURATION,
                 acceleration_mm_s2=None, homing=False, endstop=None)
             total = max(retract, severed)
+            # With the grip enforced the extruder pulls the filament back only by its own retract
+            # and the cut shortens it from there; without, the whole filament follows the cut end
+            gripped = model is not None and model.grip
+            cut_end = model.tip[gate] - severed if gripped else None
             for amount in self._spend_macro_time(movement=-total):
                 if total:
                     self._move_extruder(stepper, amount * retract / total)
                     if model is not None:
-                        model.advance(gate, amount * severed / total, 'tip cutting', motor_mode='extruder')
+                        model.advance(gate, amount * (retract if gripped else severed) / total,
+                                      'tip cutting', motor_mode='extruder')
+            if gripped and model.tip[gate] > cut_end:
+                model.sever(gate, cut_end)
             operation.finish(status='completed', actual_mm=-retract)
 
     def _macro_vars(self, macro):
