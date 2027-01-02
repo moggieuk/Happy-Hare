@@ -2813,6 +2813,12 @@ class MmuFilamentMovement:
                         u.calibrator.note_load_telemetry(self.gate_selected, bowden_move, bowden_travel, bowden_move_ratio)
 
             self.movequeue_wait()
+
+            # The filament that ran out has been replaced: what was recorded of it must not steer this one's unload,
+            # including when the purge or post-load macro that follows fails
+            if not skip_extruder and self.filament_pos == FILAMENT_POS_LOADED:
+                self.runout_filament_replaced()
+
             msg = "Load of %.1fmm filament successful" % self.drive().get_filament_position()
             if self.can_use_encoder():
                 final_encoder_pos = self.get_encoder_distance(dwell=None)
@@ -2860,10 +2866,6 @@ class MmuFilamentMovement:
                 u.extruder_wrapper.set_filament_color(filament.get('color', ''))
                 u.extruder_wrapper.load_purged = True
                 self._end_residual_heating()
-
-            # The filament that ran out has been replaced: what was recorded of it must not steer this one's unload
-            if not skip_extruder and self.filament_pos == FILAMENT_POS_LOADED:
-                self.runout_filament_replaced()
 
             td1_success = True
 

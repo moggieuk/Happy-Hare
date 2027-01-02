@@ -412,6 +412,36 @@ class TestReplacementFilament(RunoutCase):
         self.assertEqual(self.ran(), [FORM_TIP])
         self.assertNotIn(BUILTIN, self.said())
 
+    def replace_with_failing(self, macro):
+        """Pause on a runout, unload, then load gate 1 with 'macro' failing once the filament is at the nozzle"""
+        self.hh.printer.lookup_object('print_stats').set_state('printing')
+        self.hh.run_gcode('MMU_PRINT_START')
+        self.hh.settle(1.0)
+        self.mmu.endless_spool_enabled = False
+        self.fil.exhaust(0, at=self.fil.layout['mmu_entry'] + 50.0)
+        self.hh.settle(1.0)
+        self.assertTrue(self.mmu.is_mmu_paused())
+        self.hh.run_gcode('MMU_UNLOAD')
+        def fail(macro, gcmd):
+            raise self.hh.printer.command_error('injected failure')
+        self.assertTrue(macro)
+        self.hh.printer.harness_macro_effects[macro.split()[0]] = fail
+        self.mark()
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1')
+        self.assertIn('injected failure', '\n'.join(self.hh.errors[self.errors_before:]))
+        self.assertEqual(self.mmu.gate_selected, 1)
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
+        self.mark()
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.ran(), [FORM_TIP])
+        self.assertNotIn(BUILTIN, self.said())
+
+    def test_a_failing_post_load_macro_still_leaves_the_next_unload_ordinary(self):
+        self.replace_with_failing(self.mmu.p.post_load_macro)
+
+    def test_a_failing_purge_macro_still_leaves_the_next_unload_ordinary(self):
+        self.replace_with_failing(self.mmu.p.purge_macro)
+
     def test_replacing_the_filament_forgets_where_the_old_one_was_seen(self):
         self.past_the_gear()
         self.mmu.is_handling_runout = True
