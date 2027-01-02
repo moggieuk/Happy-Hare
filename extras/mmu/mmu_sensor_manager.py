@@ -563,8 +563,6 @@ class MmuSensorManager:
     def _path_positions(self, gate):
         if gate == TOOL_GATE_BYPASS:
             return {k: self.PATH_POSITIONS[k] for k in (SENSOR_EXTRUDER_ENTRY, SENSOR_TOOLHEAD)}
-        if gate < 0:
-            return {}
 
         p = self.mmu.mmu_unit(gate).p
         if p.gate_homing_endstop == SENSOR_EXIT_PREFIX and p.gate_parking_distance < 0:
@@ -574,7 +572,13 @@ class MmuSensorManager:
 
     def _get_sensors(self, pos, gate, loading, before):
         """Split at a switch or filament position, then read the fitted switches."""
-        sensors = self.active_sensors_map
+        if 0 <= gate < len(self.gate_sensors):
+            sensors = self.gate_sensors[gate]
+        elif gate == TOOL_GATE_BYPASS:
+            sensors = self.bypass_sensors_map
+        else:
+            return {}
+
         if isinstance(pos, str):
             # Even an absent switch defines a boundary.
             path = tuple(self.PATH_POSITIONS)
@@ -582,8 +586,6 @@ class MmuSensorManager:
                 return {}
             index = path.index(pos)
             names = path[:index] if before else path[index + 1:]
-            if 0 <= gate < len(self.gate_sensors):
-                sensors = self.gate_sensors[gate]
         else:
             def reached(threshold):
                 return threshold is None or (pos >= threshold if loading else pos > threshold)

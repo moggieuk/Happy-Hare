@@ -102,3 +102,74 @@ class SensorPathTest(unittest.TestCase):
         self.mmu._set_gate_selected(-1)
         self.assertEqual(sm.get_sensors_before(LOADED, -1), {})
         self.assertEqual(sm.get_sensors_after(HOMED_GATE, -1), {})
+
+    def test_numeric_query_uses_requested_gate_and_unit(self):
+        sm = self.boot('ercf_vvd_buffers')
+        self.set_switch(0, 'mmu_entry', False)
+        self.set_switch(10, 'mmu_entry', True)
+        self.set_switch(10, 'mmu_exit', True)
+        self.set_switch(10, 'extruder', True)
+        self.set_switch(10, 'toolhead', None)
+        self.assertEqual(sm.get_sensors_before(HOMED_GATE, 10), {'mmu_entry': True, 'mmu_exit': True})
+        self.assertEqual(sm.get_sensors_after(HOMED_GATE, 10), {'extruder': True, 'toolhead': None})
+        self.assertIs(sm.check_all_sensors_before(HOMED_GATE, 10), True)
+        self.assertIs(sm.check_any_sensors_after(HOMED_GATE, 10), True)
+        self.assertIs(sm.check_sensor('mmu_entry'), False)
+        self.assertEqual(self.mmu.gate_selected, 0)
+
+    def test_entry_alone_cannot_select_a_gate(self):
+        self.boot('ercf_mmu_cutter')
+        self.set_switch(1, 'mmu_entry', True)
+        self.assertIsNone(self.mmu.gate_maps.validate_gate_selected())
+
+    def test_exit_must_clear_after_both_parking_and_preload(self):
+        self.boot('ercf_vvd_buffers')
+        self.set_switch(10, 'mmu_entry', True)
+        self.set_switch(10, 'mmu_exit', True)
+        p = self.mmu.mmu_unit(10).p
+        for park, preload, expected in ((10., 10., None), (-10., 0., None), (0., -10., None), (-10., -10., 10)):
+            with self.subTest(park=park, preload=preload):
+                p.gate_parking_distance = park
+                p.gate_preload_parking_distance = preload
+                self.assertEqual(self.mmu.gate_maps.validate_gate_selected(), expected)
+
+    def test_shared_exit_requires_one_unambiguous_lane(self):
+        self.boot()
+        validate = self.mmu.gate_maps.validate_gate_selected
+        self.set_switch(0, 'mmu_shared_exit', True)
+        self.assertIsNone(validate())
+        self.set_switch(1, 'mmu_entry', True)
+        self.set_switch(1, 'mmu_exit', True)
+        self.assertEqual(validate(), 1)
+        self.mmu.mmu_unit(0).p.gate_parking_distance = 0.
+        self.assertIsNone(validate())
+        self.mmu.mmu_unit(0).p.gate_parking_distance = -100.
+        for state in (None, True):
+            self.set_switch(2, 'mmu_exit', state)
+            self.assertIsNone(validate())
+        self.set_switch(2, 'mmu_exit', False)
+        for name in ('mmu_entry', 'mmu_exit', 'mmu_shared_exit'):
+            for state in (False, None):
+                with self.subTest(name=name, state=state):
+                    self.set_switch(1, name, state)
+                    self.assertIsNone(validate())
+            self.set_switch(1, name, True)
+
+    def test_startup_corrects_only_a_unique_feeding_gate(self):
+        for lanes, saved, expected in (((1,), 0, 1), ((1, 2), 2, 2)):
+            with self.subTest(lanes=lanes):
+                hh = session('boxturtle')
+                try:
+                    def seed():
+                        hh.mmu.filament_pos = LOADED
+                        self.sm = hh.mmu.sensor_manager
+                        for gate in lanes:
+                            self.set_switch(gate, 'mmu_entry', True)
+                            self.set_switch(gate, 'mmu_exit', True)
+                        self.set_switch(1, 'mmu_shared_exit', True)
+
+                    hh.boot(calibrate=True, selected_gate=saved, selected_tool=saved, pre_bootup=seed)
+                    self.assertEqual(hh.errors, [])
+                    self.assertEqual(hh.mmu.gate_selected, expected)
+                finally:
+                    hh.close()
