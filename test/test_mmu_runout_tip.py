@@ -332,6 +332,61 @@ class TestEndMovesWhileHandled(RunoutCase):
         self.assertIn(BUILTIN, self.said())
 
 
+class TestNoEntrySensor(RunoutCase):
+    """Encoder and shared exit only, with extruder and toolhead sensors: there is no entry sensor to look from"""
+    PROFILE = 'encoder_shared'
+
+    def setUp(self):
+        super().setUp()
+        self.hh.printer.lookup_object('print_stats').set_state('printing')
+        self.hh.run_gcode('MMU_PRINT_START')
+        self.hh.settle(1.0)
+        self.mark()
+
+    def test_encoder_runout_with_the_end_past_the_extruder_sensor_pauses(self):
+        with self.hh.quiet_sensors():
+            self.fil.exhaust(0, at=self.fil.layout['extruder'] + 5.0)
+        sm = self.mmu.sensor_manager
+        self.assertNotIn('mmu_entry', sm.active_sensors_map)
+        self.assertIs(sm.check_sensor('extruder'), False)
+        self.assertIs(sm.check_sensor('toolhead'), True)
+        enc = self.mmu.encoder()
+        self.hh.run_gcode('__MMU_ENCODER_RUNOUT ENCODER=%s GENERATION=%d EVENTTIME=%.6f'
+                          % (enc.name, enc.get_flowguard_generation(), self.hh.reactor.monotonic()))
+        self.hh.settle(2.0)
+        self.assertEqual(self.mmu.gate_selected, 0)
+        self.assertTrue(self.mmu.is_mmu_paused())
+        self.assert_paused_on_gate_0("the filament end has already passed", "extruder")
+
+    def test_encoder_runout_with_the_toolhead_still_full_swaps(self):
+        self.past_the_gear()
+        self.mmu._runout(sensor="Encoder")
+        self.assertIn(BUILTIN, self.said())
+        self.assert_swapped()
+
+
+class TestSensorsOfTheGateThatRanOut(RunoutCase):
+    """Box Turtle: the sensors read are those of the gate named, whichever gate is selected"""
+    PROFILE = 'boxturtle'
+
+    def test_another_gate_being_selected_does_not_change_what_is_read(self):
+        self.before_the_gear()
+        sm = self.mmu.sensor_manager
+        self.assertIs(sm.check_gate_sensor('mmu_exit', 0), True)
+        self.assertIs(sm.check_gate_sensor('mmu_exit', 2), False)
+        self.mmu.select_gate(2)
+        self.assertEqual(self.mmu.gate_selected, 2)
+        self.assertNotIn('mmu_exit', sm.sensors_clear_after('mmu_entry', 0))
+        self.assertIn('mmu_exit', sm.sensors_clear_after('mmu_entry', 2))
+
+    def test_entry_runout_ejected_to_an_empty_waste_gate_keeps_the_gears_grip(self):
+        self.mmu.p.endless_spool_eject_gate = 2
+        self.before_the_gear()
+        self.sensor_runout('mmu_entry_0', gate=0)
+        self.assertFalse(self.mmu.runout_past_gear)
+        self.assertNotIn(BUILTIN, self.said())
+
+
 class TestTipForming(RunoutCase):
     """Tradrack: '_MMU_FORM_TIP', shared exit sensor and encoder only"""
     PROFILE = 'tradrack_encoder'

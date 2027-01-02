@@ -704,6 +704,22 @@ class MmuSensorManager:
         return names
 
 
+    # The filament present switches of a gate's path, in the order the filament passes them
+    FILAMENT_PATH_SENSORS = (SENSOR_ENTRY_PREFIX, SENSOR_EXIT_PREFIX, SENSOR_SHARED_EXIT, SENSOR_EXTRUDER_ENTRY, SENSOR_TOOLHEAD)
+
+    def _path_sensor_states(self, gate, names):
+        """
+        Return (name, state) for those of the named sensors that are fitted and enabled on the path of the
+        given gate. They are read from that gate's own sensors, which need not be those of the selected gate
+        """
+        sensors = self.gate_sensors[gate] if 0 <= gate < len(self.gate_sensors) else self.active_sensors_map
+        return [
+            (name, bool(sensors[name].runout_helper.filament_present))
+            for name in names
+            if sensors.get(name) is not None and sensors[name].runout_helper.sensor_enabled
+        ]
+
+
     def sensors_contradicting_runout(self, sensor, gate):
         """
         Return the names of sensors nearer the spool than the named one (mmu_exit, mmu_shared_exit,
@@ -711,23 +727,22 @@ class MmuSensorManager:
         while one before it is still triggered, so any name returned means the runout is not to be believed.
         Sensors nearer the nozzle say nothing, since filament there is normal.
         """
-        path = list(self._get_sensors(-1, gate, lambda p, pc: True).items()) # In filament path order, entry sensor included
-        names = [name for name, _ in path]
-        if sensor not in names:
+        path = self.FILAMENT_PATH_SENSORS
+        if sensor not in path:
             return []
-        return [name for name, state in path[:names.index(sensor)] if state is True]
+        return [name for name, state in self._path_sensor_states(gate, path[:path.index(sensor)]) if state]
 
 
     def sensors_clear_after(self, sensor, gate):
         """
         Return the names of sensors nearer the nozzle than the named one that detect no filament: the
-        filament end has then already passed them, however early the named sensor reported it
+        filament end has then already passed them, however early the named sensor reported it. The named
+        sensor gives the place on the path to look from, and need not be fitted
         """
-        path = list(self._get_sensors(-1, gate, lambda p, pc: True).items()) # In filament path order, entry sensor included
-        names = [name for name, _ in path]
-        if sensor not in names:
+        path = self.FILAMENT_PATH_SENSORS
+        if sensor not in path:
             return []
-        return [name for name, state in path[names.index(sensor) + 1:] if state is False]
+        return [name for name, state in self._path_sensor_states(gate, path[path.index(sensor) + 1:]) if not state]
 
 
     def confirm_loaded(self):
