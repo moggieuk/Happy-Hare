@@ -9,6 +9,12 @@
 
 menu "EndlessSpool runout sensors"
 depends on MMU_HAS_SENSOR_ENTRY || MMU_HAS_SENSOR_EXIT || MMU_HAS_SENSOR_SHARED_EXIT || MMU_HAS_ENCODER
+  help
+    Which of this unit's sensors may start an EndlessSpool swap when
+    they see a runout. A runout seen by an unticked sensor pauses for
+    manual intervention. EndlessSpool itself is a global option.
+    A runout at the extruder entry or toolhead sensor always pauses,
+    because the filament end can't be recovered.
 
   comment "Attempt an EndlessSpool swap on a runout seen by:"
 
