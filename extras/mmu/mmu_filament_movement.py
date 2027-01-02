@@ -1605,6 +1605,7 @@ class MmuFilamentMovement:
                     f"Failed to {'load' if dist > 0 else 'unload'} bowden on {self.gate_name()}. "
                     "Filament appears to be stuck in the bowden. "
                     f"Gear moved {abs(step):.1f}mm, encoder measured {measured:.1f}mm.",
+                    manual_recovery=dist < 0,
                     hint=f"Check the filament path for {self.gate_name()} is clear and the filament isn't snagged, " + HINT_RELOAD
                 )
         return abs(dist) - (self.get_encoder_distance(dwell=dwell) - encoder_start)
@@ -1660,7 +1661,7 @@ class MmuFilamentMovement:
                     self.sensor_manager.check_all_sensors_before(FILAMENT_POS_START_BOWDEN, self.gate_selected, loading=False) is not False
                 ):
                     with self.require_encoder():
-                        emss = u.p.encoder_move_step_size
+                        emss = min(length, u.p.encoder_move_step_size)
                         self.log_debug("Performing bowden pre-unload test")
                         _,_,_,delta = self.move_filament("Bowden pre-unload test", -emss)
                         if delta > emss * (u.p.bowden_pre_unload_error_tolerance / 100.):
@@ -1672,7 +1673,6 @@ class MmuFilamentMovement:
                                 manual_recovery=True
                             )
                         length -= emss
-                        self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
 
                 self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
 
@@ -1692,6 +1692,7 @@ class MmuFilamentMovement:
                     )
                     self.log_debug("Sensor state: %s" % sensor_msg)
 
+            if length > 0:
                 # "Fast" unload
                 delta = self._fast_bowden_move("Fast unloading move through bowden", -length)
                 delta -= self.get_encoder_dead_space()
@@ -3083,6 +3084,7 @@ class MmuFilamentMovement:
 
             if self.p.gcode_unload_sequence and calibrated:
                 self.log_debug("Calling external user defined unloading sequence macro")
+                self.in_unload_macro = True
                 self.unload_cut_fragment = cut_fragment
                 self._reset_step_unload_handoff()
                 self.step_unload_overshoot = cut_overshoot
@@ -3102,6 +3104,7 @@ class MmuFilamentMovement:
                         measured = self.get_encoder_distance(dwell=None) - self.step_unload_encoder_start
                         self._check_encoder_saw_unload(measured, bowden_move)
                 finally:
+                    self.in_unload_macro = False
                     self.unload_cut_fragment = 0.
                     self._reset_step_unload_handoff()
 

@@ -13,6 +13,7 @@
 
 import logging
 import unittest
+from unittest.mock import patch
 
 from test.hh import profiles, session
 
@@ -94,6 +95,17 @@ class TestUnloadTheEncoderSawNothingOf(EncoderOnlyCase):
         self.assertEqual(self.mmu.gate_selected, 0)
         self.assertLess(self.fil.tip[1], 0.)
 
+    def test_chunk_failure_stops_toolchange_retries(self):
+        self.mmu.mmu_unit().p.bowden_move_chunk = 100.
+        self.mmu.p.retry_tool_change_on_error = 1
+        self.jam()
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1 STANDALONE=1')
+        self.assertIn('failed to unload bowden', self.said())
+        self.assertNotIn('retrying', self.said())
+        self.assertNotEqual(self.mmu.filament_pos, FILAMENT_POS_UNLOADED)
+        self.assertEqual(self.mmu.gate_selected, 0)
+        self.assertLess(self.fil.tip[1], 0.)
+
     def test_pause_recovery_does_not_clear_a_jammed_path(self):
         self.hh.printer.lookup_object('print_stats').set_state('printing')
         self.hh.run_gcode('MMU_PRINT_START')
@@ -139,10 +151,48 @@ class TestEncoderUnloadMacro(TestUnloadTheEncoderSawNothingOfWithNoCutterStep):
         self.mmu.p.gcode_unload_sequence = 1
         self.hh.printer.harness_macro_effects['_MMU_UNLOAD_SEQUENCE'] = lambda m, g: m.run_body(g)
 
+    def test_failed_pretest_aborts_macro_after_partial_movement(self):
+        self.mmu.mmu_unit().p.bowden_pre_unload_test = 1
+        self.mmu.p.retry_tool_change_on_error = 1
+        self.fil.jam(0, ahead=self.loaded, behind=self.loaded - 100.)
+        self.hh.settle()
+        with patch.object(self.mmu, '_unload_gate', wraps=self.mmu._unload_gate) as park:
+            self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1 STANDALONE=1')
+        self.assertIn('bowden pre-unload test failed', self.said())
+        self.assertNotIn('retrying', self.said())
+        park.assert_not_called()
+        self.assertEqual(self.mmu.gate_selected, 0)
+        self.assertLess(self.fil.tip[1], 0.)
+
+    def test_failed_pretest_stops_swap_without_move_validation(self):
+        self.mmu.mmu_unit().p.bowden_pre_unload_test = 1
+        self.mmu.mmu_unit().p.encoder_move_validation = 0
+        self.jam()
+        self.hh.run_gcode('MMU_TEST_RUNOUT')
+        self.assertIn('bowden pre-unload test failed', self.said())
+        self.assertNotEqual(self.mmu.filament_pos, FILAMENT_POS_UNLOADED)
+        self.assertEqual(self.mmu.gate_selected, 0)
+        self.assertLess(self.fil.tip[1], 0.)
+
 
 class TestPreUnloadTestSeesTheJamFirst(EncoderOnlyCase):
     """With 'bowden_pre_unload_test' the jam is caught on the first step, not after the whole bowden"""
     PRE_UNLOAD_TEST = 1
+
+    def test_pretest_can_use_all_remaining_travel(self):
+        unit = self.mmu.mmu_unit()
+        unit.calibrator.update_bowden_length(300.)
+        unit.p.encoder_move_step_size = 15.
+        for remaining in (15., 10.):
+            with self.subTest(remaining=remaining):
+                unit.p.bowden_unload_homing_buffer = 300. - remaining
+                with patch.object(self.mmu, 'move_filament', wraps=self.mmu.move_filament) as move, \
+                     patch.object(self.mmu, '_fast_bowden_move', wraps=self.mmu._fast_bowden_move) as fast:
+                    ratio, buffer = self.mmu._unload_bowden(300.)
+                move.assert_any_call('Bowden pre-unload test', -remaining)
+                fast.assert_not_called()
+                self.assertIsNone(ratio)
+                self.assertEqual(buffer, 300. - remaining)
 
     def test_a_jam_fails_the_pre_unload_test_and_is_not_retried(self):
         self.mmu.p.retry_tool_change_on_error = 1

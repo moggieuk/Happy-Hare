@@ -165,7 +165,10 @@ class MmuStepUnloadBowdenCommand(BaseCommand):
                 mmu.step_unload_encoder_start = mmu.get_encoder_distance(dwell=None)
                 _, mmu.step_unload_homing_buffer = mmu._unload_bowden(length, start_pos=start_pos)
         except MmuError as ee:
-            mmu.handle_mmu_error(ee.with_message("_MMU_STEP_UNLOAD_BOWDEN: %s" % str(ee)))
+            message = "_MMU_STEP_UNLOAD_BOWDEN: %s" % ee
+            if mmu.in_unload_macro:
+                raise gcmd.error(message) from ee
+            mmu.handle_mmu_error(ee.with_message(message))
 
 
 class MmuStepHomeExtruderCommand(BaseCommand):

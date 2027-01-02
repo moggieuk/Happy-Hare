@@ -165,6 +165,7 @@ class MmuController(MmuFilamentMovement):
         self.runout_last_enable_time = self.runout_last_disable_time = \
             self.runout_last_handled_time = self.reactor.monotonic()
         self.is_handling_runout = False # True whilst handling a runout
+        self.in_unload_macro = False
         self.unload_cut_fragment = 0.   # Tip cut fragment while the gcode unload sequence runs
         self.flowguard_trip_reason = None # Detail of the FlowGuard trip that raised the pending clog/tangle
         self.mmu_errors_handled = 0       # Counts handle_mmu_error() calls: a command that handles its own error raises nothing
@@ -813,6 +814,8 @@ class MmuController(MmuFilamentMovement):
         except Exception as e:
             if exception is not None:
                 if exception:
+                    if isinstance(e.__cause__, MmuError) and e.__cause__.manual_recovery:
+                        raise e.__cause__.with_message("Error running %s: %s" % (macro, e)) from e
                     raise MmuError(
                         "Error running %s: %s" % (macro, str(e)),
                         hint="Resolve the cause of the %s error on %s, %s" % (macro, self.gate_name(), HINT_RELOAD)
