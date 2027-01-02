@@ -1,10 +1,9 @@
 # Happy Hare test harness - a motor moves only the filament it holds.
 #
-# Left alone the filament model lets the MMU gear move the selected gate's filament wherever it
-# is, so a runout whose end has passed the gear unloads as if the gear still had it. With
-# FilamentPath.enforce_grip() the gear moves filament only while it spans the gear, the extruder
-# only while it spans the extruder gears, and a synced move while it spans either. That is what
-# lets a test show an extruder failing to push a runout's end back to the MMU:
+# The filament model has the gear move filament only while it spans the gear, the extruder only
+# while it spans the extruder gears, and a synced move while it spans either. Without that a
+# runout whose end has passed the gear unloads as if the gear still had it. It is what lets a
+# test show an extruder failing to push a runout's end back to the MMU:
 #
 #   - the rule itself, on a bare model
 #   - QIDI Plus4 (blade before the extruder): cutting the tip of a runout that is past the gear
@@ -21,7 +20,7 @@ import unittest
 from unittest.mock import patch
 
 from test.hh import profiles, session
-from test.hh.filament import FilamentPath, GEAR_PAST_ENTRY
+from test.hh.filament import FilamentPath, GEAR_BEHIND_PARK, GEAR_PAST_ENTRY
 from test.test_mmu_runout_tip import RunoutCase
 
 logging.getLogger().setLevel(logging.CRITICAL)
@@ -92,11 +91,64 @@ class TestGripRule(unittest.TestCase):
         self.fil.advance(0, -200.0, motor_mode='synced')
         self.assertAlmostEqual(self.fil.tip[0], self.gears)
 
+    def test_a_filament_offered_at_the_gate_is_fed_onto_the_gear(self):
+        """Past the entry switch but short of the gear: a forward move takes it, a reverse does not"""
+        self.fil.place(0, self.gear - 5.0)
+        self.fil.advance(0, -3.0, motor_mode='gear')
+        self.assertAlmostEqual(self.fil.tip[0], self.gear - 5.0)
+        self.fil.advance(0, 20.0, motor_mode='gear')
+        self.assertAlmostEqual(self.fil.tip[0], self.gear + 15.0)
+
+    def test_a_filament_short_of_the_entry_switch_is_not_fed(self):
+        self.fil.place(0, self.fil.layout['mmu_entry'] - 5.0)
+        self.fil.advance(0, 20.0, motor_mode='gear')
+        self.assertAlmostEqual(self.fil.tip[0], self.fil.layout['mmu_entry'] - 5.0)
+
+    def test_the_layout_can_say_where_the_gear_is(self):
+        fil = FilamentPath(2, layout={'mmu_gear': -30.0})
+        self.assertEqual(fil.gear_position(0), -30.0)
+
+    def test_an_end_just_past_the_entry_switch_is_still_in_the_gear(self):
+        self.fil.exhaust_at_entry(0)
+        self.assertGreater(self.fil.tail[0], self.fil.layout['mmu_entry'])
+        self.assertLess(self.fil.tail[0], self.gear)
+        self.fil.advance(0, -50.0, motor_mode='gear')
+        self.assertAlmostEqual(self.fil.tip[0], 710.0)
+
     def test_the_bypass_is_left_alone(self):
         self.fil.enforce_grip()
         self.fil.place(self.fil.bypass, 760.0)
         self.fil.advance(self.fil.bypass, -100.0, motor_mode='extruder')
         self.assertAlmostEqual(self.fil.tip[self.fil.bypass], 660.0)
+
+
+class TestWhereTheGearIs(unittest.TestCase):
+    """What a session takes the gear's place to be when the profile's layout does not say"""
+
+    def boot(self, profile):
+        hh = session(profile)
+        self.addCleanup(hh.close)
+        hh.boot(calibrate=True)
+        return hh, hh.filament()
+
+    def test_a_gear_on_every_gate_is_just_inside_the_entry_switch(self):
+        hh, fil = self.boot('boxturtle_test')
+        self.assertTrue(hh.mmu.mmu_unit(0).multigear)
+        self.assertEqual(fil.gear_position(0), fil.landmark('mmu_entry', 0) + GEAR_PAST_ENTRY)
+
+    def test_one_gear_behind_a_selector_is_just_behind_the_parked_tip(self):
+        hh, fil = self.boot('ercf_mmu_cutter')
+        unit = hh.mmu.mmu_unit(0)
+        self.assertFalse(unit.multigear)
+        parked = fil.landmark('mmu_encoder', 0) + unit.p.gate_parking_distance
+        self.assertEqual(fil.gear_position(0), parked - GEAR_BEHIND_PARK)
+
+    def test_a_recoverable_runout_past_the_gear_moves_the_gear_within_reach(self):
+        hh, fil = self.boot('boxturtle_test')
+        end = fil.layout['mmu_shared_exit'] + 2.0
+        hh.exhaust_within_reach(0, end)
+        self.assertEqual(fil.tail[0], end)
+        self.assertEqual(fil.gear_position(0), fil.layout['mmu_exit'] - 5.0)
 
 
 class TestRunoutPastTheGear(RunoutCase):

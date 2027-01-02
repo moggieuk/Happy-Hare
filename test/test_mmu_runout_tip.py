@@ -117,6 +117,9 @@ class RunoutCase(unittest.TestCase):
         self.assertEqual(self.mmu.gate_status[0], GATE_EMPTY)
         self.assertEqual(self.mmu.gate_selected, 1)
         self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
+        # The old filament came all the way back: the gear had it again and let go of its tip
+        self.assertLessEqual(self.fil.tip[0], self.fil.gear_position(0) + 0.1,
+                             "the runout's filament was not returned to the MMU gear")
 
     def assert_paused_on_gate_0(self, *texts):
         issues = self.issues()

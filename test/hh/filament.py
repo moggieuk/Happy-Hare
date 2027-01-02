@@ -203,7 +203,7 @@ class FilamentPath:
         self.feed = {}
         self._gear_rd = lambda gate: (1., 1.)   # (calibrated, set on the stepper now)
         self.taut = [0.] * (num_gates + 1)      # Tension left in a filament cut while the gear held it taut
-        # Off: a motor moves the filament whether or not it holds any of it - see enforce_grip()
+        # A motor moves only filament it holds - see enforce_grip() to turn that off or move the gear
         self.grip = True
         self.gear = None                        # A test's own place for the MMU gear - see gear_position()
         self._default_gear = None               # gate -> where its unit's gear is, when a session knows
@@ -313,9 +313,10 @@ class FilamentPath:
         reaches, so an extruder can push a runout's end back to the gear only as far as its own
         grip lasts.
 
-        Off, the gear turns any filament of the selected gate, even one whose end a runout has
-        already carried past it. `gear` puts the gear somewhere of the test's choosing, as a
-        path position; None leaves it where gear_position() finds it.
+        This is how every model starts. `enable=False` turns it off, and the gear then turns any
+        filament of the selected gate, even one whose end a runout has carried past it. `gear`
+        puts the gear somewhere of the test's choosing, as a path position; None leaves it where
+        gear_position() finds it.
         """
         self.grip = bool(enable)
         self.gear = gear

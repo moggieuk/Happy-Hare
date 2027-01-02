@@ -1119,12 +1119,23 @@ is filament. `fil.exhaust(gate)` gives it a real end, which is what a runout phy
 *is*. Without that, every simulated runout looks like a clog to Happy Hare because the gate
 sensor never releases.
 
-Left alone, the gear moves the selected gate's filament wherever it is, even one whose end a
-runout has carried past the gear. `fil.enforce_grip(gear=position)` makes a motor move only
-the filament it holds: the gear while the filament spans it, the extruder while it spans the
-extruder gears, a synced move while it spans either. It is off by default because the layout
-has no truthful place for the gear (behind wherever a gate parks, yet within an extruder's
-reach of the sensors), so a test that needs it says where the gear is. See
+**A motor moves only the filament it holds:** the gear while the filament spans it, the extruder
+while it spans the extruder gears, a synced move while it spans either. So a runout whose end
+has passed the gear can only be pushed back by the extruder, and no further than the extruder's
+own grip lasts (about `toolhead_extruder_to_nozzle`). Where the gear is:
+
+- `mmu_gear` in the profile's `filament_layout`, if it has one;
+- else, on a unit with a gear on every gate, just inside the entry switch: such a unit ejects
+  by backing the tip out to that switch;
+- else, on a unit whose one gear serves every gate through a selector, just behind the parked tip.
+
+These are assumptions, not measurements, and on several profiles they put the gate sensors
+further from the gear than an extruder reaches. Two placements give a runout that can be
+recovered: `fil.exhaust_at_entry(gate)` (the end has passed the entry switch but not the gear)
+and `hh.exhaust_within_reach(gate, at)` (the end is past the gear, on a machine whose gear is
+near enough). A filament offered at the gate short of the gear is fed onto it by a forward move,
+as the person loading it would. `fil.enforce_grip(enable=False)` turns the rule off for a test
+of the model's own arithmetic; `fil.enforce_grip(gear=position)` moves the gear. See
 `test_mmu_runout_grip.py`.
 
 **The bypass** has a filament of its own, which only the extruder and toolhead sensors see.
