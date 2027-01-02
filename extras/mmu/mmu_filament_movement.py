@@ -3009,7 +3009,14 @@ class MmuFilamentMovement:
 
             # The built-in tip stands in for any macro, or for none, when a runout has left the filament end
             # past the MMU gear: the extruder must then push it back, so it must not be shortened
-            gear_lost = self.runout_recheck_gear_grip()
+            gear_lost = self.is_handling_runout and self.runout_note_filament_end()
+            if self.runout_swapping and self.runout_at_toolhead:
+                # Only the automatic swap is stopped: an unload asked for by hand goes ahead
+                raise MmuError(
+                    "The filament end has passed: %s\nIt is too far from the MMU to be recovered, so the EndlessSpool swap "
+                    "was stopped. Manual intervention is required" % ", ".join(self.runout_at_toolhead),
+                    hint="Find where the filament ended or broke before the extruder, clear it, " + HINT_RELOAD
+                )
             if do_form_tip == FORM_TIP_STANDALONE and not gear_lost and not self._macro_name(self.p.form_tip_macro):
                 self.log_debug("Tip forming skipped because no 'form_tip_macro' is configured")
                 do_form_tip = FORM_TIP_NONE

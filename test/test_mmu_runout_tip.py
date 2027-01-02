@@ -265,6 +265,73 @@ class TestCutterBeforeExtruder(RunoutCase):
         self.assertIn("EndlessSpool is attempted after a runout seen by: mmu_entry, mmu_shared_exit, encoder", said)
 
 
+class TestEndMovesWhileHandled(RunoutCase):
+    """
+    QIDI Plus4 in a print, with the shipped parking macros run for real: parking retracts, which can pull
+    the filament end back over a switch it had only just cleared. What was seen clear must still count
+    """
+    PROFILE = 'qidi_plus4'
+    PARK_MACROS = ('_MMU_PARK', '_MMU_SAVE_POSITION', '_MMU_RETRACT', '_MMU_UNRETRACT',
+                   '_MMU_RESTORE_POSITION', '_MMU_CLEAR_POSITION')
+
+    def setUp(self):
+        super().setUp()
+        self.hh.printer.lookup_object('print_stats').set_state('printing')
+        self.hh.run_gcode('MMU_PRINT_START')
+        self.hh.settle(1.0)
+        for name in self.PARK_MACROS:
+            self.hh.printer.harness_macro_effects[name] = lambda macro, gcmd: macro.run_body(gcmd)
+        self.mark()
+
+    def end_just_past(self, sensor, by=0.5):
+        with self.hh.quiet_sensors():
+            self.fil.exhaust(0, at=self.fil.layout[sensor] + by)
+        self.mark()
+
+    def test_a_shared_exit_seen_clear_before_parking_rules_out_a_cut(self):
+        self.end_just_past('mmu_shared_exit')
+        self.assertIs(self.mmu.sensor_manager.check_sensor('mmu_shared_exit'), False)
+        self.sensor_runout('mmu_entry_0', gate=0)
+        self.assertEqual(self.ran(), [])
+        self.assertIn(BUILTIN, self.said())
+
+    def test_an_extruder_entry_seen_clear_before_parking_rules_out_a_swap(self):
+        self.end_just_past('extruder')
+        self.assertIs(self.mmu.sensor_manager.check_sensor('extruder'), False)
+        self.sensor_runout('mmu_entry_0', gate=0)
+        self.assert_paused_on_gate_0("the filament end has already passed", "extruder")
+        self.assertEqual(self.ran(), [])
+
+    def test_an_extruder_entry_that_clears_during_pre_unload_stops_the_swap(self):
+        self.end_just_past('extruder', by=-0.5) # Shared exit clear, extruder entry still covered
+        self.assertIs(self.mmu.sensor_manager.check_sensor('extruder'), True)
+        wrap = self.mmu.wrap_gcode_command
+
+        def wrap_then_advance(command, *args, **kwargs):
+            result = wrap(command, *args, **kwargs)
+            if command == self.mmu.p.pre_unload_macro:
+                with self.hh.quiet_sensors():
+                    self.fil.exhaust(0, at=self.fil.layout['extruder'] + 0.5)
+                self.assertIs(self.mmu.sensor_manager.check_sensor('extruder'), False)
+            return result
+        self.mmu.wrap_gcode_command = wrap_then_advance
+        self.addCleanup(setattr, self.mmu, 'wrap_gcode_command', wrap)
+
+        self.sensor_runout('mmu_entry_0', gate=0)
+        self.assertNotIn(BUILTIN, self.said())
+        self.assert_paused_on_gate_0("The filament end has passed: extruder", "the EndlessSpool swap was stopped")
+        self.assertFalse(self.mmu.runout_swapping)
+
+    def test_a_manual_unload_is_still_allowed_once_the_end_is_at_the_toolhead(self):
+        self.end_just_past('extruder')
+        self.sensor_runout('mmu_entry_0', gate=0)
+        self.assertEqual(len(self.issues()), 1, self.issues())
+        self.mark()
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.assertNotIn("EndlessSpool swap was stopped", '\n'.join(self.issues()))
+        self.assertIn(BUILTIN, self.said())
+
+
 class TestTipForming(RunoutCase):
     """Tradrack: '_MMU_FORM_TIP', shared exit sensor and encoder only"""
     PROFILE = 'tradrack_encoder'
