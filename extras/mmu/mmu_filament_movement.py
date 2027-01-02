@@ -1389,6 +1389,31 @@ class MmuFilamentMovement:
         return None
 
 
+    def _check_encoder_saw_unload(self, measured, length):
+        """
+        Fail a full unload that the encoder saw nothing of.
+
+        The filament passes through the encoder on its way back to the gate, so an encoder that
+        stayed still for the whole bowden unload and the gate homing means nothing moved: a jam
+        the gear slips against, or a filament end the gear no longer holds. Gate homing on the
+        encoder can't tell, because a still encoder is also how it knows the filament has cleared.
+
+        Args:
+            measured: Distance the encoder saw over the bowden unload and gate homing.
+            length: Distance the bowden unload was asked to move.
+        """
+        if not self.can_use_encoder() or self.calibrating:
+            return
+        if abs(measured) > self.encoder().movement_min():
+            return
+        self.set_filament_pos_state(FILAMENT_POS_UNKNOWN)
+        raise MmuError(
+            "Unload failed: the encoder saw no filament movement over the %.1fmm unload of %s" % (length, self.gate_name()),
+            manual_recovery=True,
+            hint="Check for filament stuck or tangled between the extruder and %s, %s" % (self.gate_name(), HINT_RELOAD)
+        )
+
+
 # -----------------------------------------------------------------------------------------------------------
 # LOAD BOWDEN LOGIC
 # -----------------------------------------------------------------------------------------------------------
@@ -1580,6 +1605,7 @@ class MmuFilamentMovement:
                     f"Failed to {'load' if dist > 0 else 'unload'} bowden on {self.gate_name()}. "
                     "Filament appears to be stuck in the bowden. "
                     f"Gear moved {abs(step):.1f}mm, encoder measured {measured:.1f}mm.",
+                    manual_recovery=dist < 0,
                     hint=f"Check the filament path for {self.gate_name()} is clear and the filament isn't snagged, " + HINT_RELOAD
                 )
         return abs(dist) - (self.get_encoder_distance(dwell=dwell) - encoder_start)
@@ -1606,7 +1632,9 @@ class MmuFilamentMovement:
         if length is None:
             length = bowden_length
 
+        whole_bowden = full
         if bowden_length > 0 and not self.calibrating:
+            whole_bowden = full or length >= bowden_length
             length = min(length, bowden_length) # Cannot exceed calibrated distance
 
         # Compensate for distance already moved whilst unloading extruder. An extruder
@@ -1628,12 +1656,12 @@ class MmuFilamentMovement:
                 self._start_bowden_progress(start_pos + (u.toolhead_wrapper.p.toolhead_entry_to_extruder if at_entry else 0.))
 
                 # Optional pre-unload safety step
-                if (full and self.has_encoder() and u.p.bowden_pre_unload_test and
+                if (whole_bowden and self.has_encoder() and u.p.bowden_pre_unload_test and
                     self.sensor_manager.check_sensor(SENSOR_EXTRUDER_ENTRY) is not False and
                     self.sensor_manager.check_all_sensors_before(FILAMENT_POS_START_BOWDEN, self.gate_selected, loading=False) is not False
                 ):
                     with self.require_encoder():
-                        emss = u.p.encoder_move_step_size
+                        emss = min(length, u.p.encoder_move_step_size)
                         self.log_debug("Performing bowden pre-unload test")
                         _,_,_,delta = self.move_filament("Bowden pre-unload test", -emss)
                         if delta > emss * (u.p.bowden_pre_unload_error_tolerance / 100.):
@@ -1641,10 +1669,10 @@ class MmuFilamentMovement:
                             raise MmuError(
                                 "Bowden pre-unload test failed. Filament appears to be stuck in "
                                 "the extruder or the filament was not loaded.\n"
-                                "Optionally use MMU_RECOVER to recover filament position."
+                                "Optionally use MMU_RECOVER to recover filament position.",
+                                manual_recovery=True
                             )
                         length -= emss
-                        self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
 
                 self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
 
@@ -1664,6 +1692,7 @@ class MmuFilamentMovement:
                     )
                     self.log_debug("Sensor state: %s" % sensor_msg)
 
+            if length > 0:
                 # "Fast" unload
                 delta = self._fast_bowden_move("Fast unloading move through bowden", -length)
                 delta -= self.get_encoder_dead_space()
@@ -2892,6 +2921,7 @@ class MmuFilamentMovement:
         """
         self.step_unload_overshoot = 0.
         self.step_unload_homing_buffer = 0.
+        self.step_unload_encoder_start = None
 
 
     def _refresh_spool_weight(self, gate):
@@ -3054,6 +3084,7 @@ class MmuFilamentMovement:
 
             if self.p.gcode_unload_sequence and calibrated:
                 self.log_debug("Calling external user defined unloading sequence macro")
+                self.in_unload_macro = True
                 self.unload_cut_fragment = cut_fragment
                 self._reset_step_unload_handoff()
                 self.step_unload_overshoot = cut_overshoot
@@ -3069,7 +3100,11 @@ class MmuFilamentMovement:
                         ),
                         exception=True
                     )
+                    if full and not extruder_only and u.require_bowden_move and self.step_unload_encoder_start is not None:
+                        measured = self.get_encoder_distance(dwell=None) - self.step_unload_encoder_start
+                        self._check_encoder_saw_unload(measured, bowden_move)
                 finally:
+                    self.in_unload_macro = False
                     self.unload_cut_fragment = 0.
                     self._reset_step_unload_handoff()
 
@@ -3106,9 +3141,12 @@ class MmuFilamentMovement:
                 ):
                     if u.require_bowden_move:
                         # Fast unload of bowden, then unload gate
+                        encoder_before = self.get_encoder_distance(dwell=None)
                         bowden_move_ratio, gate_homing_buffer = self._unload_bowden(bowden_move, ext_unload_overshoot)
                         homing_movement = self._unload_gate(gate_homing_buffer)
                         bowden_travel = bowden_move - gate_homing_buffer - homing_movement
+                        if full:
+                            self._check_encoder_saw_unload(self.get_encoder_distance(dwell=None) - encoder_before, bowden_move)
                     else:
                         # No Bowden stage exists. If unloading the extruder just
                         # reverse-homed off the same sensor used as the gate datum,

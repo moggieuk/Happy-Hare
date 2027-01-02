@@ -325,8 +325,9 @@ class TestCutVerifiedByEncoder(BeforeExtruderCutCase):
         self.unload()
         self.assert_unloaded()
         self.assertIn(('Verifying cut with encoder', -15.0, 'gear'), self.moves)
-        # Bowden move shortened by the filament end being 100 - 85.1mm past the gears plus the 15mm pull
-        self.assertIn(('Fast unloading move through bowden', -630.1, None), self.moves)
+        # Bowden move shortened by the filament end being 100 - 85.1mm past the gears, the 15mm pull
+        # and the 15mm pre-unload test
+        self.assertIn(('Fast unloading move through bowden', -615.1, None), self.moves)
 
     def test_missed_cut_pauses_with_the_filament_in_the_extruder(self):
         self.hold()

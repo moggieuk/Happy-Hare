@@ -51,14 +51,15 @@ class MmuError(Exception):
     """
     Wrapper exception for all MMU errors. The optional hint tells the user what to do next.
     """
-    def __init__(self, *args, hint=None, context=None):
+    def __init__(self, *args, hint=None, context=None, manual_recovery=False):
         super().__init__(*args)
+        self.manual_recovery = manual_recovery
         self.hint = hint
         self.context = context # What was being attempted, already at the end of the message
 
     def with_message(self, msg):
         """The same error re-worded, e.g. with context prepended. Keeps the hint and context."""
-        return MmuError(msg, hint=self.hint, context=self.context)
+        return MmuError(msg, hint=self.hint, context=self.context, manual_recovery=self.manual_recovery)
 
     def with_context(self, context):
         """
@@ -66,7 +67,7 @@ class MmuError(Exception):
         The message ends with it, as the console and log show it, but it is also kept apart so
         the pause dialog can lead with it.
         """
-        return MmuError("%s.\n%s" % (str(self), context), hint=self.hint, context=context)
+        return MmuError("%s.\n%s" % (str(self), context), hint=self.hint, context=context, manual_recovery=self.manual_recovery)
 
 
 class MmuGateHomingMiss(MmuError):

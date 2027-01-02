@@ -152,7 +152,8 @@ class TestAfterExtruderToolheadSensor(AfterExtruderGoldenCase):
     UNLOAD_MOVES = [
         ('Reverse homing off toolhead sensor', -81.8, 'extruder', 'toolhead'),
         ('Unloading extruder', -19.3, 'extruder', None),
-        ('Fast unloading move through bowden', -660.0, None, None),
+        ('Bowden pre-unload test', -15.0, None, None),
+        ('Fast unloading move through bowden', -645.0, None, None),
         ('Unloading step #1 from encoder', -15.0, None, None),
         ('Final parking', -17.79, None, None),
     ]

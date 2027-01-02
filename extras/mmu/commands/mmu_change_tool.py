@@ -255,7 +255,7 @@ class MmuChangeToolCommand(BaseCommand):
                                         mmu._select_and_load_tool(tool, purge=do_purge)
                                     break
                                 except MmuError as ee:
-                                    if i == attempts - 1:
+                                    if ee.manual_recovery or i == attempts - 1:
                                         raise ee.with_context("Occurred when changing tool: %s" % mmu._last_toolchange) from ee
                                     mmu.log_error("%s.\nOccurred when changing tool: %s. Retrying..." % (str(ee), mmu._last_toolchange))
                                     # Try again but recover_filament_pos will ensure conservative treatment of unload
