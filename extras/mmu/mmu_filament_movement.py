@@ -3009,7 +3009,7 @@ class MmuFilamentMovement:
 
             # The built-in tip stands in for any macro, or for none, when a runout has left the filament end
             # past the MMU gear: the extruder must then push it back, so it must not be shortened
-            gear_lost = self.runout_gear_lost_filament()
+            gear_lost = self.runout_recheck_gear_grip()
             if do_form_tip == FORM_TIP_STANDALONE and not gear_lost and not self._macro_name(self.p.form_tip_macro):
                 self.log_debug("Tip forming skipped because no 'form_tip_macro' is configured")
                 do_form_tip = FORM_TIP_NONE

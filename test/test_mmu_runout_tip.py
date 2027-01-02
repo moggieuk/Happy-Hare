@@ -161,7 +161,7 @@ class TestCutterBeforeExtruder(RunoutCase):
         self.hh.run_gcode('__MMU_SENSOR_RUNOUT EVENTTIME=%.6f SENSOR=mmu_entry_0 GATE=0' % when)
         self.assertEqual(self.ran(), [])
         self.assertIn(BUILTIN, self.said())
-        self.assertIn("the filament end has since passed: mmu_shared_exit", self.said())
+        self.assertIn("it has since passed: mmu_shared_exit", self.said())
         self.assert_swapped()
 
     def test_entry_runout_handled_after_the_end_reached_the_extruder_pauses(self):
@@ -171,6 +171,53 @@ class TestCutterBeforeExtruder(RunoutCase):
         self.hh.run_gcode('__MMU_SENSOR_RUNOUT EVENTTIME=%.6f SENSOR=mmu_entry_0 GATE=0' % when)
         self.assertEqual(self.ran(), [])
         self.assert_paused_on_gate_0("the filament end has already passed", "extruder")
+
+    def test_entry_runout_whose_end_passes_the_gear_while_parking_does_not_cut(self):
+        """The grip is read again just before the tip is chosen, not only when the runout is first handled"""
+        self.before_the_gear()
+        park = self.mmu._save_toolhead_position_and_park
+
+        def park_then_lose_grip(*args, **kwargs):
+            park(*args, **kwargs)
+            self.past_the_gear()
+        self.mmu._save_toolhead_position_and_park = park_then_lose_grip
+        self.addCleanup(setattr, self.mmu, '_save_toolhead_position_and_park', park)
+
+        self.sensor_runout('mmu_entry_0', gate=0)
+        self.assertEqual(self.ran(), [])
+        self.assertIn(BUILTIN, self.said())
+        self.assert_swapped()
+
+    def test_unload_after_a_paused_entry_runout_whose_end_then_passed_the_gear_does_not_cut(self):
+        """Paused on the runout (no EndlessSpool), the end is moved on by hand before the unload"""
+        self.mmu.endless_spool_enabled = False
+        self.before_the_gear()
+        self.sensor_runout('mmu_entry_0', gate=0)
+        self.assertEqual(len(self.issues()), 1, self.issues())
+        self.assertFalse(self.mmu.runout_gear_lost_filament())
+        self.past_the_gear()
+        self.hh.run_gcode('MMU_UNLOAD')
+        self.assertEqual(self.ran(), [])
+        self.assertIn(BUILTIN, self.said())
+        self.assertTrue(self.mmu.runout_past_gear)
+
+    def test_shared_exit_runout_handled_after_the_end_reached_the_extruder_pauses(self):
+        self.past_the_gear()
+        when = self.hh.reactor.monotonic()
+        self.exhaust(self.fil.layout['extruder_entry'] + 5.0)
+        self.assertIs(self.mmu.sensor_manager.check_sensor('extruder'), False)
+        self.hh.run_gcode('__MMU_SENSOR_RUNOUT EVENTTIME=%.6f SENSOR=unit0:mmu_shared_exit' % when)
+        self.assertEqual(self.ran(), [])
+        self.assertNotIn(BUILTIN, self.said())
+        self.assert_paused_on_gate_0("the filament end has already passed", "extruder")
+
+    def test_encoder_runout_with_the_end_at_the_extruder_pauses(self):
+        self.exhaust(self.fil.layout['extruder_entry'] + 5.0)
+        with self.assertRaisesRegex(Exception, "by Encoder, and the filament end has already passed: extruder"):
+            self.mmu._runout(sensor="Encoder")
+        self.assertNotIn(BUILTIN, self.said())
+        self.assertEqual(self.mmu.gate_selected, 0)
+        self.assertEqual(self.mmu.filament_pos, FILAMENT_POS_LOADED)
 
     def test_a_sensor_the_unit_excludes_pauses(self):
         self.mmu.mmu_unit().p.endless_spool_runout_sensors = ['mmu_entry', 'encoder']
@@ -317,6 +364,21 @@ class TestToolheadSwitch(RealSwitchCase):
         issues = self.issues()
         self.assertEqual(len(issues), 1, issues)
         self.assertIn("Filament runout reported by default:toolhead", issues[0])
+
+    def test_filament_arriving_is_not_a_runout_and_does_not_hide_the_next_one(self):
+        """The switch is clear when the print starts, then sees filament arrive and leave again"""
+        switch = self.hh.sensor('default:toolhead')
+        switch.sensor.runout_helper.filament_present = False # As if clear before the print, without an event
+        executed = len(self.hh.gcode.executed)
+        switch.set(True)
+        self.hh.settle(0.1)
+        raised = [line for line in self.hh.gcode.executed[executed:] if line.startswith('__MMU_SENSOR_RUNOUT')]
+        self.assertEqual(raised, [])
+        switch.clear()
+        self.hh.settle(1.0)
+        raised = [line for line in self.hh.gcode.executed[executed:] if line.startswith('__MMU_SENSOR_RUNOUT')]
+        self.assertEqual(len(raised), 1, raised)
+        self.assertEqual(len(self.issues()), 1, self.issues())
 
     def test_a_deliberate_unload_in_a_print_does_not_pause(self):
         """The toolhead switch clears during the unload, while monitoring is suspended"""
