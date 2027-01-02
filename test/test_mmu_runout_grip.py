@@ -44,8 +44,9 @@ class TestGripRule(unittest.TestCase):
         self.fil.exhaust(0, at=self.gear + past)
         self.fil.enforce_grip()
 
-    def test_off_by_default_the_gear_moves_filament_it_has_lost(self):
+    def test_turned_off_the_gear_moves_filament_it_has_lost(self):
         self.fil.exhaust(0, at=self.gear + 30.0)
+        self.fil.enforce_grip(enable=False)
         self.fil.advance(0, -50.0, motor_mode='gear')
         self.assertAlmostEqual(self.fil.tip[0], 710.0)
 

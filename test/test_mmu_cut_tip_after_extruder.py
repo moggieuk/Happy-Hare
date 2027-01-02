@@ -153,10 +153,13 @@ class TestAfterExtruderToolheadSensor(AfterExtruderGoldenCase):
         ('Reverse homing off toolhead sensor', -81.8, 'extruder', 'toolhead'),
         ('Unloading extruder', -19.3, 'extruder', None),
         ('Fast unloading move through bowden', -660.0, None, None),
+        # The extruder can't push the tip further than its own gears, so the tip starts the
+        # bowden unload there and not the 10mm safety margin clear of them
         ('Unloading step #1 from encoder', -15.0, None, None),
-        ('Final parking', -17.79, None, None),
+        ('Unloading step #2 from encoder', -15.0, None, None),
+        ('Final parking', -16.81, None, None),
     ]
-    UNLOAD_DRIVE_POS = -777.89
+    UNLOAD_DRIVE_POS = -791.91
     LOAD_MOVES = [
         ('Initial load into encoder', 100.0, None, None),
         # The real 1mm unsynced rip now contributes one 0.98mm encoder pulse.

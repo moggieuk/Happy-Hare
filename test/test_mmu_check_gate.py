@@ -163,7 +163,7 @@ class TestCheckGateSafety(EndlessSpoolTestCase):
         # A short remnant still spans the gear/exit; it has left the entry switch.
         with self.hh.quiet_sensors():
             self.hh.place_filament(0, position=5.)
-            self.fil.tail[0] = -120.
+            self.fil.tail[0] = (self.fil.landmark('mmu_entry', 0) + self.fil.gear_position(0)) / 2.
             self.fil.sync()
         self.fil.history.clear()
         self.hh.run_gcode('MMU_CHECK_GATE TOOLS=0')

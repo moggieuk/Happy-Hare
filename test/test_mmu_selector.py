@@ -2052,7 +2052,8 @@ class TestTipFormingEffect(unittest.TestCase):
 
         gate = 2
         self.hh.run_gcode('MMU_SELECT GATE=%d' % gate)
-        self.hh.place_filament(gate, position=model.layout['toolhead'] + 30.0)
+        # Far enough into the extruder that its gears still hold the tip after the retract
+        self.hh.place_filament(gate, position=model._extruder_position(gate) + expected + 10.0)
         stepper = self.hh.printer.lookup_object(
             'toolhead').get_extruder().extruder_stepper.stepper
 

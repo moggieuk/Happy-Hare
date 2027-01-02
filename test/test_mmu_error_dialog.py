@@ -601,7 +601,7 @@ class TestEndlessSpoolSwapFailure(ErrorDialogTestCase):
         self.start_print(0)
         gate = self.mmu.gate_selected
         with patch.object(self.mmu, '_select_and_load_tool', side_effect=MmuError('Load failed', hint='Fix the gate')):
-            self.hh.filament().exhaust(gate) # The armed runout sensor starts the swap
+            self.hh.filament().exhaust_at_entry(gate) # The armed runout sensor starts the swap
             self.hh.settle()
         self.assertTrue(self.mmu.is_mmu_paused())
 
@@ -614,7 +614,7 @@ class TestEndlessSpoolSwapFailure(ErrorDialogTestCase):
         self.start_print(0)
         gate = self.mmu.gate_selected
         with patch.object(self.mmu, '_select_and_load_tool', side_effect=self.hh.printer.command_error('Move out of range')):
-            self.hh.filament().exhaust(gate)
+            self.hh.filament().exhaust_at_entry(gate)
             self.hh.settle()
         self.assertTrue(self.mmu.is_mmu_paused())
 
