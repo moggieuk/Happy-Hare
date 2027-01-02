@@ -28,6 +28,7 @@ NOT_SEEN = 'encoder saw no filament movement'
 class EncoderOnlyCase(unittest.TestCase):
     """An ERCF with its sensors disabled once loaded, so the encoder is all there is to ask."""
     OFF = ('mmu_entry_0', 'extruder', 'toolhead')
+    PRE_UNLOAD_TEST = 0
 
     def profile(self):
         return 'ercf_mmu_cutter'
@@ -48,6 +49,7 @@ class EncoderOnlyCase(unittest.TestCase):
         for name in self.OFF:
             self.hh.run_gcode('SET_FILAMENT_SENSOR SENSOR=%s ENABLE=0' % name)
         self.assertEqual(self.hh.errors, [], 'setup was not clean')
+        self.mmu.mmu_unit().p.bowden_pre_unload_test = self.PRE_UNLOAD_TEST
         self.loaded = self.fil.tip[0]
 
     def jam(self):
@@ -135,8 +137,22 @@ class TestEncoderUnloadMacro(TestUnloadTheEncoderSawNothingOfWithNoCutterStep):
     def setUp(self):
         super().setUp()
         self.mmu.p.gcode_unload_sequence = 1
-        self.mmu.mmu_unit().p.bowden_pre_unload_test = 0
         self.hh.printer.harness_macro_effects['_MMU_UNLOAD_SEQUENCE'] = lambda m, g: m.run_body(g)
+
+
+class TestPreUnloadTestSeesTheJamFirst(EncoderOnlyCase):
+    """With 'bowden_pre_unload_test' the jam is caught on the first step, not after the whole bowden"""
+    PRE_UNLOAD_TEST = 1
+
+    def test_a_jam_fails_the_pre_unload_test_and_is_not_retried(self):
+        self.mmu.p.retry_tool_change_on_error = 1
+        self.jam()
+        self.hh.run_gcode('MMU_CHANGE_TOOL TOOL=1 STANDALONE=1')
+        self.assertIn('bowden pre-unload test failed', self.said())
+        self.assertNotIn('retrying', self.said())
+        self.assertNotEqual(self.mmu.filament_pos, FILAMENT_POS_UNLOADED)
+        self.assertEqual(self.mmu.gate_selected, 0)
+        self.assertLess(self.fil.tip[1], 0.)
 
 
 if __name__ == '__main__':

@@ -1631,7 +1631,9 @@ class MmuFilamentMovement:
         if length is None:
             length = bowden_length
 
+        whole_bowden = full
         if bowden_length > 0 and not self.calibrating:
+            whole_bowden = full or length >= bowden_length
             length = min(length, bowden_length) # Cannot exceed calibrated distance
 
         # Compensate for distance already moved whilst unloading extruder. An extruder
@@ -1653,7 +1655,7 @@ class MmuFilamentMovement:
                 self._start_bowden_progress(start_pos + (u.toolhead_wrapper.p.toolhead_entry_to_extruder if at_entry else 0.))
 
                 # Optional pre-unload safety step
-                if (full and self.has_encoder() and u.p.bowden_pre_unload_test and
+                if (whole_bowden and self.has_encoder() and u.p.bowden_pre_unload_test and
                     self.sensor_manager.check_sensor(SENSOR_EXTRUDER_ENTRY) is not False and
                     self.sensor_manager.check_all_sensors_before(FILAMENT_POS_START_BOWDEN, self.gate_selected, loading=False) is not False
                 ):
@@ -1666,7 +1668,8 @@ class MmuFilamentMovement:
                             raise MmuError(
                                 "Bowden pre-unload test failed. Filament appears to be stuck in "
                                 "the extruder or the filament was not loaded.\n"
-                                "Optionally use MMU_RECOVER to recover filament position."
+                                "Optionally use MMU_RECOVER to recover filament position.",
+                                manual_recovery=True
                             )
                         length -= emss
                         self.set_filament_pos_state(FILAMENT_POS_IN_BOWDEN)
