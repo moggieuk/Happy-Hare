@@ -16,6 +16,7 @@ menu "Other Settings"
     source "sensors/Kconfig"
     source "Kconfig.motor_sync"
     source "Kconfig.flowguard"
+    source "Kconfig.endless_spool"
     source "Kconfig.calibration"
   endif
 endmenu

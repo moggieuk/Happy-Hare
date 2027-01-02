@@ -16,8 +16,6 @@ depends on MMU_HAS_SENSOR_ENTRY || MMU_HAS_SENSOR_EXIT || MMU_HAS_SENSOR_SHARED_
     A runout at the extruder entry or toolhead sensor always pauses,
     because the filament end can't be recovered.
 
-  comment "Attempt an EndlessSpool swap on a runout seen by:"
-
   config BOOL_ENDLESS_SPOOL_RUNOUT_ENTRY
     bool "MMU entry sensor?" if MMU_HAS_SENSOR_ENTRY
     default y
