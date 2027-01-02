@@ -137,7 +137,7 @@ class MmuLedCommand(LedMixin, BaseCommand):
 
             if not quiet:
                 available = lambda effect, enabled : ("'%s'" % str(effect)) if enabled else "unavailable"
-                msg += "\nUnit %s LEDs (%s)\n" % (u.unit_index, ("enabled" if enabled else "disabled"))
+                msg += "\nUnit %s LEDs (%s)\n" % (u.name, ("enabled" if enabled else "disabled"))
                 msg += "  Animation: %s\n" % ("enabled" if animation else "disabled")
                 msg += "  Exit effect: %s\n" % available(exit_effect, leds.get_status()['exit'])
                 msg += "  Entry effect: %s\n" % available(entry_effect, leds.get_status()['entry'])
