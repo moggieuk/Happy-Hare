@@ -488,6 +488,24 @@ class TestHeaterRotateInPrint(unittest.TestCase):
                         self.assertNotIn('CONFIG_%s=' % sym, f.read())
 
 
+class TestHeaterRotateLoadedSpools(unittest.TestCase):
+    """MMU_HEATER ROTATE=2 settings render for a gripped type-B unit with neither an eSpooler
+    nor a gear that turns the spool (Night Owl)."""
+
+    def test_rotate_settings_render_for_a_gripped_type_b_unit(self):
+        rendered = cfg.render(profiles.get('night_owl'))[PARAMS]
+        self.assertRegex(rendered, r'(?m)^heater_rotate_interval\s*: 5(\.0)?\s')
+        self.assertRegex(rendered, r'(?m)^heater_rotate_distance\s*: 100(\.0)?\s')
+        self.assertRegex(rendered, r'(?m)^heater_rotate_speed\s*: 0(\.0)?\s')
+        self.assertNotRegex(rendered, r'(?m)^heater_rotate_in_print')
+
+    def test_not_for_a_type_a_unit(self):
+        with cfg._env(cfg._SINGLE_UNIT_ENV):
+            kc = cfg._kconfig('rotate_loaded_type_a', dict(profiles.get('tradrack').syms, MMU_HAS_HEATER=True))
+        self.assertFalse(kc.is_enabled('MMU_CAN_ROTATE_LOADED_SPOOLS'))
+        self.assertEqual(kc.syms['PARAM_HEATER_ROTATE_DISTANCE'].visibility, 0)
+
+
 class TestAdvancedEncoderEspoolerOptions(unittest.TestCase):
 
     # section -> {.cfg option: (Kconfig symbol, shipped default, custom value)}

@@ -9,9 +9,13 @@
 # Implements commands:
 #   MMU_HEATER
 #
-# The environment manager will support automatic spool rotation if equipped with eSpooler and the
-# dry cycle is initiated with this option. IMPORTANT: filament must be removed from the MMU inlet and
-# fastened to the spool. Also, the GATES parameter must be supplied to this command.
+# The environment manager can rotate spools periodically while drying (ROTATE parameter):
+#   ROTATE=1  Rotates empty spools. Needs an eSpooler or a gear that turns the spool. IMPORTANT: the
+#             filament must be removed from the MMU inlet and its end fastened to the spool. With
+#             per-gate heaters the GATES parameter must name the gates to rotate.
+#   ROTATE=2  Also rotates loaded spools, one at a time, with a partial load into the bowden and a
+#             normal unload, so the filament stays in its gate. Needs a type-B MMU with a calibrated
+#             bowden and filament_always_gripped: 1, and only runs while the toolhead is empty.
 #
 # (\_/)
 # ( *,*)
@@ -23,7 +27,7 @@
 # Happy Hare imports
 from ..mmu_constants                import *
 from ..mmu_utils                    import MmuError
-from ..unit.mmu_environment_manager import ENV_CHECK_INTERVAL
+from ..unit.mmu_environment_manager import ENV_CHECK_INTERVAL, ROTATE_EMPTY, ROTATE_LOADED
 from .mmu_base_command              import *
 
 
@@ -41,8 +45,11 @@ class MmuHeaterCommand(BaseCommand):
         + "TIMER           = #(mins) Force drying time\n"
         + "TEMP            = #(degrees) Force temperature\n"
         + "HUMIDITY        = % Terminate drying when humidity goal is reached\n"
-        + "GATES           = g1,g2 Gates to control ONLY IF MMU has per-gate heaters/dryers\n"
-        + "ROTATE          = [0|1] Rotate empty spools (requires eSpooler or gear that turns the spool, and GATES if per-gate heaters)\n"
+        + "GATES           = g1,g2 Gates to control if MMU has per-gate heaters/dryers. With ROTATE=2 also the only\n"
+        + "                  loaded gates rotated, even with a shared heater\n"
+        + "ROTATE          = [0|1|2] 1=Rotate empty spools (requires eSpooler or gear that turns the spool, and GATES if per-gate heaters)\n"
+        + "                  2=Also rotate loaded spools one at a time by loading them part way into the bowden\n"
+        + "                    (type-B with a calibrated bowden and filament_always_gripped: 1, toolhead empty)\n"
         + "ROTATE_INTERVAL = #(mins) How often to rotate spools when drying\n"
         + "VENT_INTERVAL   = #(mins) How often to open the vent in drying cycle\n"
         + "(no parameters for status report)"
@@ -54,6 +61,8 @@ class MmuHeaterCommand(BaseCommand):
         + f"{CMD} DRY=1 TEMP=50 TIMER=240 HUMIDITY=12 ...Initiate drying cycle at 50{UI_DEGREE}C for 240 minutes with 12% humidity goal\n"
         + f"{CMD} STOP=1                              ...Stop current drying cycle\n"
         + f"{CMD} DRY=1 ROTATE=1 GATES=1,3            ...Start drying cycle on gates 1 & 3 periodically rotating them\n"
+        + f"{CMD} DRY=1 ROTATE=2                      ...Drying cycle also rotating loaded spools while the toolhead is empty\n"
+        + f"{CMD} DRY=1 ROTATE=2 GATES=0,2            ...The same, rotating only the loaded spools in gates 0 & 2\n"
         + f"{CMD} DRYING_DATA=1                       ...List the current drying data database\n"
         + f"{CMD} DRY=1 VENT_INTERVAL=10              ...Initiate drying cycle opening the vent every 10 minutes\n"
         + f"With per-gate heaters:\n"
@@ -109,7 +118,7 @@ class MmuHeaterCommand(BaseCommand):
         temp = gcmd.get_float('TEMP', None, minval=0., maxval=mmu_unit.p.heater_max_temp)
         humidity = gcmd.get_float('HUMIDITY', mmu_unit.p.heater_default_dry_humidity, minval=0.)
         vent_interval = gcmd.get_float('VENT_INTERVAL', mmu_unit.p.heater_vent_interval, minval=0.)
-        rotate = gcmd.get_int('ROTATE', 0, minval=0, maxval=1)
+        rotate = gcmd.get_int('ROTATE', 0, minval=0, maxval=ROTATE_LOADED)
         rotate_interval = gcmd.get_float('ROTATE_INTERVAL', mmu_unit.p.heater_rotate_interval, minval=1.)
 
         # GATE is a common user mistake so interpret as GATES of one element
@@ -189,13 +198,29 @@ class MmuHeaterCommand(BaseCommand):
                 self.mmu.log_always("MMU already in filament drying cycle. Stop current cycle first")
                 return
 
-            # Optional spool rotation (requires eSpooler or gear that turns the spool)
-            # A shared heater rotates every empty gate so only per-gate heaters need explicit gates
-            if rotate and not (mmu_unit.has_espooler() or mmu_unit.gear_rotates_spool):
+            # Optional spool rotation. Empty spools need an eSpooler or a gear that turns the spool.
+            # Loaded spools (ROTATE=2) only need a type-B gear that always grips the filament, as
+            # for a normal load
+            if rotate == ROTATE_LOADED:
+                reason = em.loaded_rotation_unavailable()
+                if reason:
+                    self.mmu.log_warning("ROTATE=2 cannot rotate loaded spools on %s because %s. %s" % (
+                        mmu_unit.name, reason,
+                        "Rotating empty spools only" if em.can_rotate_empty_spools() else "No spools will rotate"))
+                    rotate = ROTATE_EMPTY if em.can_rotate_empty_spools() else 0
+                else:
+                    if not em.can_rotate_empty_spools():
+                        self.mmu.log_info("Only loaded spools will rotate: empty spools need an eSpooler or a gear motor that turns the spool")
+                    if self.mmu.filament_pos != FILAMENT_POS_UNLOADED:
+                        self.mmu.log_info("Loaded spools will rotate once the toolhead is unloaded")
+
+            if rotate == ROTATE_EMPTY and not em.can_rotate_empty_spools():
                 self.mmu.log_warning("Rotation requested but no eSpooler and the gear motor cannot turn the spool - ignoring")
                 rotate = 0
 
-            if rotate and not gates_param and em.has_per_gate_heaters():
+            # Empty gates aren't dried by default, so with per-gate heaters ROTATE=1 must name them.
+            # ROTATE=2 rotates the loaded gates, which are dried by default
+            if rotate == ROTATE_EMPTY and not gates_param and em.has_per_gate_heaters():
                 raise gcmd.error("ROTATE requires explicit GATES parameter")
 
             if not rotate and mmu_unit.p.heater_rotate_in_print:
@@ -204,7 +229,7 @@ class MmuHeaterCommand(BaseCommand):
             if not gates_param:
                 gates = self.get_default_gates(mmu_unit, empty=False) # Default to all non empty gates
 
-            elif rotate:
+            elif rotate == ROTATE_EMPTY:
                 for gate in gates:
                     if self.mmu.gate_status[gate] != GATE_EMPTY:
                         self.mmu.log_warning("Gate %d is not empty so cannot rotate (filament end must be removed from the gate and secured to the spool for rotation)" % gate)
@@ -350,13 +375,21 @@ class MmuHeaterCommand(BaseCommand):
             else:
                 msg += "\nVenting not operational (heater_vent_interval is 0)"
 
-            # Rotation status (eSpooler)
+            # Rotation status
             if ds.get('rotate_enabled'):
                 msg += "\nSpool rotation enabled (running every %s, next in %s)" % (
                     self._format_minutes(ds.get('rotate_interval')),
                     self._format_minutes(max(ENV_CHECK_INTERVAL, ds.get('rotate_timer')) / 60),
                 )
-            elif mmu_unit.has_espooler():
+                if ds.get('rotate_gate') is not None:
+                    msg += "\nRotating loaded spools one at a time: gate %d is %.0f of %.0fmm into the bowden" % (
+                        ds.get('rotate_gate'), ds.get('rotate_fed'), ds.get('rotate_length'))
+                elif ds.get('rotate_loaded'):
+                    msg += "\nRotating loaded spools one at a time while the toolhead is empty (%.0fmm into the bowden at each rotation)" % (
+                        mmu_unit.p.heater_rotate_distance)
+                elif ds.get('rotate_stopped'):
+                    msg += "\nRotation of loaded spools stopped: %s" % ds.get('rotate_stopped')
+            elif em.can_rotate_empty_spools() or not em.loaded_rotation_unavailable():
                 msg += "\nSpool rotation not enabled"
 
         # Report status
